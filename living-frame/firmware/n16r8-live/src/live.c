@@ -371,6 +371,24 @@ static bool parse_live_name(const char *nm, uint32_t *out)
     return true;
 }
 
+/* 0281: a zero-length LIVE<nnnn>.BIN is not a photo.  A failed store on a card
+ * that was losing contact can leave one behind (0278: "write failed ... ->
+ * unlinking", where the unlink itself could not reach the card).  live_load()
+ * can only fail on such a file, so the scan leaves it out of the library count
+ * and order_build() leaves it out of the shuffle, which means it is never asked
+ * for and never produces a "skip N (no such file)" line.  The file stays on the
+ * card -- Stephen deletes it when he next pulls the card.  If the size cannot be
+ * read, the file is counted exactly as before: this change only removes files
+ * whose size is positively zero. */
+static bool live_file_empty(const char *nm)
+{
+    char path[64];
+    snprintf(path, sizeof(path), LIVE_DIR "/%s", nm);
+    struct stat st;
+    if (stat(path, &st) != 0) return false;
+    return st.st_size == 0;
+}
+
 static void live_scan(void)
 {
     DIR *d = opendir(LIVE_DIR);
@@ -382,6 +400,7 @@ static void live_scan(void)
     while ((e = readdir(d)) != NULL) {
         uint32_t idx;
         if (!parse_live_name(e->d_name, &idx)) continue;
+        if (live_file_empty(e->d_name)) continue;   /* 0281: an empty file is not a photo */
         /* 0259: the order holds at most 65535 entries and its counter is uint16, so
          * the highest usable index is 65534.  store, scan and order all agree on
          * that bound -- counting a 65535 index would describe 65536 files. */
@@ -484,7 +503,8 @@ static bool order_build(void)
     struct dirent *e;
     while ((e = readdir(d)) != NULL && s_order_n < s_order_cap) {
         uint32_t idx;
-        if (parse_live_name(e->d_name, &idx) && idx < 65535u)
+        if (parse_live_name(e->d_name, &idx) && idx < 65535u &&
+            !live_file_empty(e->d_name))          /* 0281: empty files are not ordered */
             s_order[s_order_n++] = (uint16_t)idx;   /* 65535 entries is the ceiling */
     }
     closedir(d);

@@ -36,6 +36,7 @@
 #include "delete_strip.h"    /* 0257: the silent delete confirm */
 #include "notice_deleting.h" /* 0257: shown while a photo is removed */
 #include "notice_sd.h"       /* 0277: shown when the card cannot be contacted */
+#include "notice_no_photos.h" /* 0282: shown when the card is readable but holds no photos */
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -392,6 +393,18 @@ static void live_scan(void)
     closedir(d);
     s_lib_count = n;
     s_lib_max = maxidx;      /* next file to write */
+    /* 0282 BENCH INSTRUMENT -- only in the env that defines EMPTY_LIBRARY_SIM.
+     * It makes a perfectly readable card report an empty library so the "no photos"
+     * path can be exercised on the bench without pulling the card, and without
+     * touching the card's contents.  The shipped env (n16r8-photo) never sets it. */
+#ifdef EMPTY_LIBRARY_SIM
+    if (n) {
+        s_lib_count = 0;
+        s_lib_max = 0;
+        app_logf("bench      : EMPTY_LIBRARY_SIM: %u files on the card, reported as 0\n",
+                 (unsigned)n);
+    }
+#endif
 }
 
 /* finding 2: no partial file survives, and a hole cannot overwrite a file */
@@ -1063,6 +1076,11 @@ static int finish_frame(void)
     ack[0] = 'F'; ack[1] = 'A';
     memcpy(ack + 2, hash, 32);
     esp_now_send(s_cam_mac, ack, sizeof(ack));
+    /* 0282: a photo just landed in the library, so the "no photos" state (and any
+     * other held notice) is over -- the panel is already showing that photo and the
+     * slideshow must be free to move on from it. */
+    s_notice_until = 0;
+    s_notice_restore = false;
     s_need_report = true;
     return 1;
 }
@@ -1135,6 +1153,14 @@ void live_start(esp_lcd_panel_handle_t panel)
         splash_released("SD error on the panel");   /* the logo must give way to the error */
         app_logf("sd         : no card at boot -- error on panel, retrying every %d s\n",
                  SD_RETRY_MS / 1000);
+    } else if (s_lib_count == 0) {
+        /* 0282: the card mounted, so 0277's "cannot contact the card" would be a lie,
+         * and holding the splash is indistinguishable from a hang.  Say the true
+         * thing: the card is readable, its photo library is empty. */
+        show_notice(NOTICE_NO_PHOTOS, NOTICE_NO_PHOTOS_W, NOTICE_NO_PHOTOS_H,
+                    "empty library", false, 86400000);
+        splash_released("no photos on the card");
+        app_logf("sd         : card mounted but library is empty -- notice on panel\n");
     }
     /* flushed last, so a card-failure boot is diagnosable from the log alone */
     write_report();
@@ -1278,10 +1304,18 @@ void live_start(esp_lcd_panel_handle_t panel)
                 s_mounted = true;
                 live_scan();
                 order_build();
-                s_notice_until = 0;
-                last_show = esp_timer_get_time() - (int64_t)DWELL_MS * 1000;
-                app_logf("sd         : card came back, library %u frames\n",
-                         (unsigned)s_lib_count);
+                if (s_lib_count == 0) {
+                    /* 0282: the card is readable now, but there is nothing to show --
+                     * the same third state as at boot, said the same way. */
+                    show_notice(NOTICE_NO_PHOTOS, NOTICE_NO_PHOTOS_W, NOTICE_NO_PHOTOS_H,
+                                "empty library", false, 86400000);
+                    app_logf("sd         : card came back but library is empty -- notice on panel\n");
+                } else {
+                    s_notice_until = 0;
+                    last_show = esp_timer_get_time() - (int64_t)DWELL_MS * 1000;
+                    app_logf("sd         : card came back, library %u frames\n",
+                             (unsigned)s_lib_count);
+                }
             }
         }
 

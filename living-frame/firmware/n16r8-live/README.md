@@ -40,3 +40,31 @@ required, both learned the hard way:
 The console on this bench is unusable (the FT232R returns a fixed byte cycle),
 so every claim the app makes is written to the `report` flash partition and read
 back with `esptool read_flash 0x310000 0x10000 report.bin`.
+
+## What the panel says when there is nothing to show (0282)
+
+Three states, three different messages.  The first two are 0277's; the third is 0282's.
+
+| the card | the panel |
+|---|---|
+| no card, or unreadable | "SD card not found / Check the card, then power cycle" -- held; the card is retried every 10 s |
+| readable, 0 photos | "No photos on card / Add photos, then power cycle" -- held; storing a photo ends it |
+| readable, photos | splash, then the first photo, then the slideshow |
+
+"A readable card with no photos" is deliberately *not* the SD error: the card is fine,
+the library is empty, and the two want different things done about them.
+
+Notices are 480x140 portrait-space RGB222 assets generated from text by
+`tools/make_notice.py` -- committed in 0282, because the generator for the earlier
+assets was never kept:
+
+    ./tools/make_notice.py --name no_photos \
+        --headline "No photos on card" --subline "Add photos, then power cycle"
+
+It packs `(b << 4) | (g << 2) | r`, four levels per channel at 0, 1/3, 2/3 and 1 of
+full scale, and re-renders `src/notice_sd.h` to 97.7 % of its bytes from the text alone
+(`--verify`); the residue is freetype antialiasing, not layout.
+
+`env:n16r8-photo-empty` is a **bench instrument, never shipped**: it makes a readable
+card report an empty library (`-DEMPTY_LIBRARY_SIM`), so the middle state can be
+exercised without pulling the card or changing a byte on it.

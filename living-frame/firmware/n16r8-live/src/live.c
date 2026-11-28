@@ -89,6 +89,9 @@ extern void write_report(void);
 #define MIN_PRESS_MS        60
 /* 0277: how often to try the card again while it is missing */
 #define SD_RETRY_MS      10000
+/* 0282: a notice that is not a transient message -- it stays until the state it
+ * describes ends (the card appears, or a photo lands), i.e. effectively forever. */
+#define NOTICE_HOLD_MS   86400000
 #ifndef SD_MOUNT_KHZ
 #define SD_MOUNT_KHZ 16000        /* settled rung: the ladder in 0245 climbed 400k -> 16 MHz
                                      with 3 cold boots at each step, zero mount regressions
@@ -399,10 +402,12 @@ static void live_scan(void)
      * touching the card's contents.  The shipped env (n16r8-photo) never sets it. */
 #ifdef EMPTY_LIBRARY_SIM
     if (n) {
+        /* Only the COUNT is zeroed.  s_lib_max stays the real next free index: zeroing
+         * it would make a later store write LIVE0000.BIN over a photo that is on the
+         * card, which is exactly the kind of damage this instrument must not do. */
         s_lib_count = 0;
-        s_lib_max = 0;
-        app_logf("bench      : EMPTY_LIBRARY_SIM: %u files on the card, reported as 0\n",
-                 (unsigned)n);
+        app_logf("bench      : EMPTY_LIBRARY_SIM: %u files on the card, reported as 0 "
+                 "(next index still %u)\n", (unsigned)n, (unsigned)s_lib_max);
     }
 #endif
 }
@@ -812,7 +817,9 @@ static void show_notice(const uint8_t *asset, int w, int h, const char *why,
     s_notice_restore = restore_after;
     s_restore_tries = 0;
     s_photo_on_panel = false;
-    app_logf("live       : notice on panel for 4 s (%s)%s\n", why,
+    /* 0282 (review finding 3): this used to say "for 4 s" whatever the hold was, which
+     * was already wrong for the 24 h SD notice and is wrong again for this one. */
+    app_logf("live       : notice on panel for %d s (%s)%s\n", ms / 1000, why,
              restore_after ? ", previous photo returns after" : "");
 }
 
@@ -1149,7 +1156,8 @@ void live_start(esp_lcd_panel_handle_t panel)
      * which is indistinguishable from a hang.  Put the reason on the panel, keep
      * it there, and keep trying the card in the loop below. */
     if (!s_mounted) {
-        show_notice(NOTICE_SD, NOTICE_SD_W, NOTICE_SD_H, "no SD card", false, 86400000);
+        show_notice(NOTICE_SD, NOTICE_SD_W, NOTICE_SD_H, "no SD card", false,
+                    NOTICE_HOLD_MS);
         splash_released("SD error on the panel");   /* the logo must give way to the error */
         app_logf("sd         : no card at boot -- error on panel, retrying every %d s\n",
                  SD_RETRY_MS / 1000);
@@ -1158,7 +1166,7 @@ void live_start(esp_lcd_panel_handle_t panel)
          * and holding the splash is indistinguishable from a hang.  Say the true
          * thing: the card is readable, its photo library is empty. */
         show_notice(NOTICE_NO_PHOTOS, NOTICE_NO_PHOTOS_W, NOTICE_NO_PHOTOS_H,
-                    "empty library", false, 86400000);
+                    "empty library", false, NOTICE_HOLD_MS);
         splash_released("no photos on the card");
         app_logf("sd         : card mounted but library is empty -- notice on panel\n");
     }
@@ -1308,7 +1316,7 @@ void live_start(esp_lcd_panel_handle_t panel)
                     /* 0282: the card is readable now, but there is nothing to show --
                      * the same third state as at boot, said the same way. */
                     show_notice(NOTICE_NO_PHOTOS, NOTICE_NO_PHOTOS_W, NOTICE_NO_PHOTOS_H,
-                                "empty library", false, 86400000);
+                                "empty library", false, NOTICE_HOLD_MS);
                     app_logf("sd         : card came back but library is empty -- notice on panel\n");
                 } else {
                     s_notice_until = 0;

@@ -590,15 +590,21 @@ class Handler(BaseHTTPRequestHandler):
                 move, usage, note, attempts = pick_move(position, legal, started)
             elif kind == "games":
                 body = self._json_body(length)
-                position = self._game_position(body, "S")
-                new_id = GAMES.create(position)
+                # Freeze the capital map at creation, when a capital's owner IS
+                # its original side: after a capture it cannot be recovered.
+                capitals = self._game_capitals(body)
+                position = self._game_position(body, "S", capitals)
+                new_id = GAMES.create(position, capitals)
                 self._send(200, {"id": new_id, "game": "pocket-conquest",
                                  "state": gs.page_state_from_engine(position)}, origin)
                 log("POST", path, 200, "engine", started, " event=create game=%s" % new_id)
                 return
             else:
                 body = self._json_body(length)
-                position = self._game_position(body, "R")
+                # Resolve capitals through the map stored at creation, so a
+                # randomised board works; an adopted id has none and falls back
+                # to the default board (pre-0283 games).
+                position = self._game_position(body, "R", GAMES.get_capitals(gid))
                 stored = GAMES.get(gid)
                 if stored is not None and _ply(position) < _ply(stored):
                     # The page is authoritative for the board, but a state that
@@ -671,12 +677,21 @@ class Handler(BaseHTTPRequestHandler):
             raise BadRequest("only the pocket-conquest game is supported")
         return doc
 
-    def _game_position(self, doc, side):
+    def _game_position(self, doc, side, capitals=None):
         """Validate the page's state and convert it into an engine position."""
         if "state" not in doc:
             raise BadRequest("body must carry a state object")
         try:
-            return gs.engine_position_from_page(doc["state"], side)
+            return gs.engine_position_from_page(doc["state"], side, capitals)
+        except gs.GameStateError as exc:
+            raise BadRequest(str(exc)[:200])
+
+    def _game_capitals(self, doc):
+        """The creation-time capital map for a new game."""
+        if "state" not in doc:
+            raise BadRequest("body must carry a state object")
+        try:
+            return gs.capital_mapping_from_page(doc["state"])
         except gs.GameStateError as exc:
             raise BadRequest(str(exc)[:200])
 

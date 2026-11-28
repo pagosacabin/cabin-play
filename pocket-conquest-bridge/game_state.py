@@ -55,9 +55,15 @@ PAGE_TERRAIN_TO_ENGINE = {
 ENGINE_TERRAIN_TO_PAGE = {"plain": "plains", "hill": "hills", "town": "town", "capital": "capital"}
 PAGE_OWNER_TO_ENGINE = {"nord": "S", "ember": "R"}
 ENGINE_OWNER_TO_PAGE = {"S": "nord", "R": "ember"}
-# The board definition's capitals (index.html CAPITALS): the engine needs the
-# tile's original side even after it has been captured.
-CAPITAL_SIDE = {"B5": "S", "E1": "R"}
+# The DEFAULT board's capitals (index.html CAPITALS). The engine needs each
+# capital tile's ORIGINAL side even after it has been captured, and the page may
+# now randomise the layout, so the authoritative map is the one recorded per game
+# at creation (`capital_mapping_from_page` + `GameStore.create`). This constant is
+# only the fallback for a game id this service adopted rather than created, whose
+# map was never seen.
+DEFAULT_CAPITAL_SIDE = {"B5": "S", "E1": "R"}
+# Backwards-compatible name (0279 modules/tests referenced CAPITAL_SIDE).
+CAPITAL_SIDE = DEFAULT_CAPITAL_SIDE
 DEFAULT_TOWN_NAMES = {"D1": "Northford", "B3": "Crossroads", "E5": "Southmere"}
 
 
@@ -86,16 +92,73 @@ def _owner(value, field):
     return key
 
 
-def engine_position_from_page(raw, side):
+def _capital_map_arg(capitals):
+    """Validate a per-game capital map: {tile: "S"|"R"}; None means the default."""
+    if capitals is None:
+        return DEFAULT_CAPITAL_SIDE
+    if not isinstance(capitals, dict) or not capitals:
+        raise GameStateError("capital map must be a non-empty object")
+    out = {}
+    for name, side in capitals.items():
+        if not isinstance(name, str) or name.upper() not in pc.TILE_SET:
+            raise GameStateError("capital map has an unknown tile")
+        if side not in ("S", "R"):
+            raise GameStateError("capital map sides must be S or R")
+        out[name.upper()] = side
+    return out
+
+
+def capital_mapping_from_page(raw):
+    """Freeze each capital tile's ORIGINAL side from a creation-time payload.
+
+    At game creation a capital's owner IS its original side, so POST /games calls
+    this once and the GameStore keeps the result: after a capture the owner no
+    longer says which side the capital belongs to, and `winner()` needs the
+    original. Later moves resolve capital tiles through the stored map instead of
+    a hardcoded layout, so a randomised board works.
+    """
+    if not isinstance(raw, dict):
+        raise GameStateError("state must be an object")
+    board = raw.get("board")
+    if not isinstance(board, dict) or len(board) != len(pc.TILE_NAMES):
+        raise GameStateError("state.board must hold all 30 tiles")
+    capitals = {}
+    for name in pc.TILE_NAMES:
+        cell = board.get(name)
+        if not isinstance(cell, dict):
+            raise GameStateError("tile %s must be an object" % name)
+        terrain_raw = cell.get("terrain")
+        if not isinstance(terrain_raw, str):
+            raise GameStateError("tile %s has an unknown terrain" % name)
+        terrain = PAGE_TERRAIN_TO_ENGINE.get(terrain_raw)
+        if terrain is None:
+            raise GameStateError("tile %s has an unknown terrain" % name)
+        if terrain != "capital":
+            continue
+        owner_page = _owner(cell.get("owner"), "tile %s owner" % name)
+        side = PAGE_OWNER_TO_ENGINE.get(owner_page) if owner_page in PAGE_OWNER_TO_ENGINE else None
+        if side is None:
+            raise GameStateError("capital %s must be owned by nord or ember" % name)
+        capitals[name] = side
+    if not capitals:
+        raise GameStateError("state.board has no capital tiles")
+    return capitals
+
+
+def engine_position_from_page(raw, side, capitals=None):
     """Convert one page state payload into a canonical engine position.
 
     `side` is the side that is about to act ("S" for nord, "R" for ember).
+    `capitals` is the per-game {tile: original side} map recorded at creation;
+    when it is None (a game id this service adopted) the default board's map is
+    used, so pre-0283 games keep working.
     Raises GameStateError on anything malformed or inconsistent.
     """
     if side not in ("S", "R"):
         raise GameStateError("side must be S or R")
     if not isinstance(raw, dict):
         raise GameStateError("state must be an object")
+    capital_sides = _capital_map_arg(capitals)
 
     board = raw.get("board")
     if not isinstance(board, dict) or len(board) != len(pc.TILE_NAMES):
@@ -147,7 +210,9 @@ def engine_position_from_page(raw, side):
                 owner = None
             town = {"name": town_name, "militia": militia}
         elif terrain == "capital":
-            capital = CAPITAL_SIDE[name]
+            capital = capital_sides.get(name)
+            if capital is None:
+                raise GameStateError("capital %s is not in this game's capital map" % name)
             if owner is None:
                 raise GameStateError("capital %s cannot be ownerless" % name)
         elif owner is None and armies > 0:
@@ -237,14 +302,19 @@ class GameStore:
             oldest = min(self.games.items(), key=lambda item: item[1]["touched"])[0]
             self.games.pop(oldest, None)
 
-    def create(self, position):
+    def create(self, position, capitals=None):
         now = time.time()
         with self.lock:
             self._prune_locked(now)
             gid = secrets.token_hex(8)
             while gid in self.games:
                 gid = secrets.token_hex(8)
-            self.games[gid] = {"position": position, "touched": now, "moves": 0}
+            self.games[gid] = {
+                "position": position,
+                "capitals": dict(capitals) if capitals else None,
+                "touched": now,
+                "moves": 0,
+            }
             return gid
 
     def adopt(self, gid, position):
@@ -261,8 +331,21 @@ class GameStore:
             self._prune_locked(now)
             if gid in self.games:
                 return False
-            self.games[gid] = {"position": position, "touched": now, "moves": 0}
+            self.games[gid] = {"position": position, "capitals": None, "touched": now, "moves": 0}
             return True
+
+    def get_capitals(self, gid):
+        """The per-game {tile: original side} map, or None when it was never seen.
+
+        None is not an error: the id was adopted from the page rather than minted
+        here, so `engine_position_from_page` falls back to the default board.
+        """
+        with self.lock:
+            entry = self.games.get(gid)
+            if entry is None:
+                return None
+            capitals = entry.get("capitals")
+            return dict(capitals) if capitals else None
 
     def get(self, gid):
         now = time.time()
@@ -397,6 +480,84 @@ def selftest():
         assert store.count() == 3, store.count()
         assert store.get(ids[-1]) is not None
 
+    # --- 0283: a board that is not the default B5/E1 one -------------------
+
+    def randomised_payload():
+        """A page payload with capitals and towns that are NOT the default.""" 
+        board = {name: {"terrain": "plains", "name": "", "owner": "neutral",
+                        "armies": 0, "ready": 0} for name in pc.TILE_NAMES}
+        board["A1"] = {"terrain": "capital", "name": "Ashhold",
+                       "owner": "nord", "armies": 3, "ready": 3}
+        board["F5"] = {"terrain": "capital", "name": "Emberkeep",
+                       "owner": "ember", "armies": 3, "ready": 3}
+        board["C3"] = {"terrain": "town", "name": "Mossford",
+                       "owner": "neutral", "armies": 2, "ready": 2}
+        board["D2"] = {"terrain": "hills", "name": "", "owner": "neutral",
+                       "armies": 0, "ready": 0}
+        board["E4"] = {"terrain": "town", "name": "Pinewatch",
+                       "owner": "neutral", "armies": 1, "ready": 1}
+        return {"game": "pocket-conquest", "you": "nord", "turn": 1,
+                "gold": {"nord": 10, "ember": 10}, "board": board}
+
+    def test_randomised_board_needs_its_map():
+        # The hardcoded layout is gone: without the per-game map a capital
+        # outside B5/E1 is refused instead of silently mislabelled.
+        payload = randomised_payload()
+        try:
+            engine_position_from_page(payload, "S")
+        except GameStateError:
+            return
+        raise AssertionError("a randomised board was accepted without a capital map")
+
+    def test_randomised_board_roundtrip():
+        payload = randomised_payload()
+        capitals = capital_mapping_from_page(payload)
+        assert capitals == {"A1": "S", "F5": "R"}, capitals
+        pos = engine_position_from_page(payload, "S", capitals)
+        assert pos["grid"]["A1"]["capital"] == "S" and pos["grid"]["A1"]["owner"] == "S"
+        assert pos["grid"]["F5"]["capital"] == "R" and pos["grid"]["F5"]["owner"] == "R"
+        # Towns are derived from each tile's terrain + name, not from a table.
+        assert pos["grid"]["C3"]["town"] == {"name": "Mossford", "militia": 2}
+        assert pos["grid"]["E4"]["town"] == {"name": "Pinewatch", "militia": 1}
+        back = page_state_from_engine(pos)
+        assert len(back["tiles"]) == 30
+        assert back["tiles"]["C3"]["owner"] == "neutral" and back["tiles"]["C3"]["armies"] == 2
+        assert back["tiles"]["A1"]["terrain"] == "capital"
+        assert back["winner"] is None
+        assert pc.legal_moves(pos), "nord must have legal moves on a randomised board"
+
+    def test_captured_randomised_capital_reports_winner():
+        payload = randomised_payload()
+        capitals = capital_mapping_from_page(payload)
+        # Nord has taken ember's capital: the owner changed, the ORIGINAL side
+        # (what winner() compares against) must not.
+        payload["board"]["F5"].update({"owner": "nord", "armies": 5, "ready": 5})
+        pos = engine_position_from_page(payload, "S", capitals)
+        assert pos["grid"]["F5"]["capital"] == "R", pos["grid"]["F5"]
+        assert pos["grid"]["F5"]["owner"] == "S"
+        assert pc.winner(pos) == "S", pc.winner(pos)
+        assert page_state_from_engine(pos)["winner"] == "nord"
+
+    def test_store_remembers_capitals():
+        payload = randomised_payload()
+        capitals = capital_mapping_from_page(payload)
+        pos = engine_position_from_page(payload, "S", capitals)
+        store = GameStore()
+        gid = store.create(pos, capitals)
+        assert store.get_capitals(gid) == capitals
+        # An adopted id was never seen at creation, so it has no map and the
+        # default board is the fallback.
+        store.adopt("0123456789abcdef", pos)
+        assert store.get_capitals("0123456789abcdef") is None
+
+    def test_capital_map_argument_is_validated():
+        for bad in ({}, {"ZZ": "S"}, {"A1": "blue"}, ["A1"]):
+            try:
+                _capital_map_arg(bad)
+            except GameStateError:
+                continue
+            raise AssertionError("capital map %r was accepted" % (bad,))
+
     for name, fn in (
         ("test_roundtrip_initial", test_roundtrip_initial),
         ("test_partial_stack_stays_partly_movable", test_partial_stack_stays_partly_movable),
@@ -404,6 +565,11 @@ def selftest():
         ("test_rejects_bad_board", test_rejects_bad_board),
         ("test_rejects_bad_owner", test_rejects_bad_owner),
         ("test_store_bounded", test_store_bounded),
+        ("test_randomised_board_needs_its_map", test_randomised_board_needs_its_map),
+        ("test_randomised_board_roundtrip", test_randomised_board_roundtrip),
+        ("test_captured_randomised_capital_reports_winner", test_captured_randomised_capital_reports_winner),
+        ("test_store_remembers_capitals", test_store_remembers_capitals),
+        ("test_capital_map_argument_is_validated", test_capital_map_argument_is_validated),
     ):
         check(name, fn)
     for message in failures:

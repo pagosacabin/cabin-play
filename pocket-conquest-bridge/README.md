@@ -194,6 +194,16 @@ Details that matter:
 - **Terrain and owner vocabulary differ**: page `plains`/`hills`/`neutral` ↔
   engine `plain`/`hill`/owner `None` + town militia; the engine's `capital` field
   is the tile's original side, which is how a captured capital is detected.
+- **The capital map is per game, recorded at creation.** The page may randomise
+  the capitals and towns, so `CAPITAL_SIDE` is no longer the source of truth:
+  `POST /games` freezes `{tile: original side}` from the posted board (at
+  creation a capital's owner *is* its original side) and the `GameStore` keeps it
+  beside the position. Later moves resolve capital tiles through that map, and
+  towns are derived from each tile's own `terrain` + `name`, so no layout is
+  hardcoded. A game id the service did **not** create (adopted after a restart)
+  has no map and falls back to the default `B5`/`E1` board, which is what keeps
+  pre-0283 games working. A capital outside the stored map is refused with 400
+  rather than silently mislabelled.
 - **The table is bounded** (500 games, 6 h idle TTL) and creation draws from its
   own bucket (20/min, burst 5) so a burst cannot evict live games.
 - **The prompt is bounded.** A maximal board offers thousands of legal moves; at
@@ -207,4 +217,7 @@ python3 agent_core.py --selftest        # prompt builder and reply parser
 python3 game_state.py                   # page<->engine adapter and game table
 python3 proof.py http://127.0.0.1:8767  # end-to-end against a running instance
 python3 proof_games.py https://home.tail2bff3f.ts.net/pocket-conquest  # /games flow
+python3 proof_variable_board.py https://home.tail2bff3f.ts.net/pocket-conquest
+                                        # randomised board + capture, then re-runs
+                                        # proof_games.py unchanged for the default board
 ```

@@ -1159,7 +1159,11 @@ static void flavor_bench_sweep(void)
         next_flavor(&s_flavor_keep_next, FLAVOR_KEEP_TEXT, "keep");
     for (int k = 0; k < FLAVOR_COUNT + 2; k++)
         next_flavor(&s_flavor_del_next, FLAVOR_DELETE_TEXT, "delete");
-    app_logf("bench      : sweep done, returning to the live loop\n");
+    /* the sweep advanced both counters; a real prompt after it must still start
+     * at 1/5, so the instrument leaves them where a fresh boot has them. */
+    s_flavor_keep_next = 0;
+    s_flavor_del_next = 0;
+    app_logf("bench      : sweep done, counters back to 0, returning to the live loop\n");
     write_report();
 }
 #endif

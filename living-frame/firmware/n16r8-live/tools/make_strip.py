@@ -56,6 +56,8 @@ def find_font():
     """
     env = os.environ.get("FLAVOR_FONT")
     if env:
+        if not os.path.exists(env):
+            raise SystemExit("make_strip: FLAVOR_FONT=%s does not exist" % env)
         return env
     local = os.path.join(FONT_DIR, "DejaVuSans-Bold.ttf")
     if os.path.exists(local):
@@ -68,13 +70,15 @@ def find_font():
             return out
     except OSError:
         pass
-    raise SystemExit("make_strip: no DejaVu Sans Bold; set FLAVOR_FONT=<path to .ttf>")
+    raise SystemExit("make_strip: no DejaVu Sans Bold found (tried %s and fontconfig);\n"
+                     "             set FLAVOR_FONT=<path to a .ttf>" % local)
 
 
 FONT_HEAD = find_font()
 
 HEAD_TOP = 15           # ink top of the headline, measured off the 0258 strips
 MAX_SIZE = 26
+MIN_SIZE = 10           # below this a 480 px strip holds ~2 words: refuse, do not guess
 MIN_MARGIN = 16
 HEAD_ROWS = 40          # rows 0..39 are the headline band; 40..79 are the instruction
 
@@ -122,6 +126,8 @@ def headline_ink(lines, size):
     """
     worst = 0
     for text in lines:
+        # the canvas is twice as wide only so a long line cannot be clipped at
+        # both edges; the measured span is still the 480 px strip's ink span.
         img = Image.new("L", (W * 2, HEAD_ROWS), 0)
         font = ImageFont.truetype(FONT_HEAD, size)
         ImageDraw.Draw(img).text((W // 2, HEAD_TOP), text, fill=255, font=font,
@@ -133,7 +139,7 @@ def headline_ink(lines, size):
 
 def pick_size(lines):
     """Largest size <= MAX_SIZE whose widest line leaves MIN_MARGIN px each side."""
-    for size in range(MAX_SIZE, 9, -1):
+    for size in range(MAX_SIZE, MIN_SIZE - 1, -1):
         if headline_ink(lines, size) <= W - 2 * MIN_MARGIN:
             return size
     raise SystemExit("make_strip: no size <= %d keeps a %d px margin for %r"

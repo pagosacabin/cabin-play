@@ -136,8 +136,6 @@ static volatile bool s_photo_on_panel;
  * question is the only thing that rotates; the answers, hold times and the
  * instruction line under the question are exactly what they were. */
 static uint8_t s_flavor_keep_next, s_flavor_del_next;
-static const char *const s_flavor_kind_keep = "keep";
-static const char *const s_flavor_kind_delete = "delete";
 
 static int next_flavor(uint8_t *counter, const char *const *text, const char *kind)
 {
@@ -980,7 +978,7 @@ static void delete_current_photo(uint32_t *show_idx, int64_t *last_show)
 
     snapshot_previous();                       /* the photo, for the cancel path */
     uint8_t *fb = s_buf[s_w];
-    int flavor = next_flavor(&s_flavor_del_next, FLAVOR_DELETE_TEXT, s_flavor_kind_delete);
+    int flavor = next_flavor(&s_flavor_del_next, FLAVOR_DELETE_TEXT, "delete");
     build_confirm_view(fb, s_hold, FLAVOR_DELETE[flavor], FLAVOR_STRIP_H);
     if (!publish(fb, "delete confirm")) {
         /* The confirm never reached the panel, so there is nothing to answer: a
@@ -1039,7 +1037,7 @@ static int finish_frame(void)
      * composed into the off-screen buffer with the prompt below it; nothing is
      * written to the card until the answer is keep. */
     uint8_t *dst = s_buf[s_w];
-    int flavor = next_flavor(&s_flavor_keep_next, FLAVOR_KEEP_TEXT, s_flavor_kind_keep);
+    int flavor = next_flavor(&s_flavor_keep_next, FLAVOR_KEEP_TEXT, "keep");
     build_confirm_view(dst, s_rx, FLAVOR_KEEP[flavor], FLAVOR_STRIP_H);
     int64_t pub_us = esp_timer_get_time();
     bool prompt_up = publish(dst, "keep prompt");   /* photo + prompt on screen */
@@ -1154,15 +1152,13 @@ static void flavor_bench_sweep(void)
         }
     }
 
+    /* two extra turns past each set: the "flavor" line next_flavor() writes is
+     * the order, so the wrap (5 -> 1) is visible without a second log line. */
     app_logf("bench      : rotation order, keep then delete\n");
-    for (int k = 0; k < FLAVOR_COUNT + 2; k++) {
-        int i = next_flavor(&s_flavor_keep_next, FLAVOR_KEEP_TEXT, s_flavor_kind_keep);
-        app_logf("bench      : keep   %d -> %d/%d\n", k + 1, i + 1, FLAVOR_COUNT);
-    }
-    for (int k = 0; k < FLAVOR_COUNT + 2; k++) {
-        int i = next_flavor(&s_flavor_del_next, FLAVOR_DELETE_TEXT, s_flavor_kind_delete);
-        app_logf("bench      : delete %d -> %d/%d\n", k + 1, i + 1, FLAVOR_COUNT);
-    }
+    for (int k = 0; k < FLAVOR_COUNT + 2; k++)
+        next_flavor(&s_flavor_keep_next, FLAVOR_KEEP_TEXT, "keep");
+    for (int k = 0; k < FLAVOR_COUNT + 2; k++)
+        next_flavor(&s_flavor_del_next, FLAVOR_DELETE_TEXT, "delete");
     app_logf("bench      : sweep done, returning to the live loop\n");
     write_report();
 }

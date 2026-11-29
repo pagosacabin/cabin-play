@@ -22,7 +22,8 @@ Headline size is the largest integer <= 26 whose widest line still leaves a
 lands on 23).  A line that would not fit is an error, never a silent shrink of
 one line against its siblings.
 
-    ./make_strip.py            # writes src/flavor_strips.h + bench/flavor/*.png
+    ./make_strip.py             # writes src/flavor_strips.h + bench/flavor/*.png
+    ./make_strip.py --check     # exits 1 if the committed header is stale
 """
 import os
 import re
@@ -34,13 +35,43 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.normpath(os.path.join(HERE, "..", "src"))
 
 W, H = 480, 80
+# The 270/470/75 ohm ladder reaches four levels per channel, and the TV shows
+# level**GAMMA of them, so a source colour is snapped in code space to the
+# nearest reachable level and never dithered (flat text reads better than speckle).
 GAMMA = 2.2
 LEVELS = np.array([0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0], dtype=np.float32)
 CODE_LEVELS = np.power(LEVELS, np.float32(1.0 / GAMMA)) * 255.0
 ORANGE = (255, 155, 56)
 
 FONT_DIR = "/usr/share/fonts/dejavu-sans-fonts"
-FONT_HEAD = os.path.join(FONT_DIR, "DejaVuSans-Bold.ttf")
+
+
+def find_font():
+    """The headline face, resolved rather than hard-coded.
+
+    FLAVOR_FONT wins; then the Debian/Fedora location the 0258 strips were made
+    with; then whatever fontconfig calls DejaVu Sans Bold, so a machine that
+    keeps its fonts elsewhere still regenerates identical bytes.  No silent
+    fallback to a different family -- the style is the point.
+    """
+    env = os.environ.get("FLAVOR_FONT")
+    if env:
+        return env
+    local = os.path.join(FONT_DIR, "DejaVuSans-Bold.ttf")
+    if os.path.exists(local):
+        return local
+    try:
+        import subprocess
+        out = subprocess.run(["fc-match", "-f", "%{file}", "DejaVu Sans:bold"],
+                             capture_output=True, text=True, timeout=10).stdout.strip()
+        if out and os.path.exists(out):
+            return out
+    except OSError:
+        pass
+    raise SystemExit("make_strip: no DejaVu Sans Bold; set FLAVOR_FONT=<path to .ttf>")
+
+
+FONT_HEAD = find_font()
 
 HEAD_TOP = 15           # ink top of the headline, measured off the 0258 strips
 MAX_SIZE = 26
@@ -83,23 +114,38 @@ def to_dac_bytes(im):
     return ((b << 4) | (g << 2) | r).astype(np.uint8)
 
 
-def headline_size(lines, size):
-    probe = ImageDraw.Draw(Image.new("RGB", (1, 1)))
-    font = ImageFont.truetype(FONT_HEAD, size)
-    return max(probe.textbbox((0, 0), t, font=font)[2] for t in lines)
+def headline_ink(lines, size):
+    """Widest rendered *ink* span of a set at this size, in pixels.
+
+    Ink, not advance width: the advance box carries side bearings the panel never
+    shows, and a size chosen on it would leave one set smaller than it needs to be.
+    """
+    worst = 0
+    for text in lines:
+        img = Image.new("L", (W * 2, HEAD_ROWS), 0)
+        font = ImageFont.truetype(FONT_HEAD, size)
+        ImageDraw.Draw(img).text((W // 2, HEAD_TOP), text, fill=255, font=font,
+                                 anchor="mt")
+        xs = np.where(np.array(img) > 0)[1]
+        worst = max(worst, int(xs.max() - xs.min() + 1))
+    return worst
 
 
 def pick_size(lines):
+    """Largest size <= MAX_SIZE whose widest line leaves MIN_MARGIN px each side."""
     for size in range(MAX_SIZE, 9, -1):
-        if headline_size(lines, size) <= W - 2 * MIN_MARGIN:
+        if headline_ink(lines, size) <= W - 2 * MIN_MARGIN:
             return size
-    raise SystemExit("make_strip: no size <= %d fits %r" % (MAX_SIZE, lines))
+    raise SystemExit("make_strip: no size <= %d keeps a %d px margin for %r"
+                     % (MAX_SIZE, MIN_MARGIN, lines))
 
 
 def render_headline(text, size):
     """Headline band only: 40 rows, centred ink at HEAD_TOP, brand orange."""
     img = Image.new("RGB", (W, HEAD_ROWS), (0, 0, 0))
     font = ImageFont.truetype(FONT_HEAD, size)
+    # getbbox() reports the font's ascent band, so box[1] is negative; drawing at
+    # HEAD_TOP - box[1] is what puts the *ink* top, not the ascent top, at HEAD_TOP.
     box = font.getbbox(text)
     x = (W - (box[2] - box[0])) // 2 - box[0]
     ImageDraw.Draw(img).text((x, HEAD_TOP - box[1]), text, fill=ORANGE, font=font)
@@ -107,16 +153,16 @@ def render_headline(text, size):
     ys, xs = np.where(ink)
     if len(ys) == 0:
         raise SystemExit("make_strip: empty headline %r" % text)
-    if xs.min() < MIN_MARGIN - 8 or xs.max() > W - (MIN_MARGIN - 8):
-        raise SystemExit("make_strip: %r ink spans %d..%d, too close to the edge"
-                         % (text, xs.min(), xs.max()))
+    if xs.min() < MIN_MARGIN or xs.max() > W - 1 - MIN_MARGIN:
+        raise SystemExit("make_strip: %r ink spans %d..%d, inside the %d px margin"
+                         % (text, xs.min(), xs.max(), MIN_MARGIN))
     if ys.max() >= HEAD_ROWS:
         raise SystemExit("make_strip: %r ink reaches row %d, past the headline band"
                          % (text, ys.max()))
     return to_dac_bytes(img), (int(xs.min()), int(ys.min()), int(xs.max()), int(ys.max()))
 
 
-def write_header(path, keep, delete, sizes):
+def header_text(keep, delete, sizes):
     def emit(name, strips):
         out = ["static const uint8_t %s[%d][%d] = {" % (name, len(strips), W * H)]
         for data in strips:
@@ -148,8 +194,7 @@ def write_header(path, keep, delete, sizes):
     lines += ["};", "static const char *const FLAVOR_DELETE_TEXT[FLAVOR_COUNT] = {"]
     lines += ['    "%s",' % t for t in DELETE]
     lines += ["};"]
-    with open(path, "w") as f:
-        f.write("\n".join(lines) + "\n")
+    return "\n".join(lines) + "\n"
 
 
 def save_pngs(strips, names, tag, outdir):
@@ -164,7 +209,8 @@ def save_pngs(strips, names, tag, outdir):
         img.save(os.path.join(outdir, "%s-%d.png" % (tag, i + 1)))
 
 
-def main():
+def main(argv):
+    check = "--check" in argv[1:]
     base_keep = load_header(os.path.join(SRC, "prompt_strip.h"), W, H)
     base_delete = load_header(os.path.join(SRC, "delete_strip.h"), W, H)
 
@@ -183,7 +229,19 @@ def main():
             store.append(strip)
             boxes["%s: %s" % (tag, text)] = box
 
-    write_header(os.path.join(SRC, "flavor_strips.h"), keep, delete, sizes)
+    # --check is the drift guard: nothing in the build regenerates this header,
+    # so the committed one is compared against a fresh render instead.
+    out_path = os.path.join(SRC, "flavor_strips.h")
+    text = header_text(keep, delete, sizes)
+    if check:
+        current = open(out_path).read() if os.path.exists(out_path) else ""
+        if current != text:
+            print("make_strip --check: %s is stale (re-run without --check)" % out_path)
+            return 1
+        print("make_strip --check: %s matches a fresh render" % out_path)
+        return 0
+
+    open(out_path, "w").write(text)
     png_dir = os.path.normpath(os.path.join(HERE, "..", "bench", "flavor"))
     save_pngs(keep, KEEP, "keep", png_dir)
     save_pngs(delete, DELETE, "delete", png_dir)
@@ -196,4 +254,5 @@ def main():
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    import sys
+    raise SystemExit(main(sys.argv))

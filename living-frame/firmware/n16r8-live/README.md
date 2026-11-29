@@ -87,11 +87,16 @@ discard") are unchanged -- the instruction line is copied byte for byte out of t
 0258 strips, which is why `prompt_strip.h` / `delete_strip.h` stay in the tree as
 the generator's style base even though nothing compiles them in any more.
 
-`tools/make_strip.py` generates `src/flavor_strips.h`: headline DejaVu Sans Bold,
+`tools/make_strip.py` generates `src/flavor_strips.h`: headline DejaVu Sans Bold
+(`FLAVOR_FONT` overrides the face; otherwise the Fedora/Debian location, then
+fontconfig's DejaVu Sans Bold),
 brand orange, ink top y=15 (the size measured back off the 0258 strips), shrunk to
 the largest size <= 26 px that still leaves a 16 px margin -- 26 for the keep set,
 23 for the longer delete set.  It also writes the ten strips as PNGs to
-`bench/flavor/`, which is exactly what the DAC is fed.
+`bench/flavor/`, which is exactly what the DAC is fed.  Nothing in the build
+regenerates the header, so the drift guard is a check rather than a step:
+`./tools/make_strip.py --check` exits 1 when the committed header no longer
+matches a fresh render.
 
 `env:n16r8-photo-flavor` is a **bench instrument, never shipped**: at boot it puts
 all ten strips through the real `build_confirm_view()` + `publish()` path over a

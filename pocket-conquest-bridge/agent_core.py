@@ -10,12 +10,17 @@ import pocket_conquest as pc
 _RULES_CONDENSED = (
     "RULES: 6x5 grid (A-F,1-5), orthogonal moves. Build: 5g/army at your capital or owned town "
     "(not captured this turn); built armies cannot move this turn. Move: 1 tile, split allowed, "
-    "moved stacks stop (~=moved/built). Empty tile claimed; enemy or militia=combat: "
-    "atk+1d6 vs def+1d6(+1 hill H), ties to def; margin>=3 loses 2 else 1; falls at 0 def. "
-    "Pincer (+): adjacent stack adds armies, stays put. END collects gold (cap 5, town 4, "
-    "plain/hill 2). Win by occupying enemy capital. "
-    "STRATEGY: gold compounds -- grab a weak militia town early, keep your capital "
-    "garrisoned, and only attack with a stack that outnumbers the defender."
+    "moved stacks stop (~=moved/built). Empty tile claimed. ASSAULT (enemy tile or militia town): "
+    "each round atk+1d6 vs def+1d6(+1 hill H), ties to def; the loser loses 1 army plus 1 more "
+    "per 3 points of margin, the winner loses none. Fight rounds until the defenders are wiped "
+    "(you move in) or you break off: after any round you keep fighting only while your remaining "
+    "armies are strictly greater than the defenders' -- otherwise the assault ends, your stack "
+    "stays put (marked moved) with its losses. Pincer (+): an adjacent stack adds its armies "
+    "every round, stays put, and takes losses after the main stack. END collects gold (cap 5, "
+    "town 4, plain/hill 2). Win by occupying enemy capital. "
+    "STRATEGY: gold compounds -- grab a weak militia town early, keep your capital garrisoned, "
+    "attack only with a stack that outnumbers the defender, and break off an assault that is "
+    "grinding: a big stack wipes a small garrison in one round, a near-parity fight only bleeds you."
 )
 
 _CANDIDATE_RE = re.compile(
@@ -66,6 +71,9 @@ def _tactics(position: dict, legal: list[str]) -> list[str]:
         if tile["capital"] not in (None, side) and tile["owner"] != side:
             if attackers >= defenders:
                 fatal.append(f"{move} takes their capital and WINS the game")
+        elif attackers >= defenders + 6 + bonus:
+            what = "militia town" if militia else "stack"
+            good.append(f"{move} overwhelms the {what} ({attackers} vs {defenders}, likely one round)")
         elif attackers >= defenders + 2 + bonus:
             what = "militia town" if militia else "stack"
             good.append(f"{move} is a favourable attack ({attackers} vs {defenders} {what})")

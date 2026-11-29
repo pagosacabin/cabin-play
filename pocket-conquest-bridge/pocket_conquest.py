@@ -483,6 +483,11 @@ def is_legal(position: dict, move: object) -> bool:
     )
 
 
+def _margin_losses(margin: int) -> int:
+    """Loser loses 1 army, plus 1 more for every 3 points of margin (rules.md 2026-11-28)."""
+    return 1 + margin // 3
+
+
 def resolve_attack(
     attacker_armies: int,
     defender_armies: int,
@@ -491,7 +496,10 @@ def resolve_attack(
     defender_roll: int,
     support_armies: int = 0,
 ) -> dict:
-    """Resolve one combat roll deterministically and return totals, winner, and losses."""
+    """Resolve one assault round deterministically: totals, winner, and margin-scaled losses.
+
+    The loser loses 1 army plus 1 more per 3 points of margin; the winner loses none.
+    """
     attacker_total = attacker_armies + support_armies + attacker_roll
     defender_total = defender_armies + defender_roll + (1 if defender_on_hill else 0)
     if attacker_total > defender_total:
@@ -499,16 +507,18 @@ def resolve_attack(
         return {
             "attacker_total": attacker_total,
             "defender_total": defender_total,
+            "margin": margin,
             "winner": "attacker",
             "attacker_losses": 0,
-            "defender_losses": 2 if margin >= 3 else 1,
+            "defender_losses": _margin_losses(margin),
         }
     margin = defender_total - attacker_total
     return {
         "attacker_total": attacker_total,
         "defender_total": defender_total,
+        "margin": margin,
         "winner": "defender",
-        "attacker_losses": 2 if margin >= 3 else 1,
+        "attacker_losses": _margin_losses(margin),
         "defender_losses": 0,
     }
 
@@ -570,72 +580,76 @@ def apply_move(position: dict, move: str, rng: random.Random | None = None) -> d
 
     if _is_attack_target(dst, side):
         roller = rng if rng is not None else _deterministic_rng({"p": pos, "m": move})
-        a_roll = roller.randint(1, 6)
-        d_roll = roller.randint(1, 6)
         is_militia = dst["town"] is not None and dst["town"]["militia"] > 0
         def_armies = dst["town"]["militia"] if is_militia else dst["armies"]
-        result = resolve_attack(
-            count,
-            def_armies,
-            dst["terrain"] == "hill",
-            a_roll,
-            d_roll,
-            support_armies=sup_count,
-        )
-        if result["winner"] == "attacker":
-            remaining_def = max(0, def_armies - result["defender_losses"])
-            if is_militia:
-                dst["town"]["militia"] = remaining_def
+        on_hill = dst["terrain"] == "hill"
+
+        # An assault is fought in rounds: after each round the attacker keeps
+        # fighting only while its remaining armies are strictly greater than
+        # the defenders' (deterministic stop rule for the AI's moves).
+        atk_armies = count
+        sup_armies = sup_count if sup_name is not None else 0
+        captured = False
+        while True:
+            result = resolve_attack(
+                atk_armies,
+                def_armies,
+                on_hill,
+                roller.randint(1, 6),
+                roller.randint(1, 6),
+                support_armies=sup_armies,
+            )
+            if result["winner"] == "attacker":
+                def_armies = max(0, def_armies - result["defender_losses"])
+                if def_armies == 0:
+                    captured = True
+                    break
             else:
-                dst["armies"] = remaining_def
+                losses = result["attacker_losses"]
+                main_loss = min(atk_armies, losses)
+                atk_armies -= main_loss
+                sup_armies = max(0, sup_armies - (losses - main_loss))
+                if atk_armies == 0 and sup_armies == 0:
+                    break
+            if atk_armies + sup_armies <= def_armies:
+                break  # stop rule: break off instead of grinding to the last army
 
-            if remaining_def == 0:
-                src["armies"] -= count
-                src["built_armies"] = min(src.get("built_armies", 0), src["armies"])
-                if src["armies"] > 0:
-                    src["moved"] = True
-                else:
-                    src["moved"] = False
-                    src["built"] = False
+        # Apply the losers' losses to the starting tiles first.
+        src["armies"] -= count - atk_armies
+        src["built_armies"] = min(src.get("built_armies", 0), src["armies"])
+        if sup_name is not None:
+            sup = grid[sup_name]
+            sup["armies"] -= sup_count - sup_armies
+            sup["built_armies"] = min(sup.get("built_armies", 0), sup["armies"])
 
-                if sup_name is not None:
-                    grid[sup_name]["moved"] = True
-
-                if dst["terrain"] in ("town", "capital") and dst["owner"] != side:
-                    if dst_name not in pos["captured_this_turn"]:
-                        pos["captured_this_turn"].append(dst_name)
-                dst["owner"] = side
-                dst["armies"] = count
-                dst["moved"] = True
-                dst["built"] = False
-                win = winner(pos)
-                if win is not None:
-                    pos["winner"] = win
-            else:
-                src["moved"] = True
-                if sup_name is not None:
-                    grid[sup_name]["moved"] = True
-        else:
-            losses = result["attacker_losses"]
-            main_loss = min(count, losses)
-            src["armies"] -= main_loss
+        if captured:
+            src["armies"] -= atk_armies
             src["built_armies"] = min(src.get("built_armies", 0), src["armies"])
-            if src["armies"] > 0:
-                src["moved"] = True
+            if is_militia:
+                dst["town"]["militia"] = 0
+            if dst["terrain"] in ("town", "capital") and dst["owner"] != side:
+                if dst_name not in pos["captured_this_turn"]:
+                    pos["captured_this_turn"].append(dst_name)
+            dst["owner"] = side
+            # A pincer's support stays put, so a support-only win leaves the tile
+            # taken but unoccupied (0 armies) rather than moving the support in.
+            dst["armies"] = atk_armies
+            dst["moved"] = True
+            dst["built"] = False
+            win = winner(pos)
+            if win is not None:
+                pos["winner"] = win
+        else:
+            if is_militia:
+                dst["town"]["militia"] = def_armies
             else:
-                src["moved"] = False
-                src["built"] = False
+                dst["armies"] = def_armies
 
-            if sup_name is not None:
-                sup = grid[sup_name]
-                sup_loss = min(sup_count, losses - main_loss)
-                sup["armies"] -= sup_loss
-                sup["built_armies"] = min(sup.get("built_armies", 0), sup["armies"])
-                if sup["armies"] > 0:
-                    sup["moved"] = True
-                else:
-                    sup["moved"] = False
-                    sup["built"] = False
+        # The assault is the stack's one action for the turn: moved whether it
+        # wins and moves in, falls back, or is destroyed.
+        src["moved"] = True
+        if sup_name is not None:
+            grid[sup_name]["moved"] = True
         return pos
 
     # Non-combat move into empty or friendly tile
@@ -820,18 +834,24 @@ def selftest() -> int:
         assert not is_legal(pos_one, "M B4 A4 2")
 
     def test_resolve_attack() -> None:
-        # Margin 1 -> defender loses 1
+        # Margin 1 -> loser loses 1
         r1 = resolve_attack(3, 2, False, 4, 4)
         assert r1 == {
             "attacker_total": 7,
             "defender_total": 6,
+            "margin": 1,
             "winner": "attacker",
             "attacker_losses": 0,
             "defender_losses": 1,
         }
-        # Margin 3 -> loser loses 2
+        # Margin 3 -> loser loses 2 (1 + floor(3/3))
         r2 = resolve_attack(4, 2, False, 5, 4)
-        assert r2["winner"] == "attacker" and r2["defender_losses"] == 2
+        assert r2["margin"] == 3 and r2["winner"] == "attacker" and r2["defender_losses"] == 2
+        # Losses scale with the margin: 1 + floor(margin/3)
+        for margin, expected in ((1, 1), (2, 1), (3, 2), (5, 2), (6, 3), (9, 4), (12, 5)):
+            r = resolve_attack(10 + margin, 10, False, 1, 1)
+            assert r["margin"] == margin, (margin, r)
+            assert r["defender_losses"] == expected, (margin, r)
         # Tie -> defender wins, attacker loses 1
         r3 = resolve_attack(2, 2, False, 3, 3)
         assert r3["winner"] == "defender" and r3["attacker_losses"] == 1 and r3["defender_losses"] == 0
@@ -845,11 +865,11 @@ def selftest() -> int:
         assert r6["attacker_total"] == 7 and r6["defender_total"] == 6 and r6["winner"] == "attacker"
 
     def test_combat_advance_and_pincer() -> None:
-        # Defender survives on Crossroads (militia 2) -> attacker stays put
+        # Near parity on Crossroads (militia 2): round 1 wins by 1, round 2 loses
+        # by 3, then the stop rule breaks the assault off (1 vs 1 is not >).
         pos = copy.deepcopy(initial_position())
         pos["grid"]["B4"]["owner"] = "S"
         pos["grid"]["B4"]["armies"] = 3
-        # Force attacker 3+2=5 vs militia 2+2=4 -> margin 1 -> 1 militia left
         class FixedRng(random.Random):
             def __init__(self, seq):
                 super().__init__(0)
@@ -857,10 +877,10 @@ def selftest() -> int:
             def randint(self, a, b):
                 return next(self._it)
 
-        pos_surv = apply_move(pos, "M B4 B3 3", rng=FixedRng([2, 2]))
+        pos_surv = apply_move(pos, "M B4 B3 3", rng=FixedRng([2, 2, 1, 6]))
         assert pos_surv["grid"]["B3"]["owner"] is None
         assert pos_surv["grid"]["B3"]["town"]["militia"] == 1
-        assert pos_surv["grid"]["B4"]["armies"] == 3
+        assert pos_surv["grid"]["B4"]["armies"] == 1  # lost 2 in the second round
         assert pos_surv["grid"]["B4"]["moved"] is True
 
         # Pincer win: main advances, support stays put and marked moved
@@ -875,6 +895,37 @@ def selftest() -> int:
         assert pos_win["grid"]["B4"]["armies"] == 0
         assert pos_win["grid"]["C3"]["armies"] == 2
         assert pos_win["grid"]["C3"]["moved"] is True
+
+    def test_assault_margin_wipe_and_destruction() -> None:
+        # A big stack wipes a small garrison in one round and moves in with no losses.
+        pos = copy.deepcopy(initial_position())
+        pos["grid"]["B4"]["owner"] = "S"
+        pos["grid"]["B4"]["armies"] = 12
+
+        class SeqRng(random.Random):
+            def __init__(self, seq):
+                super().__init__(0)
+                self._it = iter(seq)
+            def randint(self, a, b):
+                return next(self._it)
+
+        wiped = apply_move(pos, "M B4 B3 12", rng=SeqRng([4, 1]))
+        assert wiped["grid"]["B3"]["owner"] == "S"
+        assert wiped["grid"]["B3"]["armies"] == 12
+        assert wiped["grid"]["B3"]["town"]["militia"] == 0
+        assert wiped["grid"]["B4"]["armies"] == 0
+        assert wiped["grid"]["B4"]["moved"] is True
+        assert wiped["captured_this_turn"] == ["B3"]
+
+        # A hopeless assault is destroyed: the stack is gone and still marked moved.
+        pos2 = copy.deepcopy(initial_position())
+        pos2["grid"]["B4"]["owner"] = "S"
+        pos2["grid"]["B4"]["armies"] = 1
+        dead = apply_move(pos2, "M B4 B3 1", rng=SeqRng([1, 6]))
+        assert dead["grid"]["B4"]["armies"] == 0
+        assert dead["grid"]["B4"]["moved"] is True
+        assert dead["grid"]["B3"]["town"]["militia"] == 2  # untouched: the attacker lost the round
+        assert dead["grid"]["B3"]["owner"] is None
 
     def test_income_and_turn_handoff() -> None:
         pos = copy.deepcopy(initial_position())
@@ -948,6 +999,7 @@ def selftest() -> int:
     check("splitting_and_vacating", test_splitting_and_vacating)
     check("resolve_attack", test_resolve_attack)
     check("combat_advance_and_pincer", test_combat_advance_and_pincer)
+    check("assault_margin_wipe_and_destruction", test_assault_margin_wipe_and_destruction)
     check("income_and_turn_handoff", test_income_and_turn_handoff)
     def test_diagram_cell_input() -> None:
         raw = {

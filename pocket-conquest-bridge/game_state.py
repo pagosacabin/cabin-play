@@ -108,30 +108,20 @@ def _capital_map_arg(capitals):
     return out
 
 
-def _treasure(value, field):
+def _treasure(value, name):
     """Validate a page tile's `treasure`: {kind, bonus} or None (0285).
 
     The page decides placement (2-3 plains tiles, relics at least 2 spaces from
     any capital or town); this only bounds-checks the shape the bridge acts on.
+    The engine owns the validation so the two shapes cannot drift: this wrapper
+    only turns its ValueError into the 400 the adapter raises.
     """
     if value is None:
         return None
-    if not isinstance(value, dict):
-        raise GameStateError("%s must be an object or null" % field)
-    kind = value.get("kind")
-    if not isinstance(kind, str) or kind.strip().lower() not in pc.TREASURE_KINDS:
-        raise GameStateError("%s.kind must be gold, armies or relic" % field)
-    kind = kind.strip().lower()
-    bonus = value.get("bonus")
-    if bonus is not None:
-        if not isinstance(bonus, str) or bonus.strip().lower() not in pc.RELIC_BONUSES:
-            raise GameStateError("%s.bonus must be attack, defense or null" % field)
-        bonus = bonus.strip().lower()
-    if kind == "relic" and bonus is None:
-        raise GameStateError("%s relic must be attack or defense" % field)
-    if kind != "relic" and bonus is not None:
-        raise GameStateError("%s %s treasure cannot carry a bonus" % (field, kind))
-    return {"kind": kind, "bonus": bonus}
+    try:
+        return pc._normalise_treasure(name, value)
+    except ValueError as exc:
+        raise GameStateError(str(exc))
 
 
 def capital_mapping_from_page(raw):
@@ -259,7 +249,7 @@ def engine_position_from_page(raw, side, capitals=None):
             "moved": moved,
             "built": built_armies > 0,
             "built_armies": built_armies,
-            "treasure": _treasure(cell.get("treasure"), "tile %s treasure" % name),
+            "treasure": _treasure(cell.get("treasure"), name),
         }
 
     try:

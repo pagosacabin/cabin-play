@@ -68,3 +68,33 @@ full scale, and re-renders `src/notice_sd.h` to 97.7 % of its bytes from the tex
 `env:n16r8-photo-empty` is a **bench instrument, never shipped**: it makes a readable
 card report an empty library (`-DEMPTY_LIBRARY_SIM`), so the middle state can be
 exercised without pulling the card or changing a byte on it.
+
+## The prompts have a mouth now (0286)
+
+Both prompts ask their question from a rotating set of five lines -- Stephen's
+wording, verbatim:
+
+| prompt | lines |
+|---|---|
+| keep/discard, after a shoot | "Keeper or kindling?" / "Wall-worthy, or bin it?" / "Frame it or forget it?" / "Keep it, or it never happened?" / "Worth the wall space?" |
+| hold-to-delete | "Shred it? No take-backs." / "Nuke it from orbit?" / "This one's getting the boot. Sure?" / "This one's getting evicted." / "Last showing for this photo." |
+
+Rotation is **round-robin per prompt**, so five shows walk the whole set in order
+and then start over; the log names the line shown (`flavor     : keep prompt 3/5
+"Frame it or forget it?"`).  Only the question rotates.  The answers, the hold
+times and the instruction line under the question ("press = keep  hold 2 s =
+discard") are unchanged -- the instruction line is copied byte for byte out of the
+0258 strips, which is why `prompt_strip.h` / `delete_strip.h` stay in the tree as
+the generator's style base even though nothing compiles them in any more.
+
+`tools/make_strip.py` generates `src/flavor_strips.h`: headline DejaVu Sans Bold,
+brand orange, ink top y=15 (the size measured back off the 0258 strips), shrunk to
+the largest size <= 26 px that still leaves a 16 px margin -- 26 for the keep set,
+23 for the longer delete set.  It also writes the ten strips as PNGs to
+`bench/flavor/`, which is exactly what the DAC is fed.
+
+`env:n16r8-photo-flavor` is a **bench instrument, never shipped**: at boot it puts
+all ten strips through the real `build_confirm_view()` + `publish()` path over a
+synthetic photo and logs each one's CRC, so the strips can be seen on the frame
+without a hand on the button.  It never answers a prompt and never writes to the
+card.

@@ -30,10 +30,12 @@
 #include <dirent.h>
 #include "esp_random.h"      /* 0259: shuffle the slideshow order */
 #include <sys/stat.h>
-#include "prompt_strip.h"    /* 0254: pre-rendered keep/discard prompt */
+#include "flavor_strips.h"   /* 0286: the five keep and five delete prompt lines */
 #include "notice_deleted.h"  /* 0254: shown after a discard */
 #include "notice_camera.h"   /* 0256: shown when a capture fails */
-#include "delete_strip.h"    /* 0257: the silent delete confirm */
+/* 0286: prompt_strip.h / delete_strip.h are no longer compiled in -- they are the
+ * style base tools/make_strip.py renders from, and their instruction line (rows
+ * 40..79) is copied into every flavour strip byte for byte. */
 #include "notice_deleting.h" /* 0257: shown while a photo is removed */
 #include "notice_sd.h"       /* 0277: shown when the card cannot be contacted */
 #include "notice_no_photos.h" /* 0282: shown when the card is readable but holds no photos */
@@ -126,6 +128,24 @@ static int s_restore_tries;                /* 0260: bounded retry of a failed re
  * photograph is on the glass, so a hold can never open the delete confirm for a
  * photo hidden behind a notice or a confirm whose restore failed (review, 5th pass). */
 static volatile bool s_photo_on_panel;
+
+/* 0286: the prompt question rotates through Stephen's five lines per prompt.
+ * Round-robin, not random: every line is shown in turn (five prompts = the full
+ * set, in order, then it starts over), so "every line gets shown over time" is
+ * countable instead of a matter of luck, and the log names the line shown.  The
+ * question is the only thing that rotates; the answers, hold times and the
+ * instruction line under the question are exactly what they were. */
+static uint8_t s_flavor_keep_next, s_flavor_del_next;
+static const char *const s_flavor_kind_keep = "keep";
+static const char *const s_flavor_kind_delete = "delete";
+
+static int next_flavor(uint8_t *counter, const char *const *text, const char *kind)
+{
+    int i = (int)(*counter % FLAVOR_COUNT);
+    *counter = (uint8_t)((i + 1) % FLAVOR_COUNT);
+    app_logf("flavor     : %s prompt %d/%d \"%s\"\n", kind, i + 1, FLAVOR_COUNT, text[i]);
+    return i;
+}
 static bool s_hold_is_photo;   /* 0254: hold the slideshow while a notice shows */
 static volatile bool     s_notice_restore;  /* 0256: put the previous photo back when it expires */
 static volatile int32_t  s_cur = -1;        /* 0257: index of the photograph on the panel */
@@ -960,7 +980,8 @@ static void delete_current_photo(uint32_t *show_idx, int64_t *last_show)
 
     snapshot_previous();                       /* the photo, for the cancel path */
     uint8_t *fb = s_buf[s_w];
-    build_confirm_view(fb, s_hold, DELETE_STRIP, DELETE_STRIP_H);
+    int flavor = next_flavor(&s_flavor_del_next, FLAVOR_DELETE_TEXT, s_flavor_kind_delete);
+    build_confirm_view(fb, s_hold, FLAVOR_DELETE[flavor], FLAVOR_STRIP_H);
     if (!publish(fb, "delete confirm")) {
         /* The confirm never reached the panel, so there is nothing to answer: a
          * press here must not delete a file the viewer cannot see a question about. */
@@ -1018,7 +1039,8 @@ static int finish_frame(void)
      * composed into the off-screen buffer with the prompt below it; nothing is
      * written to the card until the answer is keep. */
     uint8_t *dst = s_buf[s_w];
-    build_confirm_view(dst, s_rx, PROMPT_STRIP, PROMPT_STRIP_H);
+    int flavor = next_flavor(&s_flavor_keep_next, FLAVOR_KEEP_TEXT, s_flavor_kind_keep);
+    build_confirm_view(dst, s_rx, FLAVOR_KEEP[flavor], FLAVOR_STRIP_H);
     int64_t pub_us = esp_timer_get_time();
     bool prompt_up = publish(dst, "keep prompt");   /* photo + prompt on screen */
     if (prompt_up) s_photo_on_panel = false;
@@ -1091,6 +1113,60 @@ static int finish_frame(void)
     s_need_report = true;
     return 1;
 }
+
+/* ---- 0286 bench instrument (bench env only) ----------------------------- */
+#ifdef FLAVOR_SIM
+/* The prompts are normally opened by a press on GPIO14, and no cron tick has
+ * hands.  This sweep therefore puts every flavour strip through the SAME
+ * production path a real prompt uses -- build_confirm_view() then publish() --
+ * over a synthetic photograph, so "the strip reached the panel" is measured on
+ * the frame rather than argued from the generator.  It also runs next_flavor()
+ * past the wrap so the round-robin order is in the log.  It never writes to the
+ * card and never answers a prompt: no press, no delete, no store. */
+static uint32_t flavor_crc32(const uint8_t *p, size_t n)
+{
+    uint32_t c = 0xFFFFFFFFu;
+    for (size_t i = 0; i < n; i++) {
+        c ^= p[i];
+        for (int k = 0; k < 8; k++) c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1u)));
+    }
+    return ~c;
+}
+
+static void flavor_bench_sweep(void)
+{
+    for (int i = 0; i < FB_BYTES; i++)        /* a stand-in photograph */
+        s_hold[i] = (uint8_t)(((i % OUT_W) * 3 + (i / OUT_W)) & 0x3F);
+
+    for (int kind = 0; kind < 2; kind++) {
+        const char *tag = kind ? "delete" : "keep";
+        for (int i = 0; i < FLAVOR_COUNT; i++) {
+            const uint8_t *strip = (kind ? FLAVOR_DELETE : FLAVOR_KEEP)[i];
+            const char *text = (kind ? FLAVOR_DELETE_TEXT : FLAVOR_KEEP_TEXT)[i];
+            uint8_t *fb = s_buf[s_w];
+            build_confirm_view(fb, s_hold, strip, FLAVOR_STRIP_H);
+            bool up = publish(fb, kind ? "bench delete prompt" : "bench keep prompt");
+            app_logf("bench      : %s prompt %d/%d \"%s\" strip crc %08x, published %s\n",
+                     tag, i + 1, FLAVOR_COUNT, text, (unsigned)flavor_crc32(strip, (size_t)FLAVOR_STRIP_W * FLAVOR_STRIP_H),
+                     up ? "yes" : "NO");
+            write_report();
+            vTaskDelay(pdMS_TO_TICKS(3000));
+        }
+    }
+
+    app_logf("bench      : rotation order, keep then delete\n");
+    for (int k = 0; k < FLAVOR_COUNT + 2; k++) {
+        int i = next_flavor(&s_flavor_keep_next, FLAVOR_KEEP_TEXT, s_flavor_kind_keep);
+        app_logf("bench      : keep   %d -> %d/%d\n", k + 1, i + 1, FLAVOR_COUNT);
+    }
+    for (int k = 0; k < FLAVOR_COUNT + 2; k++) {
+        int i = next_flavor(&s_flavor_del_next, FLAVOR_DELETE_TEXT, s_flavor_kind_delete);
+        app_logf("bench      : delete %d -> %d/%d\n", k + 1, i + 1, FLAVOR_COUNT);
+    }
+    app_logf("bench      : sweep done, returning to the live loop\n");
+    write_report();
+}
+#endif
 
 /* ---- the loop ----------------------------------------------------------- */
 void live_start(esp_lcd_panel_handle_t panel)
@@ -1172,6 +1248,11 @@ void live_start(esp_lcd_panel_handle_t panel)
     }
     /* flushed last, so a card-failure boot is diagnosable from the log alone */
     write_report();
+
+#ifdef FLAVOR_SIM
+    flavor_bench_sweep();          /* 0286: bench env only, see the comment above */
+    write_report();
+#endif
 
     /* 0259: no placeholder any more.  The splash stays on the panel until the
      * first card photo is published, so the first slide must not wait out a dwell. */

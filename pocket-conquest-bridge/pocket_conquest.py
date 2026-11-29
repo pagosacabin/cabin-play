@@ -22,6 +22,19 @@ INCOME_CAPITAL = 5
 INCOME_TOWN = 4
 INCOME_LAND = 2
 
+# Treasures (rules.md, Treasures section decided 2026-11-28): a few plain tiles
+# per board carry one. Gold and armies pay out once, the first time a stack moves
+# onto the tile, and the tile then becomes an ordinary owned plain; a relic stays
+# on its tile, belongs to the tile's owner, and adds +2 to that holder's combat
+# total on the tile (attack relic when it attacks from the tile, defense relic
+# when it defends the tile).
+TREASURE_KINDS = frozenset(("gold", "armies", "relic"))
+RELIC_BONUSES = frozenset(("attack", "defense"))
+TREASURE_GOLD = 10
+TREASURE_ARMIES = 3
+RELIC_BONUS = 2
+
+
 HILLS = frozenset(("B1", "C2", "D4", "F1", "A5"))
 INITIAL_TOWNS = {
     "D1": ("Northford", 1),
@@ -88,6 +101,7 @@ def initial_position() -> dict:
                 "moved": False,
                 "built": False,
                 "built_armies": 0,
+                "treasure": None,
             }
         elif name in INITIAL_TOWNS:
             town_name, militia = INITIAL_TOWNS[name]
@@ -100,6 +114,7 @@ def initial_position() -> dict:
                 "moved": False,
                 "built": False,
                 "built_armies": 0,
+                "treasure": None,
             }
         elif name in HILLS:
             grid[name] = {
@@ -111,6 +126,7 @@ def initial_position() -> dict:
                 "moved": False,
                 "built": False,
                 "built_armies": 0,
+                "treasure": None,
             }
         else:
             grid[name] = {
@@ -122,6 +138,7 @@ def initial_position() -> dict:
                 "moved": False,
                 "built": False,
                 "built_armies": 0,
+                "treasure": None,
             }
     return {
         "side": "S",
@@ -130,6 +147,34 @@ def initial_position() -> dict:
         "grid": grid,
         "captured_this_turn": [],
     }
+
+
+def _normalise_treasure(name: str, raw: object) -> dict | None:
+    """Validate one tile's `treasure` field: {kind, bonus} or None.
+
+    The page owns placement (2-3 plains tiles, a relic at least 2 spaces from
+    every capital and town); the bridge validates only the shape it must act on,
+    so a placement the page decides is never second-guessed with a 400.
+    """
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise ValueError(f"Tile {name} treasure must be an object or null")
+    kind = raw.get("kind")
+    if not isinstance(kind, str) or kind.strip().lower() not in TREASURE_KINDS:
+        raise ValueError(f"Tile {name} treasure kind must be gold, armies or relic")
+    kind = kind.strip().lower()
+    bonus = raw.get("bonus")
+    if bonus is not None:
+        if not isinstance(bonus, str) or bonus.strip().lower() not in RELIC_BONUSES:
+            raise ValueError(f"Tile {name} treasure bonus must be attack, defense or null")
+        bonus = bonus.strip().lower()
+    if kind == "relic":
+        if bonus is None:
+            raise ValueError(f"Tile {name} relic must say whether it is attack or defense")
+    elif bonus is not None:
+        raise ValueError(f"Tile {name} {kind} treasure cannot carry a bonus")
+    return {"kind": kind, "bonus": bonus}
 
 
 def _normalise_tile(name: str, raw_tile: object) -> dict:
@@ -194,6 +239,8 @@ def _normalise_tile(name: str, raw_tile: object) -> dict:
     if not _is_strict_int(built_armies) or built_armies < 0 or built_armies > armies:
         raise ValueError(f"Tile {name} built_armies must be an int between 0 and armies")
 
+    treasure = _normalise_treasure(name, raw_tile.get("treasure"))
+
     return {
         "terrain": terrain,
         "owner": owner,
@@ -203,6 +250,7 @@ def _normalise_tile(name: str, raw_tile: object) -> dict:
         "moved": moved,
         "built": built_armies > 0,
         "built_armies": built_armies,
+        "treasure": treasure,
     }
 
 
@@ -495,13 +543,19 @@ def resolve_attack(
     attacker_roll: int,
     defender_roll: int,
     support_armies: int = 0,
+    attacker_relic_bonus: int = 0,
+    defender_relic_bonus: int = 0,
 ) -> dict:
     """Resolve one assault round deterministically: totals, winner, and margin-scaled losses.
 
     The loser loses 1 army plus 1 more per 3 points of margin; the winner loses none.
+    `attacker_relic_bonus` / `defender_relic_bonus` carry a held relic's +2 (a
+    relic adds to the holder's total while the fight is on its tile).
     """
-    attacker_total = attacker_armies + support_armies + attacker_roll
-    defender_total = defender_armies + defender_roll + (1 if defender_on_hill else 0)
+    attacker_total = attacker_armies + support_armies + attacker_roll + attacker_relic_bonus
+    defender_total = (
+        defender_armies + defender_roll + (1 if defender_on_hill else 0) + defender_relic_bonus
+    )
     if attacker_total > defender_total:
         margin = attacker_total - defender_total
         return {
@@ -537,6 +591,45 @@ def _compute_income(position: dict, side: str) -> int:
         else:
             total += INCOME_LAND
     return total
+
+
+def _treasure_of(tile: dict) -> dict | None:
+    """Return the tile's treasure, if it still carries one."""
+    treasure = tile.get("treasure")
+    return treasure if isinstance(treasure, dict) else None
+
+
+def _relic_bonus(tile: dict, side: str, bonus: str) -> int:
+    """+2 when `side` holds a relic of this kind on `tile`, else 0.
+
+    A relic belongs to the tile's owner, so capturing the tile hands the +2 to
+    the new holder and the old one loses it with no extra bookkeeping.
+    """
+    treasure = _treasure_of(tile)
+    if treasure is None or treasure["kind"] != "relic" or treasure["bonus"] != bonus:
+        return 0
+    if tile["owner"] != side:
+        return 0
+    return RELIC_BONUS
+
+
+def _claim_treasure(pos: dict, side: str, tile: dict) -> None:
+    """Pay out a gold or armies cache a stack has just moved onto.
+
+    Gold and reinforcements are one-shot: the tile becomes an ordinary owned
+    plain afterwards. A relic is left alone -- it stays and changes hands with
+    the tile.
+    """
+    treasure = _treasure_of(tile)
+    if treasure is None:
+        return
+    if treasure["kind"] == "gold":
+        pos["gold"][side] += TREASURE_GOLD
+    elif treasure["kind"] == "armies":
+        tile["armies"] += TREASURE_ARMIES
+    else:
+        return
+    tile["treasure"] = None
 
 
 def apply_move(position: dict, move: str, rng: random.Random | None = None) -> dict:
@@ -589,6 +682,12 @@ def apply_move(position: dict, move: str, rng: random.Random | None = None) -> d
         # the defenders' (deterministic stop rule for the AI's moves).
         atk_armies = count
         sup_armies = sup_count if sup_name is not None else 0
+        # A held relic adds +2 to its holder's total while the fight is on its
+        # tile: the attacker stands on `src`, the defender on `dst`. A captured
+        # tile's relic then belongs to the attacker, so the bonus flips sides
+        # with the tile on the next fight.
+        atk_relic = _relic_bonus(src, side, "attack")
+        def_relic = _relic_bonus(dst, _other_side(side), "defense")
         captured = False
         while True:
             result = resolve_attack(
@@ -598,6 +697,8 @@ def apply_move(position: dict, move: str, rng: random.Random | None = None) -> d
                 roller.randint(1, 6),
                 roller.randint(1, 6),
                 support_armies=sup_armies,
+                attacker_relic_bonus=atk_relic,
+                defender_relic_bonus=def_relic,
             )
             if result["winner"] == "attacker":
                 def_armies = max(0, def_armies - result["defender_losses"])
@@ -636,6 +737,9 @@ def apply_move(position: dict, move: str, rng: random.Random | None = None) -> d
             dst["armies"] = atk_armies
             dst["moved"] = True
             dst["built"] = False
+            # Moving onto the tile is what claims its treasure, and an assault
+            # that takes it is a move onto it (a failed assault claims nothing).
+            _claim_treasure(pos, side, dst)
             win = winner(pos)
             if win is not None:
                 pos["winner"] = win
@@ -667,6 +771,7 @@ def apply_move(position: dict, move: str, rng: random.Random | None = None) -> d
     dst["owner"] = side
     dst["armies"] += count
     dst["moved"] = True
+    _claim_treasure(pos, side, dst)
     win = winner(pos)
     if win is not None:
         pos["winner"] = win
@@ -713,6 +818,33 @@ def describe(position: dict) -> str:
         cells = [f"{_format_cell(grid[f'{col}{row}']):<5}" for col in COLS]
         lines.append(f" {row} " + " ".join(cells).rstrip())
     return "\n".join(lines)
+
+
+def treasure_summary(position: dict) -> str:
+    """One line naming every treasure still on the board, for the prompt.
+
+    The page marks treasure tiles on its own board; this is so the model can see
+    them too, and knows whose relic is whose.
+    """
+    parts: list[str] = []
+    for name in TILE_NAMES:
+        tile = position["grid"][name]
+        treasure = _treasure_of(tile)
+        if treasure is None:
+            continue
+        if treasure["kind"] == "gold":
+            parts.append(f"{name} gold cache (+{TREASURE_GOLD} gold on claim)")
+        elif treasure["kind"] == "armies":
+            parts.append(f"{name} reinforcements (+{TREASURE_ARMIES} armies on claim)")
+        else:
+            holder = tile["owner"] or "unheld"
+            parts.append(
+                f"{name} {treasure['bonus']} relic (+{RELIC_BONUS} to its holder's "
+                f"{treasure['bonus']} on that tile; held by {holder})"
+            )
+    if not parts:
+        return ""
+    return "TREASURES: " + "; ".join(parts) + "."
 
 
 def selftest() -> int:
@@ -992,6 +1124,149 @@ def selftest() -> int:
         except ValueError:
             pass
 
+    # --- 0285: treasures (gold, reinforcements, relics) --------------------
+
+    def test_treasure_shape_validation() -> None:
+        base = initial_position()
+        for treasure in (
+            {"kind": "gems"},
+            {"kind": "gold", "bonus": "attack"},
+            {"kind": "relic"},
+            {"kind": "relic", "bonus": "speed"},
+            {"kind": True},
+            "gold",
+        ):
+            raw = copy.deepcopy(base)
+            raw["grid"]["C4"]["treasure"] = treasure
+            try:
+                normalise_position(raw)
+                raise AssertionError(f"{treasure!r} was accepted as a treasure")
+            except ValueError:
+                pass
+        # The three legal shapes survive a normalise round-trip, and case and
+        # padding are normalised rather than echoed.
+        raw = copy.deepcopy(base)
+        raw["grid"]["C4"]["treasure"] = {"kind": " Gold "}
+        raw["grid"]["D3"]["treasure"] = {"kind": "armies", "bonus": None}
+        raw["grid"]["E2"]["treasure"] = {"kind": "relic", "bonus": "Defense"}
+        pos = normalise_position(raw)
+        assert pos["grid"]["C4"]["treasure"] == {"kind": "gold", "bonus": None}
+        assert pos["grid"]["D3"]["treasure"] == {"kind": "armies", "bonus": None}
+        assert pos["grid"]["E2"]["treasure"] == {"kind": "relic", "bonus": "defense"}
+        assert pos["grid"]["A1"]["treasure"] is None
+        # A tile that never carried one normalises to None, not to a missing key.
+        assert "treasure" in pos["grid"]["B5"]
+
+    def test_gold_claim_is_exactly_ten_once() -> None:
+        pos = copy.deepcopy(initial_position())
+        pos["grid"]["B4"]["treasure"] = {"kind": "gold", "bonus": None}
+        assert _is_attack_target(pos["grid"]["B4"], "S") is False
+        after = apply_move(pos, "M B5 B4 2")
+        assert after["gold"]["S"] == 20, after["gold"]
+        assert after["gold"]["R"] == 10
+        assert after["grid"]["B4"]["terrain"] == "plain"
+        assert after["grid"]["B4"]["owner"] == "S" and after["grid"]["B4"]["armies"] == 2
+        assert after["grid"]["B4"]["treasure"] is None
+        # The tile is an ordinary owned plain now: nothing more to claim.
+        later = apply_move(apply_move(after, "END"), "END")
+        purse = later["gold"]["S"]
+        again = apply_move(later, "M B4 B3 2")
+        assert again["gold"]["S"] == purse, (purse, again["gold"])
+
+    def test_armies_claim_joins_the_stack() -> None:
+        pos = copy.deepcopy(initial_position())
+        pos["grid"]["C5"]["treasure"] = {"kind": "armies", "bonus": None}
+        after = apply_move(pos, "M B5 C5 2")
+        assert after["grid"]["C5"]["owner"] == "S"
+        assert after["grid"]["C5"]["armies"] == 5, after["grid"]["C5"]  # 2 moved in + 3
+        assert after["grid"]["C5"]["treasure"] is None
+        assert after["gold"]["S"] == 10  # reinforcements are armies, not gold
+
+    def test_relic_bonus_shifts_totals_and_margin() -> None:
+        # Same armies, same rolls: the +2 is what turns a tie into a win.
+        plain = resolve_attack(2, 2, False, 6, 6)
+        assert plain["winner"] == "defender" and plain["attacker_losses"] == 1
+        with_attack = resolve_attack(2, 2, False, 6, 6, attacker_relic_bonus=RELIC_BONUS)
+        assert with_attack["attacker_total"] == plain["attacker_total"] + 2
+        assert with_attack["winner"] == "attacker" and with_attack["margin"] == 2
+        with_defense = resolve_attack(2, 2, False, 6, 6, defender_relic_bonus=RELIC_BONUS)
+        assert with_defense["defender_total"] == plain["defender_total"] + 2
+        assert with_defense["winner"] == "defender" and with_defense["margin"] == 2
+
+    def test_attack_relic_changes_a_live_combat() -> None:
+        class SeqRng(random.Random):
+            def __init__(self, seq):
+                super().__init__(0)
+                self._it = iter(seq)
+
+            def randint(self, a, b):
+                return next(self._it)
+
+        def board(relic: bool) -> dict:
+            pos = copy.deepcopy(initial_position())
+            pos["grid"]["B4"].update({"owner": "S", "armies": 2})
+            pos["grid"]["A4"].update({"owner": "R", "armies": 2})
+            if relic:
+                pos["grid"]["B4"]["treasure"] = {"kind": "relic", "bonus": "attack"}
+            return pos
+
+        rolls = [6, 6, 6, 6]
+        without = apply_move(board(False), "M B4 A4 2", rng=SeqRng(rolls))
+        assert without["grid"]["A4"]["owner"] == "R", without["grid"]["A4"]
+        assert without["grid"]["B4"]["armies"] == 1
+        with_relic = apply_move(board(True), "M B4 A4 2", rng=SeqRng(rolls))
+        assert with_relic["grid"]["A4"]["owner"] == "S", with_relic["grid"]["A4"]
+        # The relic stays put and belongs to whoever holds B4 (still S).
+        assert with_relic["grid"]["B4"]["treasure"] == {"kind": "relic", "bonus": "attack"}
+
+    def test_relic_transfers_with_the_tile() -> None:
+        class SeqRng(random.Random):
+            def __init__(self, seq):
+                super().__init__(0)
+                self._it = iter(seq)
+
+            def randint(self, a, b):
+                return next(self._it)
+
+        pos = copy.deepcopy(initial_position())
+        pos["grid"]["A4"].update({"owner": "R", "armies": 1})
+        pos["grid"]["A4"]["treasure"] = {"kind": "relic", "bonus": "defense"}
+        pos["grid"]["B4"].update({"owner": "S", "armies": 6})
+        assert _relic_bonus(pos["grid"]["A4"], "R", "defense") == RELIC_BONUS
+        taken = apply_move(pos, "M B4 A4 6", rng=SeqRng([6, 1]))
+        assert taken["grid"]["A4"]["owner"] == "S", taken["grid"]["A4"]
+        assert taken["grid"]["A4"]["treasure"] == {"kind": "relic", "bonus": "defense"}
+        assert _relic_bonus(taken["grid"]["A4"], "R", "defense") == 0
+        assert _relic_bonus(taken["grid"]["A4"], "S", "defense") == RELIC_BONUS
+
+        # The next combat on that tile carries the NEW holder's +2: R attacks the
+        # stack standing on the relic and loses 2 armies instead of 1.
+        after = apply_move(taken, "END")  # the capture was S's action: R is next
+        assert after["side"] == "R"
+
+        def counter(with_relic: bool):
+            p = copy.deepcopy(after)
+            if not with_relic:
+                p["grid"]["A4"]["treasure"] = None
+            p["grid"]["A3"].update({"owner": "R", "armies": 5})
+            return apply_move(p, "M A3 A4 5", rng=SeqRng([1, 1]))
+
+        lost_plain = 5 - counter(False)["grid"]["A3"]["armies"]
+        lost_relic = 5 - counter(True)["grid"]["A3"]["armies"]
+        assert lost_plain == 1, lost_plain
+        assert lost_relic == 2, lost_relic
+
+    def test_treasure_summary_names_every_tile() -> None:
+        pos = copy.deepcopy(initial_position())
+        assert treasure_summary(pos) == ""
+        pos["grid"]["C4"]["treasure"] = {"kind": "gold", "bonus": None}
+        pos["grid"]["D3"]["treasure"] = {"kind": "armies", "bonus": None}
+        pos["grid"]["E2"]["treasure"] = {"kind": "relic", "bonus": "attack"}
+        pos["grid"]["E2"].update({"owner": "R", "armies": 2})
+        text = treasure_summary(pos)
+        assert "C4 gold cache" in text and "D3 reinforcements" in text
+        assert "E2 attack relic" in text and "held by R" in text
+
     check("initial_legal_moves", test_initial_legal_moves)
     check("builds_validation", test_builds_validation)
     check("moved_and_built_flags", test_moved_and_built_flags)
@@ -1021,6 +1296,13 @@ def selftest() -> int:
         assert is_legal(pos, "M B5 B4 3")
 
     check("diagram_cell_input", test_diagram_cell_input)
+    check("treasure_shape_validation", test_treasure_shape_validation)
+    check("gold_claim_is_exactly_ten_once", test_gold_claim_is_exactly_ten_once)
+    check("armies_claim_joins_the_stack", test_armies_claim_joins_the_stack)
+    check("relic_bonus_shifts_totals_and_margin", test_relic_bonus_shifts_totals_and_margin)
+    check("attack_relic_changes_a_live_combat", test_attack_relic_changes_a_live_combat)
+    check("relic_transfers_with_the_tile", test_relic_transfers_with_the_tile)
+    check("treasure_summary_names_every_tile", test_treasure_summary_names_every_tile)
     check("win_condition", test_win_condition)
     check("bounds_full_turns_and_normalise", test_bounds_full_turns_and_normalise)
 

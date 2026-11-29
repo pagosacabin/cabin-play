@@ -70,6 +70,11 @@ never written to a file, logged, or echoed.
   - `moved`: true if the stack here already moved/attacked this turn.
   - `built_armies`: how many armies here were raised this turn — only those are
     immobile. `built` is accepted as a legacy flag and means `built_armies = armies`.
+  - `treasure`: `null`, or `{"kind": "gold" | "armies" | "relic", "bonus":
+    "attack" | "defense" | null}` (0285). Placement is the page's: 2-3 plains
+    tiles, a relic at least 2 spaces (Manhattan) from any capital or town. The
+    bridge only bounds-checks the shape it acts on — it never second-guesses a
+    placement with a 400.
 - `captured_this_turn`: tiles captured by the side that just moved (no building
   there until next turn).
 - `winner` (optional): `"S"` or `"R"` once a capital has been taken.
@@ -98,13 +103,32 @@ keeps the authoritative board.
 A malformed or illegal move string gives `is_legal(position, move) == False`, and
 `apply_move` raises `ValueError`.
 
+## Treasure tiles (0285)
+
+A tile may carry one treasure. Moving a stack onto it is what claims it, and an
+assault that takes the tile is such a move (a failed assault claims nothing):
+
+| kind | claim | afterwards |
+|---|---|---|
+| `gold` | +10 gold to the claiming side | treasure removed; the tile is an ordinary owned plain |
+| `armies` | +3 armies on the arriving stack | treasure removed; the tile is an ordinary owned plain |
+| `relic` | none — it stays | the relic belongs to the tile's owner and changes hands when the tile is captured |
+
+A relic adds **+2** to its holder's combat total while the fight is on its tile:
+an `attack` relic when the holder attacks from the tile (the attacking stack
+stands on it), a `defense` relic when the holder defends it (the tile being
+attacked). The bonus is part of the round's totals, so it shifts the margin and
+therefore the loser's losses. It follows the tile: capture the tile and the +2
+belongs to the new owner from the next fight on it.
+
 ## What the model is told, every move
 
 `agent_core.build_prompt()` sends the condensed but complete rules, a strategy
-line, the board, whose turn it is, both sides' gold and army totals, a `TACTICS:`
-line naming any capital-taking or clearly favourable attack, and the numbered
-list of legal moves. It asks for exactly one entry from that list and nothing
-else. A reply is accepted only if it is in the list — a bare list number, a
+line, the board, whose turn it is, both sides' gold and army totals, a `TREASURES:`
+line naming every treasure left on the board (and whose relic it is), a `TACTICS:`
+line naming any capital-taking, treasure-claiming or clearly favourable attack,
+and the numbered list of legal moves. It asks for exactly one entry from that
+list and nothing else. A reply is accepted only if it is in the list — a bare list number, a
 quoted move, or a move inside a sentence all parse; anything else is retried once
 with the error appended, and then the endpoint answers 500 so the page uses its
 own computer. It never answers a random legal move.

@@ -17,9 +17,14 @@ _RULES_CONDENSED = (
     "armies are strictly greater than the defenders' -- otherwise the assault ends, your stack "
     "stays put (marked moved) with its losses. Pincer (+): an adjacent stack adds its armies "
     "every round, stays put, and takes losses after the main stack. END collects gold (cap 5, "
-    "town 4, plain/hill 2). Win by occupying enemy capital. "
+    "town 4, plain/hill 2). Win by occupying enemy capital. TREASURE: 2-3 tiles hold one; moving a "
+    "stack onto it claims it -- a gold cache pays +10 gold, reinforcements add +3 armies to that "
+    "stack, and either is then gone. A relic stays on its tile and belongs to the tile's owner: an "
+    "attack relic adds +2 when its holder attacks from that tile, a defense relic adds +2 when its "
+    "holder defends it, and capturing the tile hands the relic to the taker. "
     "STRATEGY: gold compounds -- grab a weak militia town early, keep your capital garrisoned, "
-    "attack only with a stack that outnumbers the defender, and break off an assault that is "
+    "claim treasure you can reach before the enemy does, and hold a relic you own; attack only with "
+    "a stack that outnumbers the defender, and break off an assault that is "
     "grinding: a big stack wipes a small garrison in one round, a near-parity fight only bleeds you."
 )
 
@@ -86,8 +91,40 @@ def _tactics(position: dict, legal: list[str]) -> list[str]:
         elif attackers >= defenders + 2 + bonus:
             what = "militia town" if militia else "stack"
             good.append(f"{move} is a favourable attack ({attackers} vs {defenders} {what})")
-    hints = fatal[:2] + good[:2]
+    # Treasure is claimed by moving onto the tile (no combat needed), so it gets
+    # its own hint list: the model otherwise walks past a free +10 gold.
+    treasure_best: dict[tuple[str, str], tuple[int, str]] = {}
+    for move in legal:
+        parsed = pc._parse_move(move)
+        if not parsed or parsed[0] != "M":
+            continue
+        _, src, dst, count, _sup, _sup_count = parsed
+        treasure = pc._treasure_of(grid[dst])
+        if treasure is None or pc._is_attack_target(grid[dst], side):
+            continue  # a defended treasure is already in the combat hints
+        key = (src, dst)
+        if key not in treasure_best or count > treasure_best[key][0]:
+            treasure_best[key] = (count, move)
+    treasure: list[str] = []
+    for (_src, dst), (_count, move) in treasure_best.items():
+        kind = pc._treasure_of(grid[dst])
+        if kind["kind"] == "gold":
+            treasure.append(f"{move} claims a gold cache (+{pc.TREASURE_GOLD} gold)")
+        elif kind["kind"] == "armies":
+            treasure.append(f"{move} claims reinforcements (+{pc.TREASURE_ARMIES} armies)")
+        else:
+            treasure.append(
+                f"{move} takes a {kind['bonus']} relic "
+                f"(+{pc.RELIC_BONUS} {kind['bonus']} while you hold that tile)"
+            )
+    hints = fatal[:2] + treasure[:2] + good[:2]
     return hints
+
+
+def treasure_line(position: dict) -> str:
+    """The TREASURES: line, or '' when nothing is left to claim."""
+    summary = pc.treasure_summary(position)
+    return f"{summary}\n" if summary else ""
 
 
 def _tactics_block(position: dict, legal: list[str]) -> str:
@@ -110,6 +147,7 @@ def build_prompt(position: dict, legal: list[str]) -> str:
         f"Turn {position['turn']} | Side: {side} | "
         f"Gold S:{gold['S']} R:{gold['R']} | Armies S:{s_armies} R:{r_armies}\n"
         f"{board}\n"
+        f"{treasure_line(position)}"
         f"{_tactics_block(position, legal)}"
         f"Legal moves:\n{numbered}\n"
         f"If a TACTICS move is listed, prefer it. "
@@ -298,7 +336,23 @@ def selftest() -> int:
         quiet = pc.initial_position()
         assert "TACTICS:" not in build_prompt(quiet, pc.legal_moves(quiet))
 
+    def test_treasure_prompt_and_hints() -> None:
+        pos = pc.initial_position()
+        pos["grid"]["B4"]["treasure"] = {"kind": "gold", "bonus": None}
+        pos = pc.normalise_position(pos)
+        text = build_prompt(pos, pc.legal_moves(pos))
+        assert "TREASURES: B4 gold cache" in text, text
+        assert "claims a gold cache (+10 gold)" in text, text
+        pos2 = pc.initial_position()
+        pos2["grid"]["A4"].update({"owner": "R", "armies": 2})
+        pos2["grid"]["A4"]["treasure"] = {"kind": "relic", "bonus": "defense"}
+        text2 = build_prompt(pc.normalise_position(pos2), ["END"])
+        assert "A4 defense relic" in text2 and "held by R" in text2, text2
+        # With no treasure on the board there is no TREASURES line at all.
+        assert "TREASURES:" not in build_prompt(pc.initial_position(), ["END"])
+
     check("prompt_contents_and_length", test_prompt_contents_and_length)
+    check("treasure_prompt_and_hints", test_treasure_prompt_and_hints)
     check("bare_index_and_tactics", test_bare_index_and_tactics)
     check("good_answer", test_good_answer)
     check("illegal_well_formed_retried_and_rejected", test_illegal_well_formed_retried_and_rejected)

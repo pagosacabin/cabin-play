@@ -108,6 +108,32 @@ def _capital_map_arg(capitals):
     return out
 
 
+def _treasure(value, field):
+    """Validate a page tile's `treasure`: {kind, bonus} or None (0285).
+
+    The page decides placement (2-3 plains tiles, relics at least 2 spaces from
+    any capital or town); this only bounds-checks the shape the bridge acts on.
+    """
+    if value is None:
+        return None
+    if not isinstance(value, dict):
+        raise GameStateError("%s must be an object or null" % field)
+    kind = value.get("kind")
+    if not isinstance(kind, str) or kind.strip().lower() not in pc.TREASURE_KINDS:
+        raise GameStateError("%s.kind must be gold, armies or relic" % field)
+    kind = kind.strip().lower()
+    bonus = value.get("bonus")
+    if bonus is not None:
+        if not isinstance(bonus, str) or bonus.strip().lower() not in pc.RELIC_BONUSES:
+            raise GameStateError("%s.bonus must be attack, defense or null" % field)
+        bonus = bonus.strip().lower()
+    if kind == "relic" and bonus is None:
+        raise GameStateError("%s relic must be attack or defense" % field)
+    if kind != "relic" and bonus is not None:
+        raise GameStateError("%s %s treasure cannot carry a bonus" % (field, kind))
+    return {"kind": kind, "bonus": bonus}
+
+
 def capital_mapping_from_page(raw):
     """Freeze each capital tile's ORIGINAL side from a creation-time payload.
 
@@ -233,6 +259,7 @@ def engine_position_from_page(raw, side, capitals=None):
             "moved": moved,
             "built": built_armies > 0,
             "built_armies": built_armies,
+            "treasure": _treasure(cell.get("treasure"), "tile %s treasure" % name),
         }
 
     try:
@@ -274,6 +301,7 @@ def page_state_from_engine(position):
             "armies": armies,
             "immobile": immobile,
             "acquiredPly": ply if name in position.get("captured_this_turn", []) else 0,
+            "treasure": dict(tile["treasure"]) if tile.get("treasure") else None,
         }
     return {
         "game": "pocket-conquest",
@@ -558,6 +586,47 @@ def selftest():
                 continue
             raise AssertionError("capital map %r was accepted" % (bad,))
 
+    # --- 0285: treasures carried through the page adapter -------------------
+
+    def test_treasure_roundtrip():
+        payload = page_payload(1, "nord")
+        payload["board"]["C4"]["treasure"] = {"kind": "gold", "bonus": None}
+        payload["board"]["D3"]["treasure"] = {"kind": "relic", "bonus": "attack"}
+        pos = engine_position_from_page(payload, "S")
+        assert pos["grid"]["C4"]["treasure"] == {"kind": "gold", "bonus": None}
+        assert pos["grid"]["D3"]["treasure"] == {"kind": "relic", "bonus": "attack"}
+        back = page_state_from_engine(pos)
+        assert back["tiles"]["C4"]["treasure"] == {"kind": "gold", "bonus": None}
+        assert back["tiles"]["D3"]["treasure"] == {"kind": "relic", "bonus": "attack"}
+        assert back["tiles"]["A1"]["treasure"] is None
+
+    def test_treasure_claim_through_the_adapter():
+        payload = page_payload(1, "nord")
+        payload["board"]["B4"]["treasure"] = {"kind": "armies", "bonus": None}
+        pos = engine_position_from_page(payload, "S")
+        pos = pc.apply_move(pos, "M B5 B4 2")
+        back = page_state_from_engine(pos)
+        assert back["tiles"]["B4"]["owner"] == "nord"
+        assert back["tiles"]["B4"]["armies"] == 5, back["tiles"]["B4"]
+        assert back["tiles"]["B4"]["treasure"] is None
+
+    def test_bad_treasure_is_rejected():
+        for bad in (
+            {"kind": "gems"},
+            {"kind": "relic"},
+            {"kind": "gold", "bonus": "attack"},
+            {"kind": "relic", "bonus": "speed"},
+            "gold",
+            5,
+        ):
+            payload = page_payload(1, "nord")
+            payload["board"]["C4"]["treasure"] = bad
+            try:
+                engine_position_from_page(payload, "S")
+            except GameStateError:
+                continue
+            raise AssertionError("treasure %r was accepted" % (bad,))
+
     for name, fn in (
         ("test_roundtrip_initial", test_roundtrip_initial),
         ("test_partial_stack_stays_partly_movable", test_partial_stack_stays_partly_movable),
@@ -570,6 +639,9 @@ def selftest():
         ("test_captured_randomised_capital_reports_winner", test_captured_randomised_capital_reports_winner),
         ("test_store_remembers_capitals", test_store_remembers_capitals),
         ("test_capital_map_argument_is_validated", test_capital_map_argument_is_validated),
+        ("test_treasure_roundtrip", test_treasure_roundtrip),
+        ("test_treasure_claim_through_the_adapter", test_treasure_claim_through_the_adapter),
+        ("test_bad_treasure_is_rejected", test_bad_treasure_is_rejected),
     ):
         check(name, fn)
     for message in failures:

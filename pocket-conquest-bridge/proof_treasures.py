@@ -113,6 +113,7 @@ def income_of(tiles, owner):
 def ember_board(stack, dst, treasure, dst_owner=None, dst_armies=0, ember_gold=0):
     """Ember's live stack on C3 next to `dst`; every other ember tile is spent."""
     pos = pc.initial_position()
+    pos["side"] = "R"
     pos["turn"] = 2
     for name in pc.TILE_NAMES:
         tile = pos["grid"][name]

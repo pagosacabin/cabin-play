@@ -56,18 +56,26 @@ def _tactics(position: dict, legal: list[str]) -> list[str]:
     side = position["side"]
     fatal: list[str] = []
     good: list[str] = []
+    # One hint per (source, target), naming the strongest commitment: legal moves
+    # are enumerated small-count-first, and naming the smallest viable split both
+    # under-commits and turns a one-round wipe into a grind.
+    best: dict[tuple[str, str], tuple[int, str]] = {}
     for move in legal:
         parsed = pc._parse_move(move)
         if not parsed or parsed[0] != "M":
             continue
         _, src, dst, count, sup, sup_count = parsed
-        tile = grid[dst]
-        if not pc._is_attack_target(tile, side):
+        if not pc._is_attack_target(grid[dst], side):
             continue  # only real combats are worth a hint
+        attackers = count + sup_count
+        key = (src, dst)
+        if key not in best or attackers > best[key][0]:
+            best[key] = (attackers, move)
+    for (src, dst), (attackers, move) in best.items():
+        tile = grid[dst]
         militia = tile["town"]["militia"] if tile["town"] else 0
         defenders = militia if militia > 0 else tile["armies"]
         bonus = 1 if tile["terrain"] == "hill" else 0
-        attackers = count + sup_count
         if tile["capital"] not in (None, side) and tile["owner"] != side:
             if attackers >= defenders:
                 fatal.append(f"{move} takes their capital and WINS the game")

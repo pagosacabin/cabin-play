@@ -56,9 +56,10 @@ def _tactics(position: dict, legal: list[str]) -> list[str]:
     side = position["side"]
     fatal: list[str] = []
     good: list[str] = []
-    # One hint per (source, target), naming the strongest commitment: legal moves
-    # are enumerated small-count-first, and naming the smallest viable split both
-    # under-commits and turns a one-round wipe into a grind.
+    # One hint per (source, target), naming the strongest commitment. Legal moves
+    # are enumerated small-count-first, and the weakest viable split both
+    # under-commits and turns a one-round wipe into a grind, so this loop keeps
+    # the largest commitment for each target instead of the first one it sees.
     best: dict[tuple[str, str], tuple[int, str]] = {}
     for move in legal:
         parsed = pc._parse_move(move)

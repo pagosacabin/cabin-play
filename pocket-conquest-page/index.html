@@ -194,6 +194,16 @@
       .log .lt { color: var(--ink-soft); font-size: .74rem; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; display: block; }
       .log .battle { background: color-mix(in srgb, var(--danger) 7%, transparent); }
       .log .gold { color: var(--gold); font-weight: 700; }
+      .techbar { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; margin-top: 10px; }
+      .techbar .tside { display: flex; align-items: center; gap: 6px; font-size: .82rem; }
+      .techbar .tname { font-weight: 700; color: var(--ink-soft); }
+      .techbar .chip { border: 1px solid var(--line); border-radius: 999px; padding: 1px 8px; background: var(--panel-2); }
+      .techbar .chip.none { opacity: .55; }
+      .techbar .tresearch { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: .8rem; color: var(--ink-soft); }
+      .techbar .techbtn { font: inherit; border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 8px; padding: 3px 8px; cursor: pointer; }
+      .techbar .techbtn:disabled { opacity: .45; cursor: default; }
+      .techbar .techbtn .cost { margin-left: 5px; color: var(--gold); font-weight: 700; }
+      .techbar .techbtn.done { border-color: var(--reach); }
 
       details.rules { margin-top: 10px; }
       details.rules summary { cursor: pointer; font-family: "Marcellus", Georgia, serif; font-size: 1.05rem; padding: 6px 0; }
@@ -217,9 +227,10 @@
     <div class="wrap">
       <h1>Pocket Conquest</h1>
       <p class="sub">Nordhold vs the Ember Court on a 7×7 field. Take Emberhold to win — lose Nordhold and it's over.</p>
-      <p class="verline" id="verLine"><b>v1.1</b> — 7×7 field · four towns with militia growth · 3–4 treasures</p>
+      <p class="verline" id="verLine"><b>v1.1</b> — 7×7 field · four towns with militia growth · 3–4 treasures · a 4-tech tree</p>
 
       <div class="score" id="scoreboard"></div>
+      <div class="techbar" id="techBar"></div>
 
       <div class="board-frame">
         <div class="colheads" id="colheads"></div>
@@ -326,6 +337,7 @@
             <li><b>Combined assault:</b> friendly stacks next to the target can join the assault — their armies are summed with the main stack's every round. They stay put; only the main stack advances when the tile falls. Every stack that fights is spent for the turn.</li>
             <li><b>Treasures:</b> 3 or 4 plains tiles per board hold a treasure (2 or 3 in a v1.0 6×5 game), placed at least 2 spaces away from any capital or town and marked with a dashed gold border so you can fight over them. Move onto a treasure tile to claim it. A <b>gold cache</b> pays +10 gold and a <b>reinforcements</b> cache adds 3 armies to the claiming stack — both are gone once claimed. A <b>relic</b> stays on its tile and is randomly an attack or defense relic: +2 while you hold the tile. An attack relic adds +2 to your assault rolls when attacking from that tile; a defense relic adds +2 to your rolls when defending that tile. Lose the tile, lose the bonus — the tile's new owner holds the relic.</li>
             <li><b>Town growth:</b> at the start of every third turn (turns 3, 6, 9 …) every town on the board adds 1 militia, up to 4. Paper-playable: put one more token on each town. A town's militia fights before the owner's stack, so a grown town is a real obstacle — and a town you take keeps growing its militia back.</li>
+            <li><b>Tech tree (4 techs, flat — no prerequisites):</b> at the start of your turn, before any stack moves or any army is built, you may research <b>one</b> tech and pay its cost at once. Both sides can research. <b>Smithing</b> (10g) +1 to your assault rolls; <b>Fortification</b> (10g) +1 to your defense rolls; <b>Logistics</b> (15g) your stacks may move 2 tiles — a stack that moves 2 tiles cannot attack that turn; <b>Banking</b> (15g) each town you own pays +1 gold. A tech bonus adds to a relic bonus: a held attack relic and Smithing is +3 on that tile. Paper-playable: a small chart with a token on each tech you own.</li>
             <li><b>Income</b> lands at the end of your turn: capital 5, each town 4, every other tile you hold 2 — including tiles you've left empty. Held territory pays until someone takes it from you.</li>
           </ul>
         </details>
@@ -450,6 +462,17 @@ function randomLayout(shape) {
 }
 var SIDE_NAME = { nord: "Nordhold", ember: "Ember Court", neutral: "Neutral" };
 var ARMY_COST = 5;
+// v1.1 tech tree (task 0292b): flat, no prerequisites, four techs. At most one
+// research per turn, and only as your first action -- before any stack moves or
+// any army is built. Cost is paid at once and the effect is immediate. Every
+// effect is paper-playable: a token on a small chart plus arithmetic.
+var TECHS = {
+  smithing:      { cost: 10, name: "Smithing",      blurb: "+1 attack in assaults" },
+  fortification: { cost: 10, name: "Fortification", blurb: "+1 defense when defending" },
+  logistics:     { cost: 15, name: "Logistics",     blurb: "move 2 tiles (no attack after)" },
+  banking:       { cost: 15, name: "Banking",       blurb: "+1 gold per owned town" }
+};
+var TECH_ORDER = ["smithing", "fortification", "logistics", "banking"];
 
 function tileId(col, row) { return COLS[col] + row; }
 function parseId(id) { return { col: COLS.indexOf(id.charAt(0)), row: parseInt(id.slice(1), 10) }; }
@@ -482,6 +505,27 @@ function neighbors(id) {
 function manhattan(a, b) {
   var x = parseId(a), y = parseId(b);
   return Math.abs(x.col - y.col) + Math.abs(x.row - y.row);
+}
+// Reach for a stack: range 1, or range 2 with Logistics. The intermediate tile
+// of a two-tile move must not be a fight (enemy stack or militia town), and a
+// two-tile move may never end on one -- a stack that moves two tiles cannot
+// attack that turn.
+function moveDestinations(id, side) {
+  var out = {};
+  var ns = neighbors(id);
+  ns.forEach(function (n) { out[n] = 1; });
+  if (!side || !hasTech(side, "logistics")) return out;
+  ns.forEach(function (mid) {
+    var mt = S.tiles[mid];
+    if (defenseOf(mt) > 0 && mt.owner !== side) return; // path blocked by a fight
+    neighbors(mid).forEach(function (dst) {
+      if (dst === id || out[dst]) return;
+      var dt = S.tiles[dst];
+      if (defenseOf(dt) > 0 && dt.owner !== side) return; // no attack after two tiles
+      out[dst] = 2;
+    });
+  });
+  return out;
 }
 function d6() { return 1 + Math.floor(Math.random() * 6); }
 
@@ -594,6 +638,8 @@ function newState(layout) {
     gold: { nord: 10, ember: 10 },
     turn: "nord",
     ply: 1,
+    techs: { nord: [], ember: [] },
+    researchedPly: { nord: 0, ember: 0 },
     winner: null,
     log: []
   };
@@ -655,13 +701,51 @@ function sideStats(side) {
   return { tiles: tiles, armies: armies };
 }
 function incomeFor(side) {
-  var gold = 0;
+  var gold = 0, bank = hasTech(side, "banking") ? 1 : 0;
   for (var id in S.tiles) {
     var t = S.tiles[id];
     if (t.owner !== side) continue;
-    gold += t.terrain === "capital" ? 5 : t.terrain === "town" ? 4 : 2;
+    gold += t.terrain === "capital" ? 5 : t.terrain === "town" ? 4 + bank : 2;
   }
   return gold;
+}
+/* ============ Engine: tech tree ============ */
+function hasTech(side, tech) { return !!(S.techs && S.techs[side] && S.techs[side].indexOf(tech) >= 0); }
+function techsOf(side) {
+  return (S.techs && S.techs[side]) ? S.techs[side].slice() : [];
+}
+// Research is the first action of a turn: nothing has moved and nothing has
+// been built yet. `immobile` marks both (a built army, or a stack that has
+// acted), and it is cleared for the incoming side at end of turn.
+function actedThisTurn(side) {
+  for (var id in S.tiles) {
+    var t = S.tiles[id];
+    if (t.owner === side && t.immobile > 0) return true;
+  }
+  return false;
+}
+function canResearch(side, tech) {
+  if (!S || S.winner || S.turn !== side) return false;
+  if (!TECHS[tech] || hasTech(side, tech)) return false;
+  if (S.researchedPly[side] === S.ply) return false;
+  if (actedThisTurn(side)) return false;
+  return S.gold[side] >= TECHS[tech].cost;
+}
+function researchBlockedReason(side) {
+  if (!S || S.winner) return "game over";
+  if (S.turn !== side) return "not your turn";
+  if (S.researchedPly[side] === S.ply) return "one tech per turn";
+  if (actedThisTurn(side)) return "research comes first, before moving or building";
+  return "";
+}
+function doResearch(side, tech) {
+  if (!canResearch(side, tech)) return false;
+  var cost = TECHS[tech].cost;
+  S.gold[side] -= cost;
+  S.techs[side].push(tech);
+  S.researchedPly[side] = S.ply;
+  logLine("tech", SIDE_NAME[side] + " researches " + TECHS[tech].name + " (−" + cost + " gold) — " + TECHS[tech].blurb + ".");
+  return true;
 }
 function canBuildAt(t, side) {
   if (!t || t.owner !== side) return false;
@@ -750,15 +834,19 @@ function assaultRound(a) {
     if (pt && pt.treasure && pt.treasure.kind === "relic" && pt.treasure.bonus === "attack" && pt.owner === a.side) atkBonus = 2;
   });
   var defBonus = (to.treasure && to.treasure.kind === "relic" && to.treasure.bonus === "defense" && to.owner && to.owner !== a.side) ? 2 : 0;
-  var atkTotal = atkArmies + aRoll + atkBonus;
-  var defTotal = defArmies + dRoll + hillBonus + defBonus;
+  // Tech bonuses (v1.1): Smithing +1 to the attacker, Fortification +1 to the
+  // defender. They add to relic bonuses -- relic +2 and Smithing +1 is +3.
+  var atkTech = hasTech(a.side, "smithing") ? 1 : 0;
+  var defTech = (to.owner && to.owner !== a.side && to.owner !== "neutral" && hasTech(to.owner, "fortification")) ? 1 : 0;
+  var atkTotal = atkArmies + aRoll + atkBonus + atkTech;
+  var defTotal = defArmies + dRoll + hillBonus + defBonus + defTech;
   var defName = to.owner === "neutral" ? "the militia" : SIDE_NAME[to.owner];
   var supIds = a.parts.slice(1).map(function (p) { return p.id; });
   a.round += 1;
   var head = SIDE_NAME[a.side] + " assaults " + label(a.to) + " (" + defName + ", " + defArmies + ") from " + a.from +
     (supIds.length ? " with support from " + supIds.join(", ") : "") +
-    " — round " + a.round + ": " + atkArmies + " + 🎲" + aRoll + (atkBonus ? " + 2 relic" : "") + " = " + atkTotal + " vs " + defArmies + " + 🎲" + dRoll +
-    (hillBonus ? " + 1 hills" : "") + (defBonus ? " + 2 relic" : "") + " = " + defTotal + ".";
+    " — round " + a.round + ": " + atkArmies + " + 🎲" + aRoll + (atkBonus ? " + 2 relic" : "") + (atkTech ? " + 1 tech" : "") + " = " + atkTotal + " vs " + defArmies + " + 🎲" + dRoll +
+    (hillBonus ? " + 1 hills" : "") + (defBonus ? " + 2 relic" : "") + (defTech ? " + 1 tech" : "") + " = " + defTotal + ".";
   if (atkTotal > defTotal) {
     var margin = atkTotal - defTotal;
     var defLoss = Math.min(defArmies, assaultLoss(margin));
@@ -850,7 +938,9 @@ function doMove(side, fromId, toId, count, supportId) {
   var from = S.tiles[fromId], to = S.tiles[toId];
   if (!from || !to || S.winner) return false;
   if (from.owner !== side) return false;
-  if (neighbors(fromId).indexOf(toId) < 0) return false;
+  var dests = moveDestinations(fromId, side);
+  if (!dests[toId]) return false;
+  if (dests[toId] > 1 && supportId) return false; // no pincer on a two-tile move
   count = Math.min(count, movable(from));
   if (count <= 0) return false;
 
@@ -947,6 +1037,7 @@ function treasureDesc(t) {
 
 function render() {
   renderScore();
+  renderTech();
   renderBoard();
   renderSel();
   renderAttack();
@@ -977,6 +1068,43 @@ function renderScore() {
     sideHtml("ember", e);
 }
 
+function renderTech() {
+  var el = $("techBar");
+  if (!el || !S) return;
+  var html = "";
+  ["nord", "ember"].forEach(function (side) {
+    var list = techsOf(side);
+    html += '<div class="tside ' + side + '"><span class="tname">' + SIDE_NAME[side] + ' techs</span>' +
+      (list.length
+        ? list.map(function (t) { return '<span class="chip">' + TECHS[t].name + '</span>'; }).join("")
+        : '<span class="chip none">none</span>') + '</div>';
+  });
+  var side = humanSide();
+  var human = isHumanTurn() && !ui.assault;
+  if (human) {
+    var btns = TECH_ORDER.map(function (tech) {
+      var have = hasTech(side, tech);
+      var ok = canResearch(side, tech);
+      return '<button class="techbtn' + (have ? " done" : "") + '" data-tech="' + tech + '"' +
+        (ok ? "" : " disabled") + '>' + (have ? "✓ " : "") + TECHS[tech].name +
+        '<span class="cost">' + TECHS[tech].cost + 'g</span></button>';
+    }).join("");
+    var why = researchBlockedReason(side);
+    html += '<div class="tresearch"><span>Research ' + SIDE_NAME[side] + '</span>' + btns +
+      (why ? '<span class="why">' + why + '</span>' : '<span class="why">first action of the turn</span>') + '</div>';
+  }
+  el.innerHTML = html;
+  Array.prototype.forEach.call(el.querySelectorAll("button.techbtn"), function (b) {
+    b.addEventListener("click", function () {
+      if (ui.busy || ui.locked || !isHumanTurn() || ui.assault) return;
+      if (doResearch(side, b.getAttribute("data-tech"))) {
+        ui.sel = null;
+        render();
+      }
+    });
+  });
+}
+
 function renderBoard() {
   var html = "";
   var human = isHumanTurn();
@@ -984,7 +1112,8 @@ function renderBoard() {
   if (ui.sel && human) {
     var st = S.tiles[ui.sel];
     if (st && st.owner === S.turn && movable(st) > 0) {
-      neighbors(ui.sel).forEach(function (id) { reach[id] = 1; });
+      var rch = moveDestinations(ui.sel, S.turn);
+      for (var rid in rch) reach[rid] = 1;
     }
   }
   var shape = boardShape();
@@ -1281,6 +1410,10 @@ function sleep(ms) { return new Promise(function (res) { setTimeout(res, ms); })
 
 function aiTakeTurn() {
   var side = "ember", foe = "nord";
+  // Research first (it must be the first action): prefer the tech that pays.
+  ["banking", "logistics", "smithing", "fortification"].forEach(function (tech) {
+    if (!S.winner && canResearch(side, tech) && S.tiles) doResearch(side, tech);
+  });
   // Build: spend down at the stronghold closest to the enemy capital.
   var guard = 0;
   while (S.gold[side] >= ARMY_COST && guard++ < 20 && !S.winner) {
@@ -1347,11 +1480,15 @@ function legalSummary(side) {
   Object.keys(S.tiles).forEach(function (id) {
     var t = S.tiles[id];
     if (t.owner !== side || movable(t) <= 0) return;
-    neighbors(id).forEach(function (n) {
-      moves.push({ from: id, to: n, maxArmies: movable(t), attack: defenseOf(S.tiles[n]) > 0 && S.tiles[n].owner !== side });
+    var dests = moveDestinations(id, side);
+    Object.keys(dests).forEach(function (n) {
+      moves.push({ from: id, to: n, distance: dests[n], maxArmies: movable(t), attack: defenseOf(S.tiles[n]) > 0 && S.tiles[n].owner !== side });
     });
   });
-  return { builds: builds, moves: moves };
+  var research = TECH_ORDER.filter(function (tech) { return canResearch(side, tech); }).map(function (tech) {
+    return { tech: tech, cost: TECHS[tech].cost };
+  });
+  return { builds: builds, moves: moves, research: research };
 }
 function statePayload(side) {
   var tiles = {};
@@ -1365,14 +1502,18 @@ function statePayload(side) {
     you: side,
     turn: Math.ceil(S.ply / 2),
     gold: { nord: S.gold.nord, ember: S.gold.ember },
+    techs: { nord: techsOf("nord"), ember: techsOf("ember") },
     board: tiles,
     legal: legalSummary(side),
-    rules: "Army costs 5 gold, built at your capital or a town you own. Stacks move 1 tile orthogonally per turn. Combat is an assault fought in rounds: attacker rolls combined armies + 1d6 vs defender armies + 1d6 (+1 defender on hills); higher total wins the round, ties to the defender; the loser loses 1 army plus 1 more per 3 points of margin, the winner loses none; rounds repeat until the defenders hit 0 or the attacker breaks off (an assault from a plan presses on while it outnumbers the defenders, then breaks off); a support stack joins the assault and is spent for the turn; a tile falls only at 0 defenders. Treasures: 2-3 plains tiles at least 2 spaces from any capital or town carry a treasure field {kind: gold|armies|relic, bonus: attack|defense|null}; moving onto one claims it — gold pays +10 gold, armies adds 3 armies to the claiming stack, and both then clear the field; a relic keeps its field, its owner is the holder, and it gives +2 — an attack relic to assault rolls launched from that tile, a defense relic to rolls defending that tile. Income at end of your turn: capital 5, town 4, other tile 2. Win by occupying the enemy capital (" + capitalOf(other(side)) + "). Reply with JSON: {builds:[{tile,count}], moves:[{from,to,count,support?}]}."
+    rules: "Army costs 5 gold, built at your capital or a town you own. Stacks move 1 tile orthogonally per turn (2 with the Logistics tech; a stack that moves 2 tiles cannot attack). Combat is an assault fought in rounds: attacker rolls combined armies + 1d6 (+1 with the Smithing tech) vs defender armies + 1d6 (+1 defender on hills, +1 with the Fortification tech); higher total wins the round, ties to the defender; the loser loses 1 army plus 1 more per 3 points of margin, the winner loses none; rounds repeat until the defenders hit 0 or the attacker breaks off (an assault from a plan presses on while it outnumbers the defenders, then breaks off); a support stack joins the assault and is spent for the turn; a tile falls only at 0 defenders. Tech tree (flat, no prerequisites, at most one research per turn and only as your first action before moving or building, cost paid at once): smithing 10g (+1 your assault rounds), fortification 10g (+1 your defense rounds), logistics 15g (move 2 tiles), banking 15g (+1 gold per town you own at income). Tech bonuses add to relic bonuses. Treasures: 2-3 plains tiles at least 2 spaces from any capital or town carry a treasure field {kind: gold|armies|relic, bonus: attack|defense|null}; moving onto one claims it — gold pays +10 gold, armies adds 3 armies to the claiming stack, and both then clear the field; a relic keeps its field, its owner is the holder, and it gives +2 — an attack relic to assault rolls launched from that tile, a defense relic to rolls defending that tile. Income at end of your turn: capital 5, town 4 (5 with Banking), other tile 2. Win by occupying the enemy capital (" + capitalOf(other(side)) + "). Reply with JSON: {research:[tech], builds:[{tile,count}], moves:[{from,to,count,support?}]}."
   };
 }
 function applyPlan(side, plan) {
   var applied = 0;
   if (!plan || typeof plan !== "object") return 0;
+  (plan.research || []).forEach(function (tech) {
+    if (typeof tech === "string" && doResearch(side, tech.toLowerCase())) applied++;
+  });
   (plan.builds || []).forEach(function (b) {
     if (b && typeof b.tile === "string" && S.tiles[b.tile.toUpperCase()]) {
       applied += doBuild(side, b.tile.toUpperCase(), Math.max(0, parseInt(b.count, 10) || 0));

@@ -22,6 +22,12 @@ _RULES_CONDENSED = (
     "stack, and either is then gone. A relic stays on its tile and belongs to the tile's owner: an "
     "attack relic adds +2 when its holder attacks from that tile, a defense relic adds +2 when its "
     "holder defends it, and capturing the tile hands the relic to the taker. "
+    "TECH: 4 flat techs, no prerequisites; at most ONE per turn and only as your first action, "
+    "before any stack moves or any army is built, paying its cost at once (both sides may "
+    "research). smithing 10g: your stacks +1 in assault rounds. fortification 10g: your stacks "
+    "+1 when defending. logistics 15g: your stacks may move 2 tiles, and a stack that moves 2 "
+    "tiles cannot attack that turn. banking 15g: each town you own pays +1 gold at income. Tech "
+    "bonuses add to relic bonuses. Research is the move 'T <tech>'. "
     "STRATEGY: gold compounds -- grab a weak militia town early, keep your capital garrisoned, "
     "claim treasure you can reach before the enemy does, and hold a relic you own; attack only with "
     "a stack that outnumbers the defender, and break off an assault that is "
@@ -33,6 +39,7 @@ _CANDIDATE_RE = re.compile(
     r"M [A-G][1-7] [A-G][1-7] [1-9][0-9]* \+ [A-G][1-7] [1-9][0-9]*"
     r"|M [A-G][1-7] [A-G][1-7] [1-9][0-9]*"
     r"|B [A-G][1-7] [1-9][0-9]*"
+    r"|T (?:smithing|fortification|logistics|banking)"
     r"|END"
     r")(?![A-Za-z0-9_+])"
 )
@@ -151,6 +158,21 @@ def _rules_condensed(position: dict) -> str:
     )
 
 
+def tech_line(position: dict) -> str:
+    """Render each side's researched techs, so the AI can see the race.
+
+    A position from an older payload may carry no techs key at all; that reads
+    as "nobody has researched anything", which is exactly what it means.
+    """
+    techs = position.get("techs", {})
+
+    def side_list(side: str) -> str:
+        names = techs.get(side, []) or []
+        return ",".join(names) if names else "-"
+
+    return f"TECHS S:{side_list('S')} R:{side_list('R')}"
+
+
 def build_prompt(position: dict, legal: list[str]) -> str:
     """Build the compact prompt containing rules, board, resources, and legal moves."""
     side = position["side"]
@@ -162,6 +184,7 @@ def build_prompt(position: dict, legal: list[str]) -> str:
         f"{_rules_condensed(position)}\n"
         f"Turn {position['turn']} | Side: {side} | "
         f"Gold S:{gold['S']} R:{gold['R']} | Armies S:{s_armies} R:{r_armies}\n"
+        f"{tech_line(position)}\n"
         f"{board}\n"
         f"{treasure_line(position)}"
         f"{_tactics_block(position, legal)}"

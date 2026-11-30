@@ -78,6 +78,23 @@ INCOME_LAND = 2
 # on its tile, belongs to the tile's owner, and adds +2 to that holder's combat
 # total on the tile (attack relic when it attacks from the tile, defense relic
 # when it defends the tile).
+# Tech tree (v1.1, task 0292b). Flat, no prerequisites, four techs. At the
+# start of your turn -- before moving or building -- you may research at most
+# one, paying its gold cost immediately. Both sides can research. Every effect
+# is paper-playable: a token on a small chart, plus arithmetic.
+TECHS = {
+    "smithing": {"cost": 10, "name": "Smithing"},
+    "fortification": {"cost": 10, "name": "Fortification"},
+    "logistics": {"cost": 15, "name": "Logistics"},
+    "banking": {"cost": 15, "name": "Banking"},
+}
+TECH_NAMES = tuple(TECHS)
+TECH_COST = {name: spec["cost"] for name, spec in TECHS.items()}
+TECH_SMITHING_BONUS = 1
+TECH_FORTIFICATION_BONUS = 1
+TECH_BANKING_BONUS = 1
+TECH_LOGISTICS_RANGE = 2
+
 TREASURE_KINDS = frozenset(("gold", "armies", "relic"))
 RELIC_BONUSES = frozenset(("attack", "defense"))
 TREASURE_GOLD = 10
@@ -216,6 +233,8 @@ def initial_position(board: str = DEFAULT_BOARD) -> dict:
         "turn": 1,
         "grid": grid,
         "captured_this_turn": [],
+        "techs": {"S": [], "R": []},
+        "researched_this_turn": [],
     }
 
 
@@ -290,9 +309,9 @@ def _normalise_tile(name: str, raw_tile: object) -> dict:
         raise ValueError(f"Tile {name} armies must be a non-negative int")
     if armies > 0 and owner is None:
         raise ValueError(f"Tile {name} has armies without an owner")
-    if town is not None and town["militia"] > 0:
-        if owner is not None or armies != 0:
-            raise ValueError(f"Neutral militia town {name} cannot have owner or armies")
+    if town is not None and town["militia"] > 0 and owner is None:
+        if armies != 0:
+            raise ValueError(f"Neutral militia town {name} cannot have armies")
 
     moved = raw_tile.get("moved", False)
     if not isinstance(moved, bool):
@@ -452,6 +471,36 @@ def normalise_position(raw: object) -> dict:
         "grid": grid,
         "captured_this_turn": captured,
     }
+    raw_techs = raw.get("techs", {"S": [], "R": []})
+    if not isinstance(raw_techs, dict):
+        raise ValueError("techs must be an object of side -> list of tech names")
+    techs: dict[str, list[str]] = {}
+    for s in SIDES:
+        val = raw_techs.get(s, [])
+        if not isinstance(val, list):
+            raise ValueError(f"techs for {s} must be a list")
+        seen: list[str] = []
+        for item in val:
+            if not isinstance(item, str) or item.strip().lower() not in TECHS:
+                raise ValueError(f"Unknown tech for {s}: {item!r}")
+            name = item.strip().lower()
+            if name in seen:
+                raise ValueError(f"Tech {name} listed twice for {s}")
+            seen.append(name)
+        techs[s] = seen
+    out["techs"] = techs
+
+    raw_researched = raw.get("researched_this_turn", [])
+    if not isinstance(raw_researched, list):
+        raise ValueError("researched_this_turn must be a list")
+    researched: list[str] = []
+    for item in raw_researched:
+        if not isinstance(item, str) or item.strip().lower() not in TECHS:
+            raise ValueError(f"Unknown tech in researched_this_turn: {item!r}")
+        name = item.strip().lower()
+        if name not in researched:
+            researched.append(name)
+    out["researched_this_turn"] = researched
     if "winner" in raw:
         win = raw["winner"]
         if isinstance(win, str):
@@ -488,6 +537,72 @@ def _movable_armies(tile: dict) -> int:
     return max(0, tile["armies"] - tile.get("built_armies", 0))
 
 
+def has_tech(position: dict, side: str, tech: str) -> bool:
+    """Return True if side has researched tech."""
+    return tech in position.get("techs", {}).get(side, [])
+
+
+def _acted_this_turn(position: dict, side: str) -> bool:
+    """Return True if side has already moved or built this turn.
+
+    Research is a start-of-turn action: it must come before any stack moves and
+    before any army is raised. Only the side to move can have these flags set
+    (END clears both), so a board-wide scan is exact.
+    """
+    for tile in position["grid"].values():
+        if tile["owner"] != side:
+            continue
+        if tile.get("moved") or tile.get("built_armies", 0) > 0:
+            return True
+    return False
+
+
+def can_research(position: dict, side: str, tech: str) -> tuple[bool, str]:
+    """Return (ok, reason) for researching tech as side's first action this turn."""
+    if position.get("side") != side:
+        return False, "not your turn"
+    if tech not in TECHS:
+        return False, "unknown tech"
+    if has_tech(position, side, tech):
+        return False, "already researched"
+    if position.get("researched_this_turn"):
+        return False, "one tech per turn"
+    if _acted_this_turn(position, side):
+        return False, "research must come before moving or building"
+    if position["gold"][side] < TECH_COST[tech]:
+        return False, "not enough gold"
+    return True, ""
+
+
+def move_destinations(position: dict, src: str) -> dict[str, int]:
+    """Return {tile: distance} reachable by the stack on src this turn.
+
+    Base range is 1. Logistics (a tech, v1.1) opens range 2: every tile at
+    Manhattan distance 2 with an unblocked orthogonal path. The intermediate
+    tile must not be occupied by an enemy stack or a militia town -- a stack
+    cannot walk through a fight -- and a two-tile move may never end on one
+    (a stack that moves two tiles cannot attack that turn).
+    """
+    grid = position["grid"]
+    side = position["side"]
+    out: dict[str, int] = {}
+    firsts = _neighbors_in(grid, src)
+    for dst in firsts:
+        out[dst] = 1
+    if not has_tech(position, side, "logistics"):
+        return out
+    for mid in firsts:
+        if _is_attack_target(grid[mid], side):
+            continue  # the path is blocked by a fight
+        for dst in _neighbors_in(grid, mid):
+            if dst == src or dst in out:
+                continue
+            if _is_attack_target(grid[dst], side):
+                continue  # cannot attack after a two-tile move
+            out[dst] = 2
+    return out
+
+
 def _parse_move(move: object) -> tuple | None:
     """Parse a move string into a structured tuple or return None if malformed."""
     if not isinstance(move, str) or not move or move != move.strip():
@@ -495,6 +610,11 @@ def _parse_move(move: object) -> tuple | None:
     parts = move.split(" ")
     if parts == ["END"]:
         return ("END",)
+    if parts[0] == "T" and len(parts) == 2:
+        tech = parts[1]
+        if tech in TECHS:
+            return ("T", tech)
+        return None
     if parts[0] == "B" and len(parts) == 3:
         tile, count_str = parts[1], parts[2]
         if _TILE_RE.match(tile) and _POS_INT_RE.match(count_str):
@@ -529,6 +649,12 @@ def legal_moves(position: dict) -> list[str]:
     captured = set(position["captured_this_turn"])
     moves: list[str] = []
 
+    # Research comes first in the list: it is the one start-of-turn action.
+    for tech in TECH_NAMES:
+        ok, _reason = can_research(position, side, tech)
+        if ok:
+            moves.append(f"T {tech}")
+
     max_build = gold // BUILD_COST
     if max_build >= 1:
         for name in board_names(grid):
@@ -552,9 +678,12 @@ def legal_moves(position: dict) -> list[str]:
 
     for src in movable:
         armies = _movable_armies(grid[src])
-        for dst in _neighbors_in(grid, src):
+        dests = move_destinations(position, src)
+        for dst, dist in dests.items():
             for count in range(1, armies + 1):
                 moves.append(f"M {src} {dst} {count}")
+            if dist > 1:
+                continue  # a two-tile move cannot attack (Logistics)
             if _is_attack_target(grid[dst], side):
                 for sup in _neighbors_in(grid, dst):
                     if sup == src or sup not in movable_set:
@@ -579,6 +708,9 @@ def is_legal(position: dict, move: object) -> bool:
 
     if kind == "END":
         return True
+    if kind == "T":
+        ok, _reason = can_research(position, side, parsed[1])
+        return ok
     if kind == "B":
         _, tile_name, count = parsed
         tile = grid[tile_name]
@@ -590,13 +722,16 @@ def is_legal(position: dict, move: object) -> bool:
         )
 
     _, src_name, dst_name, count, sup_name, sup_count = parsed
-    if dst_name not in _neighbors_in(grid, src_name):
+    dests = move_destinations(position, src_name)
+    if dst_name not in dests:
         return False
     src = grid[src_name]
     if src["owner"] != side or src["moved"] or count > _movable_armies(src):
         return False
     if sup_name is None:
         return True
+    if dests[dst_name] > 1:
+        return False  # no pincer on a two-tile move
     if sup_name == src_name or sup_name not in _neighbors_in(grid, dst_name):
         return False
     if not _is_attack_target(grid[dst_name], side):
@@ -623,16 +758,25 @@ def resolve_attack(
     support_armies: int = 0,
     attacker_relic_bonus: int = 0,
     defender_relic_bonus: int = 0,
+    attacker_tech_bonus: int = 0,
+    defender_tech_bonus: int = 0,
 ) -> dict:
     """Resolve one assault round deterministically: totals, winner, and margin-scaled losses.
 
     The loser loses 1 army plus 1 more per 3 points of margin; the winner loses none.
     `attacker_relic_bonus` / `defender_relic_bonus` carry a held relic's +2 (a
     relic adds to the holder's total while the fight is on its tile).
+    `attacker_tech_bonus` / `defender_tech_bonus` carry the tech tree's +1
+    (Smithing for the attacker, Fortification for the defender); a tech bonus
+    stacks with a relic on the same tile.
     """
-    attacker_total = attacker_armies + support_armies + attacker_roll + attacker_relic_bonus
+    attacker_total = (
+        attacker_armies + support_armies + attacker_roll + attacker_relic_bonus
+        + attacker_tech_bonus
+    )
     defender_total = (
-        defender_armies + defender_roll + (1 if defender_on_hill else 0) + defender_relic_bonus
+        defender_armies + defender_roll + (1 if defender_on_hill else 0)
+        + defender_relic_bonus + defender_tech_bonus
     )
     if attacker_total > defender_total:
         margin = attacker_total - defender_total
@@ -670,7 +814,7 @@ def _grow_towns(position: dict) -> None:
 
 
 def _compute_income(position: dict, side: str) -> int:
-    """Compute end-of-turn gold income for side."""
+    """Compute end-of-turn gold income for side (Banking adds +1 per owned town)."""
     total = 0
     for tile in position["grid"].values():
         if tile["owner"] != side:
@@ -680,6 +824,8 @@ def _compute_income(position: dict, side: str) -> int:
             total += INCOME_CAPITAL
         elif terrain == "town":
             total += INCOME_TOWN
+            if has_tech(position, side, "banking"):
+                total += TECH_BANKING_BONUS
         else:
             total += INCOME_LAND
     return total
@@ -743,6 +889,7 @@ def apply_move(position: dict, move: str, rng: random.Random | None = None) -> d
             tile["built"] = False
             tile["built_armies"] = 0
         pos["captured_this_turn"] = []
+        pos["researched_this_turn"] = []
         win = winner(pos)
         if win is not None:
             pos["winner"] = win
@@ -750,6 +897,13 @@ def apply_move(position: dict, move: str, rng: random.Random | None = None) -> d
         if side == "R":
             pos["turn"] += 1
             _grow_towns(pos)
+        return pos
+
+    if kind == "T":
+        tech = parsed[1]
+        pos["gold"][side] -= TECH_COST[tech]
+        pos["techs"][side].append(tech)
+        pos["researched_this_turn"].append(tech)
         return pos
 
     if kind == "B":
@@ -781,6 +935,15 @@ def apply_move(position: dict, move: str, rng: random.Random | None = None) -> d
         # with the tile on the next fight.
         atk_relic = _relic_bonus(src, side, "attack")
         def_relic = _relic_bonus(dst, _other_side(side), "defense")
+        # Tech bonuses (v1.1): Smithing adds +1 to the attacker's total,
+        # Fortification +1 to the defender's. They stack with a relic on the
+        # same tile -- relic +2 and Smithing +1 is +3 there.
+        atk_tech = TECH_SMITHING_BONUS if has_tech(pos, side, "smithing") else 0
+        def_tech = (
+            TECH_FORTIFICATION_BONUS
+            if has_tech(pos, _other_side(side), "fortification")
+            else 0
+        )
         captured = False
         while True:
             result = resolve_attack(
@@ -792,6 +955,8 @@ def apply_move(position: dict, move: str, rng: random.Random | None = None) -> d
                 support_armies=sup_armies,
                 attacker_relic_bonus=atk_relic,
                 defender_relic_bonus=def_relic,
+                attacker_tech_bonus=atk_tech,
+                defender_tech_bonus=def_tech,
             )
             if result["winner"] == "attacker":
                 def_armies = max(0, def_armies - result["defender_losses"])
@@ -962,6 +1127,10 @@ def selftest() -> int:
         pos = initial_position("v1.0")
         moves = legal_moves(pos)
         expected = [
+            # Research is legal at the start of the turn: 10 gold affords the
+            # two 10-gold techs, not the 15-gold ones.
+            "T smithing",
+            "T fortification",
             "B B5 1",
             "B B5 2",
             "M B5 B4 1",
@@ -1467,8 +1636,101 @@ def selftest() -> int:
         assert pos["turn"] == 3
         assert pos["grid"]["D1"]["town"]["militia"] == 4
 
+    # --- 0292b: tech tree -------------------------------------------------
+
+    def test_research_cost_and_one_per_turn() -> None:
+        pos = initial_position("v1.1")
+        pos["gold"]["S"] = 40
+        assert "T banking" in legal_moves(pos)
+        after = apply_move(pos, "T banking")
+        assert after["gold"]["S"] == 40 - TECH_COST["banking"]
+        assert after["techs"]["S"] == ["banking"]
+        assert after["researched_this_turn"] == ["banking"]
+        # A second tech in the same turn is illegal even with gold to spare.
+        try:
+            apply_move(after, "T smithing")
+            raise AssertionError("a second tech in one turn was accepted")
+        except ValueError:
+            pass
+        assert not any(m.startswith("T ") for m in legal_moves(after))
+        # Already-researched techs never reappear, and the ban expires at END.
+        nxt = apply_move(after, "END")
+        assert "T smithing" in legal_moves(nxt)
+        assert "T banking" not in legal_moves(nxt)
+
+    def test_research_before_moving_or_building() -> None:
+        pos = initial_position("v1.1")
+        pos["gold"]["S"] = 40
+        built = apply_move(pos, "B B2 1")
+        try:
+            apply_move(built, "T smithing")
+            raise AssertionError("research after a build was accepted")
+        except ValueError:
+            pass
+        moved = apply_move(pos, "M B2 B3 1")
+        try:
+            apply_move(moved, "T smithing")
+            raise AssertionError("research after a move was accepted")
+        except ValueError:
+            pass
+
+    def test_smithing_flips_a_tie_to_a_round_win() -> None:
+        # 5 + 4 vs 5 + 4 is a tie: the defender holds. Smithing's +1 wins it.
+        plain = resolve_attack(5, 5, False, 4, 4)
+        assert plain["winner"] == "defender" and plain["margin"] == 0
+        with_tech = resolve_attack(5, 5, False, 4, 4, attacker_tech_bonus=TECH_SMITHING_BONUS)
+        assert with_tech["winner"] == "attacker" and with_tech["defender_losses"] == 1
+
+    def test_fortification_flips_a_tie_to_a_hold() -> None:
+        plain = resolve_attack(5, 5, False, 4, 4)  # tie -> defender holds
+        assert plain["attacker_losses"] == 1
+        # A defender with Fortification beats a 1-point attacker margin.
+        held = resolve_attack(5, 5, False, 5, 4, defender_tech_bonus=TECH_FORTIFICATION_BONUS)
+        assert held["winner"] == "defender" and held["attacker_losses"] == 1
+
+    def test_tech_and_relic_bonuses_stack() -> None:
+        both = resolve_attack(
+            4, 6, False, 3, 3,
+            attacker_relic_bonus=RELIC_BONUS,
+            attacker_tech_bonus=TECH_SMITHING_BONUS,
+        )
+        assert both["attacker_total"] == 4 + 3 + RELIC_BONUS + TECH_SMITHING_BONUS
+
+    def test_logistics_two_tile_move() -> None:
+        pos = initial_position("v1.1")  # capital B2, stack 3
+        assert "M B2 B4 1" not in legal_moves(pos)
+        assert not is_legal(pos, "M B2 B4 1")
+        fast = copy.deepcopy(pos)
+        fast["techs"]["S"] = ["logistics"]
+        fast = normalise_position(fast)
+        assert is_legal(fast, "M B2 B4 1"), "logistics did not open range 2"
+        moved = apply_move(fast, "M B2 B4 1")
+        assert moved["grid"]["B4"]["armies"] == 1
+        # The two-tile mover is spent: no assault from it this turn.
+        assert not any(m.startswith("M B4 ") for m in legal_moves(moved))
+        # A two-tile move never lands on a defended tile.
+        assert not is_legal(fast, "M B2 D2 1") or not _is_attack_target(fast["grid"]["D2"], "S")
+
+    def test_banking_raises_town_income() -> None:
+        pos = initial_position("v1.1")
+        pos["grid"]["D1"]["owner"] = "S"
+        pos["grid"]["C5"]["owner"] = "S"
+        plain = _compute_income(pos, "S")
+        with_bank = copy.deepcopy(pos)
+        with_bank["techs"]["S"] = ["banking"]
+        assert _compute_income(with_bank, "S") == plain + 2  # two owned towns
+
     check("win_condition", test_win_condition)
     check("bounds_full_turns_and_normalise", test_bounds_full_turns_and_normalise)
+    check("town_growth_on_turn_three", test_town_growth_on_turn_three)
+    check("town_growth_caps_at_four", test_town_growth_caps_at_four)
+    check("research_cost_and_one_per_turn", test_research_cost_and_one_per_turn)
+    check("research_before_moving_or_building", test_research_before_moving_or_building)
+    check("smithing_flips_a_tie_to_a_round_win", test_smithing_flips_a_tie_to_a_round_win)
+    check("fortification_flips_a_tie_to_a_hold", test_fortification_flips_a_tie_to_a_hold)
+    check("tech_and_relic_bonuses_stack", test_tech_and_relic_bonuses_stack)
+    check("logistics_two_tile_move", test_logistics_two_tile_move)
+    check("banking_raises_town_income", test_banking_raises_town_income)
 
     try:
         import agent_core  # type: ignore

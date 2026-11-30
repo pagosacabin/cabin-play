@@ -132,7 +132,9 @@
       .tile .armies.nord { background: var(--nord); }
       .tile .armies.ember { background: var(--ember); }
       .tile .armies.neutral { background: var(--neutral); }
-      .tile .militia { position: absolute; bottom: 2px; right: 3px; padding: 0 4px; border-radius: 999px; font-size: .66rem; font-weight: 700; color: var(--ink); background: var(--panel); border: 1px solid var(--line); }
+      .tile .militia { position: absolute; top: 3px; right: 3px; padding: 0 4px; border-radius: 999px; font-size: .66rem; font-weight: 700; color: var(--ink); background: var(--panel); border: 1px solid var(--line); }
+      .tile .armies.stacked { top: 27px; }
+      .tile.town .glyph { margin-top: 18px; }
       .verline { margin: -4px 0 12px; font-size: .84rem; color: var(--ink-soft); letter-spacing: .02em; }
       .verline b { color: var(--ink); font-size: .95rem; }
       .tile .ready { position: absolute; top: 16px; left: 5px; width: 8px; height: 8px; border-radius: 50%; background: var(--reach); border: 1.5px solid var(--panel); }
@@ -1012,9 +1014,13 @@ function renderBoard() {
       var glyph = t.treasure ? '<span class="glyph treasure-glyph">' + treasureGlyph(t) + "</span>"
         : t.terrain === "plains" ? "" : '<span class="glyph">' + GLYPH[t.terrain] + "</span>";
       var ready = human && t.owner === S.turn && movable(t) > 0 ? '<span class="ready"></span>' : "";
-      var armies = t.armies > 0 ? '<span class="armies ' + t.owner + '">' + t.armies + "</span>" : "";
-      var militia = (t.terrain === "town" && t.militia > 0 && t.owner !== "neutral")
+      // A town always shows its militia: it is the town's own garrison and the
+      // number the growth rule moves. The army badge is only drawn when it says
+      // something different (a stack held at the town).
+      var militia = (t.terrain === "town" && t.militia > 0)
         ? '<span class="militia" title="town militia: it defends before the stack">⚔' + t.militia + "</span>" : "";
+      var armies = (t.armies > 0 && !(t.terrain === "town" && t.militia === t.armies))
+        ? '<span class="armies ' + t.owner + (militia ? " stacked" : "") + '">' + t.armies + "</span>" : "";
       var aria = label(id) + (t.treasure ? " — " + treasureDesc(t) : "");
       html += '<button type="button" class="' + cls + '" data-tile="' + id + '" aria-label="' + aria + '">' +
         '<span class="coord">' + id + "</span>" + glyph +

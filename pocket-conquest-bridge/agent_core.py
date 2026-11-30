@@ -28,6 +28,19 @@ _RULES_CONDENSED = (
     "+1 when defending. logistics 15g: your stacks may move 2 tiles, and a stack that moves 2 "
     "tiles cannot attack that turn. banking 15g: each town you own pays +1 gold at income. Tech "
     "bonuses add to relic bonuses. Research is the move 'T <tech>'. "
+    "FOG: towns, treasures and barbarian camps start face-down; capitals, hills and plains are "
+    "visible. A tile flips (and stays revealed) when your stack is on it or moves adjacent to it, "
+    "and both capitals' neighbours start revealed. '?' in the board means you have not revealed "
+    "that tile -- it may be a town, a treasure or a camp, and you cannot plan on its contents. "
+    "BARBARIANS: three hidden camps hold 2 barbarian armies each. A revealed camp shows its stack. "
+    "After each player's turn every REVEALED barbarian stack steps 1 tile toward the nearest "
+    "player stack or town (ties to the lower tile name) and attacks it as the attacker under the "
+    "same assault rules if it lands there; barbarians never enter a capital. A camp whose stack "
+    "is destroyed becomes an ordinary plain. Barbarians that beat a town's militia occupy it: it "
+    "pays no income to anyone until a stack of yours destroys them, then it is normal again with "
+    "0 militia and regrows. "
+    "TOWN GROWTH: at the start of every third turn (3, 6, 9, ...) every town on the board gains 1 "
+    "militia, up to 4, and a town's militia defends it before its owner's stack. "
     "STRATEGY: gold compounds -- grab a weak militia town early, keep your capital garrisoned, "
     "claim treasure you can reach before the enemy does, and hold a relic you own; attack only with "
     "a stack that outnumbers the defender, and break off an assault that is "
@@ -87,7 +100,7 @@ def _tactics(position: dict, legal: list[str]) -> list[str]:
     for (src, dst), (attackers, move) in best.items():
         tile = grid[dst]
         militia = tile["town"]["militia"] if tile["town"] else 0
-        defenders = militia if militia > 0 else tile["armies"]
+        defenders = militia if militia > 0 else (tile.get("barbarians", 0) or tile["armies"])
         bonus = 1 if tile["terrain"] == "hill" else 0
         if tile["capital"] not in (None, side) and tile["owner"] != side:
             if attackers >= defenders:
@@ -173,12 +186,29 @@ def tech_line(position: dict) -> str:
     return f"TECHS S:{side_list('S')} R:{side_list('R')}"
 
 
+def barbarian_line(position: dict, viewer: str | None = None) -> str:
+    """One line naming every barbarian stack `viewer` may see, for the prompt."""
+    side = viewer or position.get("side")
+    seen = pc.revealed_tiles(position, side) if side in pc.SIDES else set(position["grid"])
+    parts: list[str] = []
+    for name in pc.board_names(position["grid"]):
+        tile = position["grid"][name]
+        barbs = tile.get("barbarians", 0)
+        if barbs <= 0 or name not in seen:
+            continue
+        where = "camp" if tile.get("camp") else ("occupied town" if tile["town"] else "stack")
+        parts.append(f"{name} {where} {barbs} barbarians")
+    if not parts:
+        return ""
+    return "BARBARIANS: " + "; ".join(parts) + ".\n"
+
+
 def build_prompt(position: dict, legal: list[str]) -> str:
     """Build the compact prompt containing rules, board, resources, and legal moves."""
     side = position["side"]
     gold = position["gold"]
     s_armies, r_armies = _army_totals(position)
-    board = pc.describe(position)
+    board = pc.describe(position, viewer=side)
     numbered = "\n".join(f"{idx}. {move}" for idx, move in enumerate(legal, start=1))
     return (
         f"{_rules_condensed(position)}\n"
@@ -187,6 +217,7 @@ def build_prompt(position: dict, legal: list[str]) -> str:
         f"{tech_line(position)}\n"
         f"{board}\n"
         f"{treasure_line(position)}"
+        f"{barbarian_line(position, side)}"
         f"{_tactics_block(position, legal)}"
         f"Legal moves:\n{numbered}\n"
         f"If a TACTICS move is listed, prefer it. "

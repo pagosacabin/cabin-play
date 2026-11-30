@@ -101,6 +101,20 @@ TREASURE_GOLD = 10
 TREASURE_ARMIES = 3
 RELIC_BONUS = 2
 
+# Fog of war and barbarians (v1.1, task 0292c). Towns, treasures and camps
+# start face-down; capitals, hills and plains are always visible. A tile flips
+# when a player stack moves adjacent to it, and stays revealed. Three barbarian
+# camps of two armies each sit hidden on plains; after every player's turn each
+# REVEALED barbarian stack steps one tile toward the nearest player stack or
+# town (ties broken by the lower tile name, so it is paper-computable).
+BARBARIAN_CAMPS = 3
+BARBARIAN_ARMIES = 2
+# Deterministic v1.1 placement: plains tiles at least 2 away from both capitals
+# and not adjacent to one, so the setup reveal never flips a camp.
+CAMP_TILES = ("A4", "G1", "D7")
+# Terrain that is visible without being revealed (fog only hides contents).
+ALWAYS_VISIBLE_TERRAIN = frozenset(("capital", "hill"))
+
 
 _TILE_RE = re.compile(r"^[A-G][1-7]$")
 _POS_INT_RE = re.compile(r"^[1-9][0-9]*$")
@@ -227,7 +241,14 @@ def initial_position(board: str = DEFAULT_BOARD) -> dict:
                 "built_armies": 0,
                 "treasure": None,
             }
-    return {
+    for tile in grid.values():
+        tile.setdefault("camp", False)
+        tile.setdefault("barbarians", 0)
+    if board == "v1.1":
+        for name in CAMP_TILES:
+            grid[name]["camp"] = True
+            grid[name]["barbarians"] = BARBARIAN_ARMIES
+    position = {
         "side": "S",
         "gold": {"S": 10, "R": 10},
         "turn": 1,
@@ -236,6 +257,94 @@ def initial_position(board: str = DEFAULT_BOARD) -> dict:
         "techs": {"S": [], "R": []},
         "researched_this_turn": [],
     }
+    if board == "v1.1":
+        # v1.1 starts under fog; v1.0 games keep the old open board so a share
+        # code from before the fog existed still plays exactly as it did.
+        position["fog"] = {"S": [], "R": []}
+        for side in SIDES:
+            position["fog"][side] = _capital_ring(grid, side)
+    return position
+
+
+def _capital_ring(grid: dict, side: str) -> list[str]:
+    """Tiles revealed at setup: every capital tile and its neighbours (both sides').
+
+    Keeping both capitals' rings visible means neither side starts blind, and a
+    capital's neighbours are visible terrain anyway (capitals, hills, plains).
+    """
+    out: list[str] = []
+    for name in board_names(grid):
+        tile = grid[name]
+        if tile["terrain"] == "capital":
+            for near in [name] + _neighbors_in(grid, name):
+                if near not in out:
+                    out.append(near)
+    return [n for n in board_names(grid) if n in out]
+
+
+def revealed_tiles(position: dict, side: str) -> set[str]:
+    """Return the tiles `side` has revealed (all of them when the game has no fog)."""
+    fog = position.get("fog")
+    if not isinstance(fog, dict):
+        return set(position["grid"])
+    return set(fog.get(side, []))
+
+
+def reveal_for(position: dict, side: str) -> None:
+    """Reveal every tile holding a `side` stack and every tile adjacent to one.
+
+    Called after each action and at end of turn. A revealed tile stays revealed,
+    so this only ever adds names. No-op for games without fog.
+    """
+    fog = position.get("fog")
+    if not isinstance(fog, dict):
+        return
+    grid = position["grid"]
+    seen = set(fog.get(side, []))
+    for name in board_names(grid):
+        tile = grid[name]
+        if tile["owner"] == side and tile["armies"] > 0:
+            seen.add(name)
+            seen.update(_neighbors_in(grid, name))
+    fog[side] = [n for n in board_names(grid) if n in seen]
+
+
+def view_for(position: dict, side: str) -> dict:
+    """Return the position as `side` may see it: hidden tiles carry no contents.
+
+    The served state never leaks a hidden camp, town, treasure or enemy stack --
+    a hidden tile is returned as bare plain/hill terrain. Capital and hill
+    terrain is always visible, so it is preserved.
+    """
+    view = copy.deepcopy(position)
+    fog = view.get("fog")
+    if not isinstance(fog, dict):
+        return view
+    seen = revealed_tiles(view, side)
+    for name, tile in view["grid"].items():
+        if name in seen:
+            continue
+        terrain = tile["terrain"]
+        keep = "hill" if terrain == "hill" else "capital" if terrain == "capital" else "plain"
+        masked = dict(tile)
+        masked.update(
+            {
+                "terrain": keep,
+                "owner": None,
+                "town": None,
+                "capital": tile["capital"] if keep == "capital" else None,
+                "armies": 0,
+                "moved": False,
+                "built": False,
+                "built_armies": 0,
+                "treasure": None,
+                "camp": False,
+                "barbarians": 0,
+            }
+        )
+        view["grid"][name] = masked
+    view["fog"] = {side: fog.get(side, [])}
+    return view
 
 
 def _normalise_treasure(name: str, raw: object) -> dict | None:
@@ -330,6 +439,20 @@ def _normalise_tile(name: str, raw_tile: object) -> dict:
 
     treasure = _normalise_treasure(name, raw_tile.get("treasure"))
 
+    raw_camp = raw_tile.get("camp", False)
+    if not isinstance(raw_camp, bool):
+        raise ValueError(f"Tile {name} camp flag must be a boolean")
+    barbarians = raw_tile.get("barbarians", 0)
+    if not _is_strict_int(barbarians) or barbarians < 0:
+        raise ValueError(f"Tile {name} barbarians must be a non-negative int")
+    if barbarians > 0:
+        if owner is not None:
+            raise ValueError(f"Tile {name} carries barbarians and cannot have an owner")
+        if terrain == "capital":
+            raise ValueError(f"Barbarians may never stand on a capital tile ({name})")
+    if raw_camp and barbarians == 0:
+        raise ValueError(f"Camp tile {name} must still hold its barbarian stack")
+
     return {
         "terrain": terrain,
         "owner": owner,
@@ -340,6 +463,8 @@ def _normalise_tile(name: str, raw_tile: object) -> dict:
         "built": built_armies > 0,
         "built_armies": built_armies,
         "treasure": treasure,
+        "camp": raw_camp,
+        "barbarians": barbarians,
     }
 
 
@@ -501,6 +626,27 @@ def normalise_position(raw: object) -> dict:
         if name not in researched:
             researched.append(name)
     out["researched_this_turn"] = researched
+
+    if "fog" in raw:
+        raw_fog = raw["fog"]
+        if not isinstance(raw_fog, dict):
+            raise ValueError("fog must be an object of side -> list of revealed tiles")
+        fog: dict[str, list[str]] = {}
+        for s in SIDES:
+            val = raw_fog.get(s, [])
+            if not isinstance(val, list):
+                raise ValueError(f"fog for {s} must be a list of tile names")
+            names: list[str] = []
+            for item in val:
+                if not isinstance(item, str):
+                    raise ValueError("fog tile names must be strings")
+                up = item.upper()
+                if up not in grid:
+                    raise ValueError(f"Invalid tile in fog for {s}: {item!r}")
+                if up not in names:
+                    names.append(up)
+            fog[s] = [n for n in board_names(grid) if n in names]
+        out["fog"] = fog
     if "winner" in raw:
         win = raw["winner"]
         if isinstance(win, str):
@@ -523,9 +669,11 @@ def winner(position: dict) -> str | None:
     return None
 
 
-def _is_attack_target(tile: dict, side: str) -> bool:
+def _is_attack_target(tile: dict, side: str | None) -> bool:
     """Return True if moving into tile triggers combat for side."""
     if tile["owner"] not in (None, side) and tile["armies"] > 0:
+        return True
+    if tile.get("barbarians", 0) > 0:
         return True
     if tile["town"] is not None and tile["town"]["militia"] > 0:
         return True
@@ -890,6 +1038,9 @@ def apply_move(position: dict, move: str, rng: random.Random | None = None) -> d
             tile["built_armies"] = 0
         pos["captured_this_turn"] = []
         pos["researched_this_turn"] = []
+        # Barbarians move after the player's turn ends, before the next side acts.
+        if any(tile.get("barbarians", 0) > 0 for tile in grid.values()):
+            barbarian_turn(pos)
         win = winner(pos)
         if win is not None:
             pos["winner"] = win
@@ -897,6 +1048,7 @@ def apply_move(position: dict, move: str, rng: random.Random | None = None) -> d
         if side == "R":
             pos["turn"] += 1
             _grow_towns(pos)
+        reveal_for(pos, pos["side"])
         return pos
 
     if kind == "T":
@@ -921,7 +1073,13 @@ def apply_move(position: dict, move: str, rng: random.Random | None = None) -> d
     if _is_attack_target(dst, side):
         roller = rng if rng is not None else _deterministic_rng({"p": pos, "m": move})
         is_militia = dst["town"] is not None and dst["town"]["militia"] > 0
-        def_armies = dst["town"]["militia"] if is_militia else dst["armies"]
+        is_barbs = not is_militia and dst.get("barbarians", 0) > 0
+        if is_militia:
+            def_armies = dst["town"]["militia"]
+        elif is_barbs:
+            def_armies = dst["barbarians"]
+        else:
+            def_armies = dst["armies"]
         on_hill = dst["terrain"] == "hill"
 
         # An assault is fought in rounds: after each round the attacker keeps
@@ -986,6 +1144,9 @@ def apply_move(position: dict, move: str, rng: random.Random | None = None) -> d
             src["built_armies"] = min(src.get("built_armies", 0), src["armies"])
             if is_militia:
                 dst["town"]["militia"] = 0
+            if is_barbs:
+                dst["barbarians"] = 0
+                dst["camp"] = False  # a cleared camp becomes an ordinary plain
             if dst["terrain"] in ("town", "capital") and dst["owner"] != side:
                 if dst_name not in pos["captured_this_turn"]:
                     pos["captured_this_turn"].append(dst_name)
@@ -1004,6 +1165,8 @@ def apply_move(position: dict, move: str, rng: random.Random | None = None) -> d
         else:
             if is_militia:
                 dst["town"]["militia"] = def_armies
+            elif is_barbs:
+                dst["barbarians"] = def_armies
             else:
                 dst["armies"] = def_armies
 
@@ -1012,6 +1175,7 @@ def apply_move(position: dict, move: str, rng: random.Random | None = None) -> d
         src["moved"] = True
         if sup_name is not None:
             grid[sup_name]["moved"] = True
+        reveal_for(pos, side)
         return pos
 
     # Non-combat move into empty or friendly tile
@@ -1033,6 +1197,7 @@ def apply_move(position: dict, move: str, rng: random.Random | None = None) -> d
     win = winner(pos)
     if win is not None:
         pos["winner"] = win
+    reveal_for(pos, side)
     return pos
 
 
@@ -1045,8 +1210,197 @@ def random_legal(position: dict, rng: random.Random | None = None) -> str:
     return chooser.choice(moves)
 
 
-def _format_cell(tile: dict) -> str:
+def _town_barbs_targets(position: dict) -> list[str]:
+    """Tiles a barbarian stack may march on: player stacks and towns."""
+    targets: list[str] = []
+    for name in board_names(position["grid"]):
+        tile = position["grid"][name]
+        if tile["terrain"] == "capital":
+            continue
+        if tile["owner"] in SIDES and tile["armies"] > 0:
+            targets.append(name)
+            continue
+        if tile["terrain"] == "town":
+            targets.append(name)
+    return targets
+
+
+def _nearest_target(position: dict, src: str, targets: list[str]) -> str | None:
+    """Return the target a barbarian stack marches toward: nearest, then lowest name.
+
+    Distance is Manhattan on the board's own coordinates, so no path search is
+    needed -- the same arithmetic a player does at the table.
+    """
+    if not targets:
+        return None
+    sc, sr = _coords(src)
+    return min(
+        targets,
+        key=lambda name: (abs(_coords(name)[0] - sc) + abs(_coords(name)[1] - sr), name),
+    )
+
+
+def _step_toward(position: dict, src: str, target: str) -> str | None:
+    """Return the neighbour of src that gets closer to target, or None.
+
+    Ties (two orthogonal steps equally near) go to the lower tile name, and a
+    capital tile is never entered. A stack that cannot get closer stays put.
+    """
+    grid = position["grid"]
+    tc, tr = _coords(target)
+    sc, sr = _coords(src)
+    best: str | None = None
+    best_key: tuple[int, str] | None = None
+    for dst in _neighbors_in(grid, src):
+        if grid[dst]["terrain"] == "capital":
+            continue
+        dc, dr = _coords(dst)
+        if dc == sc and dr == sr:
+            continue
+        if abs(dc - tc) + abs(dr - tr) >= abs(sc - tc) + abs(sr - tr):
+            continue
+        key = (abs(dc - tc) + abs(dr - tr), dst)
+        if best_key is None or key < best_key:
+            best, best_key = dst, key
+    return best
+
+
+def _barbarians_attack(position: dict, src: str, dst: str, roller) -> None:
+    """A revealed barbarian stack assaults the tile it has stepped onto.
+
+    The barbarians are the attacker under the normal assault rules; there is no
+    support, no relic and no tech on their side. A win moves them in: a town is
+    left occupied and ownerless (no income for anyone), any other tile becomes
+    an ownerless plain holding the surviving stack.
+    """
+    grid = position["grid"]
+    atk_tile = grid[src]
+    def_tile = grid[dst]
+    atk = atk_tile.get("barbarians", 0)
+    if atk <= 0:
+        return
+    is_militia = def_tile["town"] is not None and def_tile["town"]["militia"] > 0
+    if is_militia:
+        defenders = def_tile["town"]["militia"]
+    else:
+        defenders = def_tile["armies"]
+    on_hill = def_tile["terrain"] == "hill"
+    def_tech = TECH_FORTIFICATION_BONUS if def_tile["owner"] in SIDES and has_tech(
+        position, def_tile["owner"], "fortification"
+    ) else 0
+    def_relic = _relic_bonus(def_tile, def_tile["owner"], "defense") if def_tile["owner"] in SIDES else 0
+
+    while True:
+        result = resolve_attack(
+            atk,
+            defenders,
+            on_hill,
+            roller.randint(1, 6),
+            roller.randint(1, 6),
+            defender_relic_bonus=def_relic,
+            defender_tech_bonus=def_tech,
+        )
+        if result["winner"] == "attacker":
+            defenders = max(0, defenders - result["defender_losses"])
+            if defenders == 0:
+                break
+        else:
+            atk = max(0, atk - result["attacker_losses"])
+            if atk == 0:
+                break
+        if atk <= defenders:
+            break
+
+    atk_tile["barbarians"] = atk
+    if atk == 0:
+        atk_tile["camp"] = False  # a wiped camp's stack is gone for good
+    if is_militia:
+        def_tile["town"]["militia"] = defenders
+        if def_tile["owner"] == "neutral" or def_tile["owner"] is None:
+            def_tile["armies"] = defenders
+    else:
+        def_tile["armies"] = defenders
+
+    if defenders == 0 and atk > 0:
+        # The barbarians take the tile.
+        def_tile["owner"] = None
+        def_tile["armies"] = 0
+        def_tile["moved"] = False
+        def_tile["built_armies"] = 0
+        if def_tile["town"] is not None:
+            def_tile["town"]["militia"] = 0  # occupied: no income until retaken
+        def_tile["barbarians"] = atk
+        def_tile["camp"] = False
+        atk_tile["barbarians"] = 0
+        if atk_tile["camp"]:
+            atk_tile["camp"] = False
+
+
+def barbarian_turn(position: dict, roller=None) -> list[dict]:
+    """Move every REVEALED barbarian stack one tile toward its nearest target.
+
+    Runs after each player's turn. Hidden camps do not move (the player cannot
+    see them yet); each revealed stack steps toward the nearest player stack or
+    town and assaults if it lands on one. Returns one record per movement for
+    logging; the engine's own state is what matters.
+    """
+    grid = position["grid"]
+    roller = roller if roller is not None else _deterministic_rng(
+        {"b": position.get("turn"), "s": position.get("side"), "c": "barbarians"}
+    )
+    events: list[dict] = []
+    revealed: set[str] = set()
+    for side in SIDES:
+        revealed |= revealed_tiles(position, side)
+    arrived: set[str] = set()  # a stack moves at most once per phase
+    for src in board_names(grid):
+        tile = grid[src]
+        if tile.get("barbarians", 0) <= 0 or src not in revealed or src in arrived:
+            continue
+        targets = _town_barbs_targets(position)
+        target = _nearest_target(position, src, targets)
+        if target is None:
+            break
+        dst = _step_toward(position, src, target)
+        if dst is None:
+            events.append({"from": src, "to": None, "target": target})
+            continue
+        if grid[dst].get("barbarians", 0) > 0:
+            continue  # barbarian stacks do not fight each other
+        if _is_attack_target(grid[dst], None) or (
+            grid[dst]["town"] is not None and grid[dst]["owner"] in SIDES
+        ):
+            before = grid[dst].get("barbarians", 0)
+            _barbarians_attack(position, src, dst, roller)
+            if grid[dst].get("barbarians", 0) > 0:
+                arrived.add(dst)  # the surviving stack occupies dst now
+            events.append({"from": src, "to": dst, "target": target, "attacked": True,
+                           "barbarians_before": before})
+            continue
+        # Plain step: keep the stack, leave the old tile an ordinary plain.
+        count = tile["barbarians"]
+        tile["barbarians"] = 0
+        tile["camp"] = False
+        grid[dst]["barbarians"] = count
+        grid[dst]["camp"] = False
+        grid[dst]["owner"] = None
+        grid[dst]["armies"] = 0
+        arrived.add(dst)
+        events.append({"from": src, "to": dst, "target": target})
+    return events
+
+
+def _format_cell(tile: dict, hidden: bool = False) -> str:
     """Format one board cell concisely for text rendering."""
+    if hidden:
+        return "?"
+    barbs = tile.get("barbarians", 0)
+    if barbs > 0:
+        if tile.get("camp"):
+            return f"b{barbs}c"
+        if tile["terrain"] == "town":
+            return f"b{barbs}t"
+        return f"b{barbs}"
     owner = tile["owner"]
     terrain = tile["terrain"]
     armies = tile["armies"]
@@ -1068,14 +1422,23 @@ def _format_cell(tile: dict) -> str:
     return f"{owner}{armies}{suffix}"
 
 
-def describe(position: dict) -> str:
-    """Return a compact text representation of the board for prompts."""
+def describe(position: dict, viewer: str | None = None) -> str:
+    """Return a compact text representation of the board for prompts.
+
+    With a `viewer` side, hidden tiles print as "?" -- the model's copy of the
+    board is then exactly what that side may see, never the hidden contents.
+    """
     grid = position["grid"]
+    seen = revealed_tiles(position, viewer) if viewer in SIDES else None
     cols = COLS[: max(COLS.index(n[0]) for n in grid) + 1]
     rows = ROWS[: max(ROWS.index(n[1]) for n in grid) + 1]
     lines = ["   " + " ".join(f"{col:<5}" for col in cols).rstrip()]
     for row in rows:
-        cells = [f"{_format_cell(grid[f'{col}{row}']):<5}" for col in cols]
+        cells = []
+        for col in cols:
+            name = f"{col}{row}"
+            hidden = seen is not None and name not in seen
+            cells.append(f"{_format_cell(grid[name], hidden):<5}")
         lines.append(f" {row} " + " ".join(cells).rstrip())
     return "\n".join(lines)
 

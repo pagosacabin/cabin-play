@@ -286,16 +286,29 @@ def engine_position_from_page(raw, side, capitals=None):
             "built": built_armies > 0,
             "built_armies": built_armies,
             "treasure": _treasure(cell.get("treasure"), name),
+            "camp": bool(cell.get("camp", False)),
+            "barbarians": _int(cell.get("barbarians", 0), "tile %s barbarians" % name, 0, MAX_ARMIES),
         }
 
+    payload = {
+        "side": side,
+        "gold": gold,
+        "turn": turn,
+        "grid": grid,
+        "captured_this_turn": [],
+    }
+    raw_fog = raw.get("fog")
+    if isinstance(raw_fog, dict):
+        # The page's own vocabulary at the wire: nord/ember -> S/R.
+        fog = {}
+        for page_side, engine_side in PAGE_OWNER_TO_ENGINE.items():
+            names = raw_fog.get(page_side, [])
+            if not isinstance(names, list):
+                raise GameStateError("fog.%s must be a list of tile ids" % page_side)
+            fog[engine_side] = [str(n).upper() for n in names if isinstance(n, str)]
+        payload["fog"] = fog
     try:
-        return pc.normalise_position({
-            "side": side,
-            "gold": gold,
-            "turn": turn,
-            "grid": grid,
-            "captured_this_turn": [],
-        })
+        return pc.normalise_position(payload)
     except ValueError as exc:
         raise GameStateError(str(exc))
 
@@ -328,8 +341,10 @@ def page_state_from_engine(position):
             "immobile": immobile,
             "acquiredPly": ply if name in position.get("captured_this_turn", []) else 0,
             "treasure": dict(tile["treasure"]) if tile.get("treasure") else None,
+            "camp": bool(tile.get("camp", False)),
+            "barbarians": int(tile.get("barbarians", 0) or 0),
         }
-    return {
+    state = {
         "game": "pocket-conquest",
         "turn": ENGINE_OWNER_TO_PAGE.get(side),
         "ply": ply,
@@ -337,6 +352,13 @@ def page_state_from_engine(position):
         "winner": ENGINE_OWNER_TO_PAGE.get(win) if win else None,
         "tiles": tiles,
     }
+    fog = position.get("fog")
+    if isinstance(fog, dict):
+        state["fog"] = {
+            page_side: list(fog.get(engine_side, []))
+            for page_side, engine_side in PAGE_OWNER_TO_ENGINE.items()
+        }
+    return state
 
 
 class GameStore:

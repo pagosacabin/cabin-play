@@ -513,7 +513,7 @@ class Handler(BaseHTTPRequestHandler):
         path = self._path()
         kind, gid = route(path)
         if kind == "health":
-            self._send(200, {"ok": True}, origin)
+            self._send(200, {"ok": True, "version": "1.1"}, origin)
             log("GET", path, 200, "none", started)
             return
         if kind == "game":

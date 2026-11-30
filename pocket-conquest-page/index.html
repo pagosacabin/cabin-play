@@ -138,6 +138,11 @@
       .verline { margin: -4px 0 12px; font-size: .84rem; color: var(--ink-soft); letter-spacing: .02em; }
       .verline b { color: var(--ink); font-size: .95rem; }
       .tile .ready { position: absolute; top: 16px; left: 5px; width: 8px; height: 8px; border-radius: 50%; background: var(--reach); border: 1.5px solid var(--panel); }
+      .tile.fog { background: repeating-linear-gradient(45deg, #2c2a26, #2c2a26 6px, #35322d 6px, #35322d 12px); box-shadow: inset 0 0 0 2px #4a463f; }
+      .tile.fog .glyph, .tile.fog .tname, .tile.fog .armies, .tile.fog .militia, .tile.fog .ready { display: none; }
+      .tile.fog .fogmark { font-size: 1.1rem; font-weight: 800; color: #8d877c; margin-top: 14px; }
+      .tile .barb { position: absolute; bottom: 3px; left: 3px; padding: 0 4px; border-radius: 4px; font-size: .64rem; font-weight: 800; color: #fff; background: #8a1f1f; border: 1px solid #4d0f0f; }
+      .tile .barb.camp { background: #5c1414; border-style: dashed; }
       .tile:disabled { cursor: default; opacity: 1; }
 
       .legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: .8rem; color: var(--ink-soft); margin: 8px 2px 0; }
@@ -227,7 +232,7 @@
     <div class="wrap">
       <h1>Pocket Conquest</h1>
       <p class="sub">Nordhold vs the Ember Court on a 7×7 field. Take Emberhold to win — lose Nordhold and it's over.</p>
-      <p class="verline" id="verLine"><b>v1.1</b> — 7×7 field · four towns with militia growth · 3–4 treasures · a 4-tech tree</p>
+      <p class="verline" id="verLine"><b>v1.1</b> — 7×7 field · four towns with militia growth · 3–4 treasures · a 4-tech tree · fog of war and barbarian camps</p>
 
       <div class="score" id="scoreboard"></div>
       <div class="techbar" id="techBar"></div>
@@ -242,6 +247,8 @@
           <span><b style="color:var(--gold)">◆</b> treasure — gold, armies, or a +2 relic</span>
           <span>other tiles — 2 gold</span>
           <span><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--reach)"></span> ready to move</span>
+          <span><b style="color:#8d877c">?</b> unrevealed — move a stack adjacent to flip it</span>
+          <span><b style="color:#b33">b2</b> barbarians — 2 armies, hidden camp until revealed</span>
         </div>
       </div>
 
@@ -352,6 +359,9 @@
 // from its own share code and is rendered at its own size.
 var COLS = ["A","B","C","D","E","F","G"];
 var VERSION = "v1.1";
+// v1.1 fog of war + barbarians (0292c): three hidden camps of two armies each.
+var BARBARIAN_CAMPS = 3;
+var BARBARIAN_ARMIES = 2;
 var V11_SHAPE = { cols: 7, rows: 7 };
 var V10_SHAPE = { cols: 6, rows: 5 };
 var HILLS = { B1:1, C2:1, D4:1, F1:1, A5:1, D6:1, G3:1 };
@@ -620,7 +630,7 @@ function newState(layout) {
   for (var r = 1; r <= shape.rows; r++) {
     for (var c = 0; c < shape.cols; c++) {
       var id = tileId(c, r);
-      var t = { id: id, terrain: "plains", name: "", owner: null, armies: 0, immobile: 0, acquiredPly: 0, capitalSide: null, militia: 0, treasure: null };
+      var t = { id: id, terrain: "plains", name: "", owner: null, armies: 0, immobile: 0, acquiredPly: 0, capitalSide: null, militia: 0, treasure: null, camp: false, barbarians: 0 };
       if (HILLS[id]) t.terrain = "hills";
       if (useLayout.towns[id]) { t.terrain = "town"; t.name = useLayout.towns[id].name; t.owner = "neutral"; t.militia = useLayout.towns[id].militia; t.armies = t.militia; }
       if (capByTile[id]) {
@@ -632,7 +642,7 @@ function newState(layout) {
     }
   }
   placeTreasures(tiles, useLayout);
-  return {
+  var state = {
     tiles: tiles,
     layout: useLayout,
     gold: { nord: 10, ember: 10 },
@@ -641,18 +651,99 @@ function newState(layout) {
     techs: { nord: [], ember: [] },
     researchedPly: { nord: 0, ember: 0 },
     winner: null,
+    fog: null,
     log: []
   };
+  if (shape.cols === 7) {
+    // v1.1: three hidden camps, and every tile starts face-down except the
+    // capitals' rings. A v1.0 six-wide game keeps the open board -- fog and
+    // barbarians are v1.1 rules, and an old share code must play as it did.
+    placeCamps(tiles, useLayout);
+    state.fog = { nord: [], ember: [] };
+    setupReveal(state);
+  }
+  return state;
+}
+
+// Three camps on plains at least 3 apart from either capital, so the setup
+// reveal never lands on one and the camps stay hidden until a stack comes near.
+function placeCamps(tiles, layout) {
+  var caps = [layout.capitals.nord, layout.capitals.ember];
+  var eligible = Object.keys(tiles).filter(function (id) {
+    var t = tiles[id];
+    if (t.terrain !== "plains" || t.treasure) return false;
+    for (var i = 0; i < caps.length; i++) {
+      if (!caps[i] || manhattan(caps[i], id) < 3) return false;
+    }
+    return true;
+  });
+  shuffleArr(eligible);
+  // Camps keep at least two tiles apart, so no two stacks are ever adjacent.
+  var chosen = [];
+  eligible.forEach(function (id) {
+    if (chosen.length >= BARBARIAN_CAMPS) return;
+    if (chosen.some(function (c) { return manhattan(c, id) < 2; })) return;
+    chosen.push(id);
+  });
+  chosen.forEach(function (id) {
+    tiles[id].camp = true;
+    tiles[id].barbarians = BARBARIAN_ARMIES;
+  });
+}
+
+// Tiles a side may see. A game with no fog object (v1.0) reveals everything.
+function isRevealed(side, id) {
+  if (!S || !S.fog || !S.fog[side]) return true;
+  return S.fog[side].indexOf(id) >= 0;
+}
+function revealFor(side) {
+  if (!S || !S.fog || !S.fog[side]) return;
+  var seen = {};
+  S.fog[side].forEach(function (id) { seen[id] = 1; });
+  Object.keys(S.tiles).forEach(function (id) {
+    var t = S.tiles[id];
+    if (t.owner === side && t.armies > 0) {
+      seen[id] = 1;
+      neighbors(id).forEach(function (n) { if (S.tiles[n]) seen[n] = 1; });
+    }
+  });
+  S.fog[side] = Object.keys(S.tiles).filter(function (id) { return seen[id]; }).sort();
+}
+// Setup: both capitals and their neighbours are face-up for both sides, so
+// neither player starts blind (rules.md, Fog of war).
+function setupReveal(state) {
+  var ring = {};
+  ["nord", "ember"].forEach(function (side) {
+    var cap = state.layout.capitals[side];
+    if (!cap) return;
+    [cap].concat(neighbors(cap)).forEach(function (id) { if (state.tiles[id]) ring[id] = 1; });
+  });
+  var ids = Object.keys(state.tiles).filter(function (id) { return ring[id]; }).sort();
+  state.fog.nord = ids.slice();
+  state.fog.ember = ids.slice();
 }
 
 function movable(t) { return Math.max(0, t.armies - t.immobile); }
 // A town's militia is its own garrison: while any is left it fights instead
 // of the owner's stack (v1.1 town growth, and the engine's rule).
 function defenseOf(t) {
+  if (t && t.barbarians > 0) return t.barbarians;
   if (t && t.terrain === "town" && t.militia > 0) return t.militia;
   return t ? t.armies : 0;
 }
+// A tile is an attack target when someone there will fight: an enemy stack, a
+// town militia, or a barbarian stack (ownerless, so `side` can be null).
+function isAttackTarget(t, side) {
+  if (!t) return false;
+  if (t.barbarians > 0) return true;
+  if (defenseOf(t) > 0 && t.owner !== side) return true;
+  return false;
+}
 function applyDefenseLoss(t, n) {
+  if (t.barbarians > 0) {
+    t.barbarians = Math.max(0, t.barbarians - n);
+    return;
+  }
   if (t.terrain === "town" && t.militia > 0) {
     t.militia = Math.max(0, t.militia - n);
     if (t.owner === "neutral") t.armies = t.militia;
@@ -840,7 +931,7 @@ function assaultRound(a) {
   var defTech = (to.owner && to.owner !== a.side && to.owner !== "neutral" && hasTech(to.owner, "fortification")) ? 1 : 0;
   var atkTotal = atkArmies + aRoll + atkBonus + atkTech;
   var defTotal = defArmies + dRoll + hillBonus + defBonus + defTech;
-  var defName = to.owner === "neutral" ? "the militia" : SIDE_NAME[to.owner];
+  var defName = to.barbarians > 0 ? "the barbarians" : to.owner === "neutral" ? "the militia" : SIDE_NAME[to.owner];
   var supIds = a.parts.slice(1).map(function (p) { return p.id; });
   a.round += 1;
   var head = SIDE_NAME[a.side] + " assaults " + label(a.to) + " (" + defName + ", " + defArmies + ") from " + a.from +
@@ -899,7 +990,10 @@ function finishAssault(a, captured) {
     a.parts.forEach(function (p) {
       if (p.left > 0) { S.tiles[p.id].immobile += p.left; p.left = 0; }
     });
+    var wasCamp = !!to.camp;
     to.owner = a.side; to.armies = adv; to.immobile = adv; to.acquiredPly = S.ply; to.militia = 0;
+    to.barbarians = 0; to.camp = false; // a cleared camp is an ordinary plain
+    if (wasCamp) logLine("barbarians", SIDE_NAME[a.side] + " clears a barbarian camp at " + a.to + " — it is an ordinary plain now.");
     logLine("battle", SIDE_NAME[a.side] + " takes " + label(a.to) + " with " + adv + (adv === 1 ? " army" : " armies") + "!");
     claimTreasure(a.side, a.to);
     if (to.terrain === "capital" && to.capitalSide !== a.side) {
@@ -953,7 +1047,7 @@ function doMove(side, fromId, toId, count, supportId) {
     }
   }
 
-  var isAttack = defenseOf(to) > 0 && to.owner !== side;
+  var isAttack = isAttackTarget(to, side);
 
   if (!isAttack) {
     // Plain move: empty, own, or a stronghold with no garrison.
@@ -965,6 +1059,7 @@ function doMove(side, fromId, toId, count, supportId) {
     if (took) to.acquiredPly = S.ply;
     logLine("move", SIDE_NAME[side] + " moves " + count + " from " + fromId + " to " + label(toId) + (took ? " — claimed!" : "."));
     if (took) claimTreasure(side, toId);
+    revealFor(side);
     if (to.terrain === "capital" && to.capitalSide !== side) {
       S.winner = side;
       logLine("win", SIDE_NAME[side] + " occupies " + to.name + " and wins the game!");
@@ -973,7 +1068,9 @@ function doMove(side, fromId, toId, count, supportId) {
   }
 
   /* --- Combat: an assault fought in rounds --- */
-  return runFullAssault(side, fromId, toId, count, support ? [supportId] : []);
+  var won = runFullAssault(side, fromId, toId, count, support ? [supportId] : []);
+  revealFor(side);
+  return won;
 }
 
 /* ============ Turn flow ============ */
@@ -982,6 +1079,8 @@ function endPly() {
   var inc = incomeFor(side);
   S.gold[side] += inc;
   logLine("income", SIDE_NAME[side] + " collects <span class='gold'>+" + inc + " gold</span> income (now " + S.gold[side] + ").");
+  // Barbarians move after the player's turn ends, before the next side acts.
+  barbarianPhase();
   S.turn = other(side);
   S.ply += 1;
   growTownsIfDue();
@@ -990,7 +1089,113 @@ function endPly() {
     var t = S.tiles[id];
     if (t.owner === S.turn) t.immobile = 0;
   }
+  revealFor(S.turn);
   ui.sel = null; ui.pendingAttack = null;
+}
+
+/* ============ Barbarians (v1.1) ============ */
+// After each player's turn every REVEALED barbarian stack steps one tile
+// toward the nearest player stack or town (ties to the lower tile name) and
+// assaults whatever it lands on. Camps stay put in the fog until revealed.
+function barbarianTargets() {
+  var out = [];
+  Object.keys(S.tiles).forEach(function (id) {
+    var t = S.tiles[id];
+    if (t.terrain === "capital") return;
+    if (t.owner && t.owner !== "neutral" && t.armies > 0) { out.push(id); return; }
+    if (t.terrain === "town") out.push(id);
+  });
+  return out;
+}
+function nearestBarbarianTarget(fromId, targets) {
+  var best = null, bestD = Infinity;
+  targets.forEach(function (id) {
+    var d = manhattan(fromId, id);
+    // Nearest first; an equal distance goes to the lower tile name.
+    if (d < bestD || (d === bestD && id < best)) { bestD = d; best = id; }
+  });
+  return best;
+}
+function barbarianStep(fromId, targetId) {
+  var best = null, bestD = manhattan(fromId, targetId);
+  neighbors(fromId).forEach(function (n) {
+    var nt = S.tiles[n];
+    if (!nt || nt.terrain === "capital") return;
+    var d = manhattan(n, targetId);
+    if (d < bestD || (d === bestD && best === null && false)) { bestD = d; best = n; }
+  });
+  // Tie between two equally near steps goes to the lower tile name.
+  if (best) {
+    var tied = neighbors(fromId).filter(function (n) {
+      var nt = S.tiles[n];
+      return nt && nt.terrain !== "capital" && manhattan(n, targetId) === bestD;
+    }).sort();
+    if (tied.length) best = tied[0];
+  }
+  return best;
+}
+function barbarianPhase() {
+  if (!S.fog) return; // v1.0 games have no barbarians
+  var moved = 0;
+  Object.keys(S.tiles).sort().forEach(function (id) {
+    var t = S.tiles[id];
+    if (!t || t.barbarians <= 0) return;
+    if (!isRevealed("nord", id) && !isRevealed("ember", id)) return; // still hidden
+    var targets = barbarianTargets();
+    if (!targets.length) return;
+    var goal = nearestBarbarianTarget(id, targets);
+    var step = goal ? barbarianStep(id, goal) : null;
+    if (!step) return;
+    var dst = S.tiles[step];
+    if (dst.barbarians > 0) return; // barbarian stacks do not fight each other
+    if (isAttackTarget(dst, null)) {
+      barbarianAssault(id, step);
+      moved++;
+      return;
+    }
+    var count = t.barbarians;
+    t.barbarians = 0; t.camp = false;
+    dst.barbarians = count; dst.camp = false;
+    dst.owner = null; dst.armies = 0; dst.militia = 0;
+    logLine("barbarians", "Barbarians march " + id + " → " + step + " (" + count + " armies).");
+    moved++;
+  });
+  return moved;
+}
+// Barbarians as the attacker, round by round, under the normal assault rules.
+function barbarianAssault(fromId, toId) {
+  var src = S.tiles[fromId], to = S.tiles[toId];
+  var atk = src.barbarians, def = defenseOf(to);
+  var defTech = (to.owner && to.owner !== "neutral" && hasTech(to.owner, "fortification")) ? 1 : 0;
+  var defBonus = (to.treasure && to.treasure.kind === "relic" && to.treasure.bonus === "defense" && to.owner && to.owner !== "neutral") ? 2 : 0;
+  var hill = to.terrain === "hills" ? 1 : 0;
+  logLine("barbarians", "Barbarians assault " + label(toId) + " with " + atk + " armies (" + def + " defenders).");
+  while (true) {
+    var aRoll = d6(), dRoll = d6();
+    var atkTotal = atk + aRoll, defTotal = def + dRoll + hill + defBonus + defTech;
+    if (atkTotal > defTotal) {
+      var loss = Math.min(def, assaultLoss(atkTotal - defTotal));
+      if (to.barbarians > 0) to.barbarians = Math.max(0, to.barbarians - loss);
+      else if (to.terrain === "town" && to.militia > 0) { to.militia = Math.max(0, to.militia - loss); if (to.owner === "neutral") to.armies = to.militia; }
+      else to.armies = Math.max(0, to.armies - loss);
+      def = defenseOf(to);
+      if (def <= 0) break;
+    } else {
+      atk = Math.max(0, atk - assaultLoss(defTotal - atkTotal));
+      if (atk <= 0) break;
+    }
+    if (atk <= def) break;
+  }
+  src.barbarians = atk;
+  if (atk === 0) src.camp = false;
+  if (def <= 0 && atk > 0) {
+    to.owner = null; to.armies = 0; to.immobile = 0; to.militia = 0;
+    to.barbarians = atk; to.camp = false;
+    src.barbarians = 0; src.camp = false;
+    logLine("barbarians", "Barbarians take " + label(toId) + " with " + atk + " armies" + (to.terrain === "town" ? " — the town pays no income until it is retaken." : "."));
+  } else {
+    logLine("barbarians", "The defenders hold " + label(toId) + " — " + atk + " barbarians left.");
+  }
 }
 
 function humanSide() { return ui.mode === "friend" ? S.turn : "nord"; }
@@ -1132,6 +1337,13 @@ function renderBoard() {
   for (var r = 1; r <= shape.rows; r++) {
     for (var c = 0; c < shape.cols; c++) {
       var id = tileId(c, r), t = S.tiles[id];
+      // Fog: a tile this side has not revealed shows only its coordinate. Its
+      // contents (town, camp, treasure, enemy stack) are never drawn, so the
+      // page cannot leak what the state says is hidden.
+      if (!isRevealed(humanSide(), id)) {
+        html += '<button type="button" class="tile fog" data-tile="' + id + '" aria-label="' + id + ' — unrevealed"><span class="coord">' + id + '</span><span class="fogmark">?</span></button>';
+        continue;
+      }
       var cls = "tile";
       if (t.terrain === "hills") cls += " hills";
       if (t.terrain === "town") cls += " town";
@@ -1150,10 +1362,12 @@ function renderBoard() {
         ? '<span class="militia" title="town militia: it defends before the stack">⚔' + t.militia + "</span>" : "";
       var armies = (t.armies > 0 && !(t.terrain === "town" && t.militia === t.armies))
         ? '<span class="armies ' + t.owner + (militia ? " stacked" : "") + '">' + t.armies + "</span>" : "";
-      var aria = label(id) + (t.treasure ? " — " + treasureDesc(t) : "");
+      var barb = t.barbarians > 0
+        ? '<span class="barb' + (t.camp ? " camp" : "") + '" title="barbarians: they attack after your turn">b' + t.barbarians + (t.camp ? " camp" : "") + "</span>" : "";
+      var aria = label(id) + (t.treasure ? " — " + treasureDesc(t) : "") + (t.barbarians > 0 ? " — " + t.barbarians + " barbarians" : "");
       html += '<button type="button" class="' + cls + '" data-tile="' + id + '" aria-label="' + aria + '">' +
         '<span class="coord">' + id + "</span>" + glyph +
-        '<span class="tname">' + (t.name || treasureLabel(t)) + "</span>" + ready + armies + militia + "</button>";
+        '<span class="tname">' + (t.name || treasureLabel(t)) + "</span>" + ready + armies + militia + barb + "</button>";
     }
   }
   $("board").innerHTML = html;
@@ -1373,6 +1587,9 @@ function onTileTap(id) {
   if (!isHumanTurn()) return;
   ui.newGameArmed = false; $("newGameHint").textContent = "";
   var t = S.tiles[id];
+  // A tile this side has not revealed cannot be inspected or selected; it can
+  // still be a destination (moving onto a face-down tile flips it).
+  if (!ui.sel && !isRevealed(humanSide(), id)) return;
   // Destination tap?
   if (ui.sel && ui.sel !== id && S.tiles[ui.sel].owner === S.turn && movable(S.tiles[ui.sel]) > 0 &&
       neighbors(ui.sel).indexOf(id) >= 0) {
@@ -1437,7 +1654,7 @@ function aiTakeTurn() {
     var target = null, supportId = null;
     ns.forEach(function (n) {
       var nt = S.tiles[n];
-      if (defenseOf(nt) > 0 && nt.owner !== side) {
+      if (isAttackTarget(nt, side) && isRevealed(side, n)) {
         var help = 0, helpId = null;
         neighbors(n).forEach(function (m) {
           if (m !== id && S.tiles[m].owner === side && movable(S.tiles[m]) > help) { help = movable(S.tiles[m]); helpId = m; }
@@ -1451,7 +1668,7 @@ function aiTakeTurn() {
     var best = null, bestScore = Infinity;
     ns.forEach(function (n) {
       var nt = S.tiles[n];
-      if (defenseOf(nt) > 0 && nt.owner !== side) return; // don't suicide into defenders
+      if (isAttackTarget(nt, side)) return; // don't suicide into defenders
       var score = manhattan(n, goal) * 10 + (nt.owner === side ? 3 : 0) + Math.random() * 2;
       if (score < bestScore) { bestScore = score; best = n; }
     });
@@ -1482,7 +1699,7 @@ function legalSummary(side) {
     if (t.owner !== side || movable(t) <= 0) return;
     var dests = moveDestinations(id, side);
     Object.keys(dests).forEach(function (n) {
-      moves.push({ from: id, to: n, distance: dests[n], maxArmies: movable(t), attack: defenseOf(S.tiles[n]) > 0 && S.tiles[n].owner !== side });
+      moves.push({ from: id, to: n, distance: dests[n], maxArmies: movable(t), attack: isAttackTarget(S.tiles[n], side) });
     });
   });
   var research = TECH_ORDER.filter(function (tech) { return canResearch(side, tech); }).map(function (tech) {
@@ -1494,7 +1711,7 @@ function statePayload(side) {
   var tiles = {};
   Object.keys(S.tiles).forEach(function (id) {
     var t = S.tiles[id];
-    tiles[id] = { terrain: t.terrain, name: t.name, owner: t.owner, armies: t.armies, militia: t.militia || 0, defenders: defenseOf(t), ready: movable(t), treasure: t.treasure ? { kind: t.treasure.kind, bonus: t.treasure.bonus } : null };
+    tiles[id] = { terrain: t.terrain, name: t.name, owner: t.owner, armies: t.armies, militia: t.militia || 0, defenders: defenseOf(t), ready: movable(t), treasure: t.treasure ? { kind: t.treasure.kind, bonus: t.treasure.bonus } : null, camp: !!t.camp, barbarians: t.barbarians || 0 };
   });
   return {
     game: "pocket-conquest",
@@ -1503,9 +1720,10 @@ function statePayload(side) {
     turn: Math.ceil(S.ply / 2),
     gold: { nord: S.gold.nord, ember: S.gold.ember },
     techs: { nord: techsOf("nord"), ember: techsOf("ember") },
+    fog: S.fog ? { nord: S.fog.nord.slice(), ember: S.fog.ember.slice() } : null,
     board: tiles,
     legal: legalSummary(side),
-    rules: "Army costs 5 gold, built at your capital or a town you own. Stacks move 1 tile orthogonally per turn (2 with the Logistics tech; a stack that moves 2 tiles cannot attack). Combat is an assault fought in rounds: attacker rolls combined armies + 1d6 (+1 with the Smithing tech) vs defender armies + 1d6 (+1 defender on hills, +1 with the Fortification tech); higher total wins the round, ties to the defender; the loser loses 1 army plus 1 more per 3 points of margin, the winner loses none; rounds repeat until the defenders hit 0 or the attacker breaks off (an assault from a plan presses on while it outnumbers the defenders, then breaks off); a support stack joins the assault and is spent for the turn; a tile falls only at 0 defenders. Tech tree (flat, no prerequisites, at most one research per turn and only as your first action before moving or building, cost paid at once): smithing 10g (+1 your assault rounds), fortification 10g (+1 your defense rounds), logistics 15g (move 2 tiles), banking 15g (+1 gold per town you own at income). Tech bonuses add to relic bonuses. Treasures: 2-3 plains tiles at least 2 spaces from any capital or town carry a treasure field {kind: gold|armies|relic, bonus: attack|defense|null}; moving onto one claims it — gold pays +10 gold, armies adds 3 armies to the claiming stack, and both then clear the field; a relic keeps its field, its owner is the holder, and it gives +2 — an attack relic to assault rolls launched from that tile, a defense relic to rolls defending that tile. Income at end of your turn: capital 5, town 4, other tile 2; with Banking each town you own pays 5 instead of 4. Win by occupying the enemy capital (" + capitalOf(other(side)) + "). Reply with JSON: {research:[tech], builds:[{tile,count}], moves:[{from,to,count,support?}]}."
+    rules: "Army costs 5 gold, built at your capital or a town you own. Stacks move 1 tile orthogonally per turn (2 with the Logistics tech; a stack that moves 2 tiles cannot attack). Combat is an assault fought in rounds: attacker rolls combined armies + 1d6 (+1 with the Smithing tech) vs defender armies + 1d6 (+1 defender on hills, +1 with the Fortification tech); higher total wins the round, ties to the defender; the loser loses 1 army plus 1 more per 3 points of margin, the winner loses none; rounds repeat until the defenders hit 0 or the attacker breaks off (an assault from a plan presses on while it outnumbers the defenders, then breaks off); a support stack joins the assault and is spent for the turn; a tile falls only at 0 defenders. Tech tree (flat, no prerequisites, at most one research per turn and only as your first action before moving or building, cost paid at once): smithing 10g (+1 your assault rounds), fortification 10g (+1 your defense rounds), logistics 15g (move 2 tiles), banking 15g (+1 gold per town you own at income). Tech bonuses add to relic bonuses. Treasures: 2-3 plains tiles at least 2 spaces from any capital or town carry a treasure field {kind: gold|armies|relic, bonus: attack|defense|null}; moving onto one claims it — gold pays +10 gold, armies adds 3 armies to the claiming stack, and both then clear the field; a relic keeps its field, its owner is the holder, and it gives +2 — an attack relic to assault rolls launched from that tile, a defense relic to rolls defending that tile. Income at end of your turn: capital 5, town 4, other tile 2; with Banking each town you own pays 5 instead of 4. Fog of war (v1.1): towns, treasures and barbarian camps start face-down and capitals, hills and plains are visible; a tile flips and stays revealed when a stack of yours stands on it or moves adjacent to it, and both capitals' neighbours start revealed. The board you are given shows '?' on tiles you have not revealed, and you must not plan on their contents. Barbarians (v1.1): three hidden camps hold 2 barbarian armies each; after each player's turn every revealed barbarian stack steps 1 tile toward the nearest player stack or town (ties to the lower tile name) and attacks it as the attacker under the assault rules if it lands there; barbarians never enter a capital; a camp whose stack is destroyed becomes an ordinary plain; barbarians that beat a town's militia occupy it and it pays no income until a stack destroys them. Win by occupying the enemy capital (" + capitalOf(other(side)) + "). Reply with JSON: {research:[tech], builds:[{tile,count}], moves:[{from,to,count,support?}]}."
   };
 }
 function applyPlan(side, plan) {
@@ -1680,12 +1898,17 @@ function adoptState(remote) {
         if (typeof rt.treasure !== "undefined") {
           S.tiles[id].treasure = rt.treasure ? { kind: rt.treasure.kind, bonus: rt.treasure.bonus || null } : null;
         }
+        if (typeof rt.barbarians !== "undefined") S.tiles[id].barbarians = rt.barbarians | 0;
+        if (typeof rt.camp !== "undefined") S.tiles[id].camp = !!rt.camp;
       }
     });
     if (remote.gold) S.gold = { nord: remote.gold.nord | 0, ember: remote.gold.ember | 0 };
     S.turn = remote.turn === "ember" ? "ember" : "nord";
     S.ply = remote.ply | 0 || S.ply;
     S.winner = remote.winner || null;
+    if (remote.fog && remote.fog.nord && remote.fog.ember) {
+      S.fog = { nord: remote.fog.nord.slice(), ember: remote.fog.ember.slice() };
+    }
     logLine("note", "Juno's reply applied from the game API.");
   } catch (err) { /* malformed state: keep local game */ }
 }
@@ -1696,10 +1919,10 @@ function encodeState() {
   var legacy = shape.cols === 6 && shape.rows === 5; // a v1.0 game keeps the old format
   var slim = legacy
     ? { v: 2, layout: S.layout ? cloneLayout(S.layout) : fixedLayout(V10_SHAPE), gold: S.gold, turn: S.turn, ply: S.ply, winner: S.winner, tiles: {}, treasure: {} }
-    : { v: 3, shape: { cols: shape.cols, rows: shape.rows }, layout: S.layout ? cloneLayout(S.layout) : fixedLayout(shape), gold: S.gold, turn: S.turn, ply: S.ply, winner: S.winner, tiles: {}, treasure: {} };
+    : { v: 3, shape: { cols: shape.cols, rows: shape.rows }, layout: S.layout ? cloneLayout(S.layout) : fixedLayout(shape), gold: S.gold, turn: S.turn, ply: S.ply, winner: S.winner, tiles: {}, treasure: {}, fog: S.fog ? { nord: S.fog.nord.slice(), ember: S.fog.ember.slice() } : null };
   Object.keys(S.tiles).forEach(function (id) {
     var t = S.tiles[id];
-    slim.tiles[id] = legacy ? [t.owner, t.armies, t.acquiredPly] : [t.owner, t.armies, t.acquiredPly, t.militia || 0];
+    slim.tiles[id] = legacy ? [t.owner, t.armies, t.acquiredPly] : [t.owner, t.armies, t.acquiredPly, t.militia || 0, t.barbarians || 0, t.camp ? 1 : 0];
     if (t.treasure) slim.treasure[id] = { kind: t.treasure.kind, bonus: t.treasure.bonus };
   });
   var json = JSON.stringify(slim);
@@ -1735,6 +1958,8 @@ function decodeState(code) {
       fresh.tiles[id].militia = a[3] !== undefined
         ? (a[3] | 0)
         : (fresh.tiles[id].terrain === "town" && a[0] === "neutral" ? (a[1] | 0) : 0);
+      fresh.tiles[id].barbarians = a[4] !== undefined ? (a[4] | 0) : 0;
+      fresh.tiles[id].camp = !!a[5];
     }
   });
   // Restore the sender's treasures exactly; codes from before treasures
@@ -1743,6 +1968,13 @@ function decodeState(code) {
     var tr = slim.treasure && slim.treasure[id];
     fresh.tiles[id].treasure = tr ? { kind: tr.kind, bonus: tr.bonus || null } : null;
   });
+  // Fog came in with v1.1: a code that carries it restores the sender's exact
+  // reveal state; an older code (no fog) plays as the open board it was.
+  if (slim.v >= 3 && slim.fog && slim.fog.nord && slim.fog.ember) {
+    fresh.fog = { nord: slim.fog.nord.slice(), ember: slim.fog.ember.slice() };
+  } else if (slim.v >= 3) {
+    fresh.fog = null;
+  }
   fresh.gold = { nord: slim.gold.nord | 0, ember: slim.gold.ember | 0 };
   fresh.turn = slim.turn === "ember" ? "ember" : "nord";
   fresh.ply = slim.ply | 0 || 1;

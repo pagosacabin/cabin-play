@@ -92,6 +92,24 @@ def _owner(value, field):
     return key
 
 
+def _board_names(board, field="state.board"):
+    """Return a page board's tile names, validating that it is a whole board.
+
+    v1.1 pages send 49 tiles (7x7) and v1.0 share codes still send 30 (6x5); the
+    shape is read from the payload, and anything ragged or unknown is refused.
+    """
+    if not isinstance(board, dict):
+        raise GameStateError("%s must be an object" % field)
+    upper = {}
+    for key, value in board.items():
+        if not isinstance(key, str) or key.upper() not in pc.TILE_SET:
+            raise GameStateError("%s has an unknown tile %r" % (field, key[:8]))
+        upper[key.upper()] = value
+    if pc.board_shape(frozenset(upper)) is None:
+        raise GameStateError("%s must hold all 49 tiles (7x7) or all 30 tiles (6x5)" % field)
+    return upper
+
+
 def _capital_map_arg(capitals):
     """Validate a per-game capital map: {tile: "S"|"R"}; None means the default."""
     if capitals is None:
@@ -135,11 +153,9 @@ def capital_mapping_from_page(raw):
     """
     if not isinstance(raw, dict):
         raise GameStateError("state must be an object")
-    board = raw.get("board")
-    if not isinstance(board, dict) or len(board) != len(pc.TILE_NAMES):
-        raise GameStateError("state.board must hold all 30 tiles")
+    board = _board_names(raw.get("board"))
     capitals = {}
-    for name in pc.TILE_NAMES:
+    for name in pc.board_names(board):
         cell = board.get(name)
         if not isinstance(cell, dict):
             raise GameStateError("tile %s must be an object" % name)
@@ -174,14 +190,34 @@ def engine_position_from_page(raw, side, capitals=None):
         raise GameStateError("side must be S or R")
     if not isinstance(raw, dict):
         raise GameStateError("state must be an object")
-    capital_sides = _capital_map_arg(capitals)
-
-    board = raw.get("board")
-    if not isinstance(board, dict) or len(board) != len(pc.TILE_NAMES):
-        raise GameStateError("state.board must hold all 30 tiles")
-    for key in board:
-        if not isinstance(key, str) or key.upper() not in pc.TILE_SET:
-            raise GameStateError("state.board has an unknown tile %r" % (key[:8],))
+    board = _board_names(raw.get("board"))
+    if capitals is None:
+        # No stored map (a game id this service adopted, or a first sighting): a
+        # capital's owner at that moment IS its original side, which is exactly
+        # what capital_mapping_from_page records at creation.
+        capital_sides = {}
+        for name, cell in board.items():
+            if not isinstance(cell, dict):
+                continue
+            if PAGE_TERRAIN_TO_ENGINE.get(cell.get("terrain")) != "capital":
+                continue
+            owner_page = cell.get("owner")
+            owner_page = owner_page.lower() if isinstance(owner_page, str) else None
+            if owner_page not in PAGE_OWNER_TO_ENGINE:
+                raise GameStateError("capital %s must be owned by nord or ember" % name)
+            capital_sides[name.upper()] = PAGE_OWNER_TO_ENGINE[owner_page]
+        if not capital_sides:
+            raise GameStateError("state.board has no capital tiles")
+        fixed = {frozenset(layout["capitals"]) for layout in pc.BOARDS.values()}
+        if frozenset(capital_sides) not in fixed:
+            # 0283's rule: a randomised board must carry its creation-time map,
+            # because after a capture the owner no longer says which side the
+            # capital belongs to, and the win condition depends on it.
+            raise GameStateError(
+                "a randomised board needs its capital map (POST /games records it)"
+            )
+    else:
+        capital_sides = _capital_map_arg(capitals)
 
     raw_gold = raw.get("gold")
     if not isinstance(raw_gold, dict):
@@ -194,7 +230,7 @@ def engine_position_from_page(raw, side, capitals=None):
     turn = _int(raw.get("turn"), "turn", 1, MAX_TURN)
 
     grid = {}
-    for name in pc.TILE_NAMES:
+    for name in pc.board_names(board):
         cell = board.get(name)
         if not isinstance(cell, dict):
             raise GameStateError("tile %s must be an object" % name)
@@ -270,7 +306,7 @@ def page_state_from_engine(position):
     ply = 2 * position["turn"] - (1 if side == "S" else 0)
     win = pc.winner(position)
     tiles = {}
-    for name in pc.TILE_NAMES:
+    for name in pc.board_names(position["grid"]):
         tile = position["grid"][name]
         terrain = tile["terrain"]
         owner = tile["owner"]
@@ -413,7 +449,7 @@ def selftest():
             failures.append("%s: %r" % (name, exc))
 
     def page_payload(ply, turn_owner):
-        pos = pc.initial_position()
+        pos = pc.initial_position("v1.0")
         if turn_owner == "ember":
             pos["side"] = "R"
             pos["turn"] = 1
@@ -428,7 +464,7 @@ def selftest():
                 "armies": page["tiles"][name]["armies"],
                 "ready": page["tiles"][name]["armies"] - page["tiles"][name]["immobile"],
             }
-            for name in pc.TILE_NAMES
+            for name in pc.board_names(page["tiles"])
         }
         return {
             "game": "pocket-conquest",
@@ -494,7 +530,7 @@ def selftest():
 
     def test_store_bounded():
         store = GameStore(max_games=3)
-        ids = [store.create(pc.initial_position()) for _ in range(5)]
+        ids = [store.create(pc.initial_position("v1.0")) for _ in range(5)]
         assert store.count() == 3, store.count()
         assert store.get(ids[-1]) is not None
 
@@ -502,8 +538,10 @@ def selftest():
 
     def randomised_payload():
         """A page payload with capitals and towns that are NOT the default.""" 
+        legacy = [f"{c}{r}" for r in pc.BOARDS["v1.0"]["rows"]
+                  for c in pc.BOARDS["v1.0"]["cols"]]
         board = {name: {"terrain": "plains", "name": "", "owner": "neutral",
-                        "armies": 0, "ready": 0} for name in pc.TILE_NAMES}
+                        "armies": 0, "ready": 0} for name in legacy}
         board["A1"] = {"terrain": "capital", "name": "Ashhold",
                        "owner": "nord", "armies": 3, "ready": 3}
         board["F5"] = {"terrain": "capital", "name": "Emberkeep",

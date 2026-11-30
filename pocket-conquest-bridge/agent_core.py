@@ -8,7 +8,7 @@ import sys
 import pocket_conquest as pc
 
 _RULES_CONDENSED = (
-    "RULES: 6x5 grid (A-F,1-5), orthogonal moves. Build: 5g/army at your capital or owned town "
+    "RULES: {grid} grid ({cols},{rows}), orthogonal moves. Build: 5g/army at your capital or owned town "
     "(not captured this turn); built armies cannot move this turn. Move: 1 tile, split allowed, "
     "moved stacks stop (~=moved/built). Empty tile claimed. ASSAULT (enemy tile or militia town): "
     "each round atk+1d6 vs def+1d6(+1 hill H), ties to def; the loser loses 1 army plus 1 more "
@@ -30,9 +30,9 @@ _RULES_CONDENSED = (
 
 _CANDIDATE_RE = re.compile(
     r"(?<![A-Za-z0-9_+])("
-    r"M [A-F][1-5] [A-F][1-5] [1-9][0-9]* \+ [A-F][1-5] [1-9][0-9]*"
-    r"|M [A-F][1-5] [A-F][1-5] [1-9][0-9]*"
-    r"|B [A-F][1-5] [1-9][0-9]*"
+    r"M [A-G][1-7] [A-G][1-7] [1-9][0-9]* \+ [A-G][1-7] [1-9][0-9]*"
+    r"|M [A-G][1-7] [A-G][1-7] [1-9][0-9]*"
+    r"|B [A-G][1-7] [1-9][0-9]*"
     r"|END"
     r")(?![A-Za-z0-9_+])"
 )
@@ -135,6 +135,22 @@ def _tactics_block(position: dict, legal: list[str]) -> str:
     return "TACTICS: " + "; ".join(hints) + ".\n"
 
 
+def _rules_condensed(position: dict) -> str:
+    """Fill the board shape into the rules text from the position itself.
+
+    v1.0 games are 6x5 and v1.1 games 7x7, and the AI can only play the board the
+    prompt names, so the size comes from the grid rather than a constant.
+    """
+    names = pc.board_names(position["grid"])
+    cols = sorted({n[0] for n in names})
+    rows = sorted({n[1] for n in names})
+    return _RULES_CONDENSED.format(
+        grid=f"{len(cols)}x{len(rows)}",
+        cols=f"{cols[0]}-{cols[-1]}",
+        rows=f"{rows[0]}-{rows[-1]}",
+    )
+
+
 def build_prompt(position: dict, legal: list[str]) -> str:
     """Build the compact prompt containing rules, board, resources, and legal moves."""
     side = position["side"]
@@ -143,7 +159,7 @@ def build_prompt(position: dict, legal: list[str]) -> str:
     board = pc.describe(position)
     numbered = "\n".join(f"{idx}. {move}" for idx, move in enumerate(legal, start=1))
     return (
-        f"{_RULES_CONDENSED}\n"
+        f"{_rules_condensed(position)}\n"
         f"Turn {position['turn']} | Side: {side} | "
         f"Gold S:{gold['S']} R:{gold['R']} | Armies S:{s_armies} R:{r_armies}\n"
         f"{board}\n"
@@ -251,7 +267,7 @@ def selftest() -> int:
             failures += 1
             print(f"FAIL: {name} -> {type(exc).__name__}: {exc}")
 
-    pos = pc.initial_position()
+    pos = pc.initial_position("v1.0")
     legal = pc.legal_moves(pos)
     prompt = build_prompt(pos, legal)
     print(f"Prompt length (initial position): {len(prompt)} chars")
@@ -324,7 +340,7 @@ def selftest() -> int:
         assert parse_reply("3", legal) == legal[2]
         assert parse_reply("99", legal) is None
         assert parse_reply("01", legal) is None  # a padded index is not an index
-        siege = pc.initial_position()
+        siege = pc.initial_position("v1.0")
         siege["grid"]["E2"] = {"terrain": "plain", "owner": "S", "armies": 6}
         siege["grid"]["E1"]["armies"] = 1
         siege["gold"] = {"S": 5, "R": 8}
@@ -333,23 +349,23 @@ def selftest() -> int:
         assert "WINS the game" in text, text
         assert "M E2 E1 6" in text, text
         # A move into an empty tile is never an "attack" hint.
-        quiet = pc.initial_position()
+        quiet = pc.initial_position("v1.0")
         assert "TACTICS:" not in build_prompt(quiet, pc.legal_moves(quiet))
 
     def test_treasure_prompt_and_hints() -> None:
-        pos = pc.initial_position()
+        pos = pc.initial_position("v1.0")
         pos["grid"]["B4"]["treasure"] = {"kind": "gold", "bonus": None}
         pos = pc.normalise_position(pos)
         text = build_prompt(pos, pc.legal_moves(pos))
         assert "TREASURES: B4 gold cache" in text, text
         assert "claims a gold cache (+10 gold)" in text, text
-        pos2 = pc.initial_position()
+        pos2 = pc.initial_position("v1.0")
         pos2["grid"]["A4"].update({"owner": "R", "armies": 2})
         pos2["grid"]["A4"]["treasure"] = {"kind": "relic", "bonus": "defense"}
         text2 = build_prompt(pc.normalise_position(pos2), ["END"])
         assert "A4 defense relic" in text2 and "held by R" in text2, text2
         # With no treasure on the board there is no TREASURES line at all.
-        assert "TREASURES:" not in build_prompt(pc.initial_position(), ["END"])
+        assert "TREASURES:" not in build_prompt(pc.initial_position("v1.0"), ["END"])
 
     check("prompt_contents_and_length", test_prompt_contents_and_length)
     check("treasure_prompt_and_hints", test_treasure_prompt_and_hints)

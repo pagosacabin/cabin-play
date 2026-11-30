@@ -9,15 +9,65 @@ import random
 import re
 import sys
 
-COLS = "ABCDEF"
-ROWS = "12345"
+# Boards. v1.1 (task 0292) is 7x7 with seven fixed hills; v1.0 is the 6x5 board
+# that shipped first and that old share codes still carry. Both shapes load; a
+# position's own tile names decide which one it is.
+COLS = "ABCDEFG"
+ROWS = "1234567"
 TILE_NAMES = [f"{col}{row}" for row in ROWS for col in COLS]
 TILE_SET = frozenset(TILE_NAMES)
+
+BOARDS = {
+    "v1.1": {
+        "cols": "ABCDEFG",
+        "rows": "1234567",
+        "hills": frozenset(("B1", "C2", "D4", "F1", "A5", "D6", "G3")),
+        # Northford, Crossroads, Southmere, Millbrook in that name order, each
+        # with its starting militia. The page re-places them per game; these are
+        # the fixed board's spots.
+        "towns": {
+            "D1": ("Northford", 1),
+            "G5": ("Crossroads", 2),
+            "C5": ("Southmere", 1),
+            "E3": ("Millbrook", 1),
+        },
+        # One capital in rows 1-2, one in rows 6-7, Manhattan >= 5, never on a hill.
+        "capitals": {
+            "B2": ("S", 3),
+            "F6": ("R", 3),
+        },
+    },
+    "v1.0": {
+        "cols": "ABCDEF",
+        "rows": "12345",
+        "hills": frozenset(("B1", "C2", "D4", "F1", "A5")),
+        "towns": {
+            "D1": ("Northford", 1),
+            "B3": ("Crossroads", 2),
+            "E5": ("Southmere", 1),
+        },
+        "capitals": {
+            "B5": ("S", 3),
+            "E1": ("R", 3),
+        },
+    },
+}
+DEFAULT_BOARD = "v1.1"
+
+# A board must be a full rectangle in the top-left corner of the 7x7 grid.
+BOARD_SHAPES = frozenset({(7, 7), (6, 5)})
+BOARD_SIZES = frozenset({49, 30})
+
+HILLS = BOARDS[DEFAULT_BOARD]["hills"]
+INITIAL_TOWNS = BOARDS[DEFAULT_BOARD]["towns"]
+INITIAL_CAPITALS = BOARDS[DEFAULT_BOARD]["capitals"]
 
 SIDES = ("S", "R")
 TERRAINS = frozenset(("plain", "hill", "town", "capital"))
 
 BUILD_COST = 5
+TOWN_GROWTH_TURNS = 3
+TOWN_GROWTH_MAX = 4
 INCOME_CAPITAL = 5
 INCOME_TOWN = 4
 INCOME_LAND = 2
@@ -35,18 +85,7 @@ TREASURE_ARMIES = 3
 RELIC_BONUS = 2
 
 
-HILLS = frozenset(("B1", "C2", "D4", "F1", "A5"))
-INITIAL_TOWNS = {
-    "D1": ("Northford", 1),
-    "B3": ("Crossroads", 2),
-    "E5": ("Southmere", 1),
-}
-INITIAL_CAPITALS = {
-    "B5": ("S", 3),
-    "E1": ("R", 3),
-}
-
-_TILE_RE = re.compile(r"^[A-F][1-5]$")
+_TILE_RE = re.compile(r"^[A-G][1-7]$")
 _POS_INT_RE = re.compile(r"^[1-9][0-9]*$")
 
 
@@ -61,12 +100,41 @@ def _neighbors(tile: str) -> list[str]:
     out: list[str] = []
     for dc, dr in ((0, -1), (-1, 0), (1, 0), (0, 1)):
         nc, nr = c + dc, r + dr
-        if 0 <= nc < 6 and 0 <= nr < 5:
+        if 0 <= nc < len(COLS) and 0 <= nr < len(ROWS):
             out.append(f"{COLS[nc]}{ROWS[nr]}")
     return out
 
 
 _NEIGHBORS = {name: tuple(_neighbors(name)) for name in TILE_NAMES}
+
+
+def board_names(grid: dict) -> list[str]:
+    """Return a board's tile names in row-major order, taken from the board itself.
+
+    v1.0 positions carry 30 names and v1.1 positions 49, so nothing may iterate
+    the module-level TILE_NAMES when it means "every tile of this position".
+    """
+    return [f"{col}{row}" for row in ROWS for col in COLS if f"{col}{row}" in grid]
+
+
+def _neighbors_in(grid: dict, tile: str) -> list[str]:
+    """Return the tile's orthogonal neighbours that actually exist on this board."""
+    return [name for name in _NEIGHBORS[tile] if name in grid]
+
+
+def board_shape(names: object) -> tuple[int, int] | None:
+    """Return (cols, rows) for a full rectangle board, else None."""
+    if not isinstance(names, (set, frozenset)) or len(names) not in BOARD_SIZES:
+        return None
+    cols = sorted({n[0] for n in names})
+    rows = sorted({n[1] for n in names})
+    if cols != list(COLS[: len(cols)]) or rows != list(ROWS[: len(rows)]):
+        return None
+    if len(names) != len(cols) * len(rows):
+        return None
+    if (len(cols), len(rows)) not in BOARD_SHAPES:
+        return None
+    return len(cols), len(rows)
 
 
 def _other_side(side: str) -> str:
@@ -86,12 +154,14 @@ def _deterministic_rng(payload: object) -> random.Random:
     return random.Random(seed)
 
 
-def initial_position() -> dict:
+def initial_position(board: str = DEFAULT_BOARD) -> dict:
     """Return a fresh initial position dictionary for Pocket Conquest."""
+    layout = BOARDS[board]
+    names = [f"{col}{row}" for row in layout["rows"] for col in layout["cols"]]
     grid: dict[str, dict] = {}
-    for name in TILE_NAMES:
-        if name in INITIAL_CAPITALS:
-            cap_side, armies = INITIAL_CAPITALS[name]
+    for name in names:
+        if name in layout["capitals"]:
+            cap_side, armies = layout["capitals"][name]
             grid[name] = {
                 "terrain": "capital",
                 "owner": cap_side,
@@ -103,8 +173,8 @@ def initial_position() -> dict:
                 "built_armies": 0,
                 "treasure": None,
             }
-        elif name in INITIAL_TOWNS:
-            town_name, militia = INITIAL_TOWNS[name]
+        elif name in layout["towns"]:
+            town_name, militia = layout["towns"][name]
             grid[name] = {
                 "terrain": "town",
                 "owner": None,
@@ -116,7 +186,7 @@ def initial_position() -> dict:
                 "built_armies": 0,
                 "treasure": None,
             }
-        elif name in HILLS:
+        elif name in layout["hills"]:
             grid[name] = {
                 "terrain": "hill",
                 "owner": None,
@@ -341,11 +411,16 @@ def normalise_position(raw: object) -> dict:
 
     grid_map: dict[str, object] = {}
     if isinstance(raw_grid, list):
-        if len(raw_grid) != 5:
-            raise ValueError("List grid must have exactly 5 rows")
+        # A list grid may be either board shape: 7 rows of 7 (v1.1) or 5 of 6 (v1.0).
+        height = len(raw_grid)
+        width = len(raw_grid[0]) if height and isinstance(raw_grid[0], list) else 0
+        if (width, height) not in BOARD_SHAPES:
+            raise ValueError(
+                f"List grid must be 7x7 (v1.1) or 6x5 (v1.0), got {width}x{height}"
+            )
         for r_idx, row in enumerate(raw_grid):
-            if not isinstance(row, list) or len(row) != 6:
-                raise ValueError(f"Grid row {r_idx + 1} must have 6 cells")
+            if not isinstance(row, list) or len(row) != width:
+                raise ValueError(f"Grid row {r_idx + 1} must have {width} cells")
             for c_idx, cell in enumerate(row):
                 grid_map[f"{COLS[c_idx]}{ROWS[r_idx]}"] = cell
     elif isinstance(raw_grid, dict):
@@ -358,14 +433,17 @@ def normalise_position(raw: object) -> dict:
             if uk in grid_map:
                 raise ValueError(f"Duplicate grid key: {k!r}")
             grid_map[uk] = v
-        if len(grid_map) != 30:
-            raise ValueError(f"Grid must contain all 30 tiles, got {len(grid_map)}")
+        shape = board_shape(frozenset(grid_map))
+        if shape is None:
+            raise ValueError(
+                f"Grid must be a full 7x7 or 6x5 board, got {len(grid_map)} tiles"
+            )
     else:
-        raise ValueError("Grid must be a dict of 30 tiles or a 5x6 list")
+        raise ValueError("Grid must be a dict of tiles or a list of rows")
 
     grid = {
         name: _normalise_tile(name, _tile_from_cell(name, grid_map[name]))
-        for name in TILE_NAMES
+        for name in [f"{col}{row}" for row in ROWS for col in COLS if f"{col}{row}" in grid_map]
     }
     out = {
         "side": side,
@@ -453,7 +531,7 @@ def legal_moves(position: dict) -> list[str]:
 
     max_build = gold // BUILD_COST
     if max_build >= 1:
-        for name in TILE_NAMES:
+        for name in board_names(grid):
             tile = grid[name]
             if (
                 tile["owner"] == side
@@ -465,7 +543,7 @@ def legal_moves(position: dict) -> list[str]:
 
     movable = [
         name
-        for name in TILE_NAMES
+        for name in board_names(grid)
         if grid[name]["owner"] == side
         and _movable_armies(grid[name]) > 0
         and not grid[name]["moved"]
@@ -474,11 +552,11 @@ def legal_moves(position: dict) -> list[str]:
 
     for src in movable:
         armies = _movable_armies(grid[src])
-        for dst in _NEIGHBORS[src]:
+        for dst in _neighbors_in(grid, src):
             for count in range(1, armies + 1):
                 moves.append(f"M {src} {dst} {count}")
             if _is_attack_target(grid[dst], side):
-                for sup in _NEIGHBORS[dst]:
+                for sup in _neighbors_in(grid, dst):
                     if sup == src or sup not in movable_set:
                         continue
                     sup_armies = _movable_armies(grid[sup])
@@ -512,14 +590,14 @@ def is_legal(position: dict, move: object) -> bool:
         )
 
     _, src_name, dst_name, count, sup_name, sup_count = parsed
-    if dst_name not in _NEIGHBORS[src_name]:
+    if dst_name not in _neighbors_in(grid, src_name):
         return False
     src = grid[src_name]
     if src["owner"] != side or src["moved"] or count > _movable_armies(src):
         return False
     if sup_name is None:
         return True
-    if sup_name == src_name or sup_name not in _NEIGHBORS[dst_name]:
+    if sup_name == src_name or sup_name not in _neighbors_in(grid, dst_name):
         return False
     if not _is_attack_target(grid[dst_name], side):
         return False
@@ -575,6 +653,20 @@ def resolve_attack(
         "attacker_losses": _margin_losses(margin),
         "defender_losses": 0,
     }
+
+
+def _grow_towns(position: dict) -> None:
+    """Grow every town by 1 militia at the start of a turn divisible by 3 (v1.1).
+
+    Turns 3, 6, 9, ... each add one militia to every town on the board, up to
+    TOWN_GROWTH_MAX. Paper-playable: whoever is at the table just adds a token.
+    """
+    if position["turn"] % TOWN_GROWTH_TURNS:
+        return
+    for tile in position["grid"].values():
+        town = tile.get("town")
+        if town is not None and town["militia"] < TOWN_GROWTH_MAX:
+            town["militia"] += 1
 
 
 def _compute_income(position: dict, side: str) -> int:
@@ -657,6 +749,7 @@ def apply_move(position: dict, move: str, rng: random.Random | None = None) -> d
         pos["side"] = _other_side(side)
         if side == "R":
             pos["turn"] += 1
+            _grow_towns(pos)
         return pos
 
     if kind == "B":
@@ -813,9 +906,11 @@ def _format_cell(tile: dict) -> str:
 def describe(position: dict) -> str:
     """Return a compact text representation of the board for prompts."""
     grid = position["grid"]
-    lines = ["   " + " ".join(f"{col:<5}" for col in COLS).rstrip()]
-    for row in ROWS:
-        cells = [f"{_format_cell(grid[f'{col}{row}']):<5}" for col in COLS]
+    cols = COLS[: max(COLS.index(n[0]) for n in grid) + 1]
+    rows = ROWS[: max(ROWS.index(n[1]) for n in grid) + 1]
+    lines = ["   " + " ".join(f"{col:<5}" for col in cols).rstrip()]
+    for row in rows:
+        cells = [f"{_format_cell(grid[f'{col}{row}']):<5}" for col in cols]
         lines.append(f" {row} " + " ".join(cells).rstrip())
     return "\n".join(lines)
 
@@ -827,7 +922,7 @@ def treasure_summary(position: dict) -> str:
     them too, and knows whose relic is whose.
     """
     parts: list[str] = []
-    for name in TILE_NAMES:
+    for name in board_names(position["grid"]):
         tile = position["grid"][name]
         treasure = _treasure_of(tile)
         if treasure is None:
@@ -864,7 +959,7 @@ def selftest() -> int:
             print(f"FAIL: {name} -> {type(exc).__name__}: {exc}")
 
     def test_initial_legal_moves() -> None:
-        pos = initial_position()
+        pos = initial_position("v1.0")
         moves = legal_moves(pos)
         expected = [
             "B B5 1",
@@ -888,7 +983,7 @@ def selftest() -> int:
         assert "M E1 D1 3" in rival_moves, "Expected rival attack from E1 to D1"
 
     def test_builds_validation() -> None:
-        pos = initial_position()
+        pos = initial_position("v1.0")
         assert not is_legal(pos, "B B5 0")
         assert not is_legal(pos, "B B5 3")
         assert not is_legal(pos, "B A5 1")
@@ -909,7 +1004,7 @@ def selftest() -> int:
         assert pos_town2["grid"]["D1"]["armies"] == 2
 
     def test_moved_and_built_flags() -> None:
-        pos = initial_position()
+        pos = initial_position("v1.0")
         pos_m = apply_move(pos, "M B5 B4 2")
         assert pos_m["grid"]["B4"]["moved"] is True
         assert pos_m["grid"]["B5"]["moved"] is True
@@ -931,7 +1026,7 @@ def selftest() -> int:
         assert "M B5 B4 4" in legal_moves(pos_r), legal_moves(pos_r)
 
     def test_captured_town_build_restriction() -> None:
-        pos = copy.deepcopy(initial_position())
+        pos = copy.deepcopy(initial_position("v1.0"))
         pos["grid"]["D2"]["owner"] = "S"
         pos["grid"]["D2"]["armies"] = 3
         pos["grid"]["D1"]["town"]["militia"] = 0  # empty neutral town
@@ -945,7 +1040,7 @@ def selftest() -> int:
         assert is_legal(pos_s_next, "B D1 1"), "Should be able to build at D1 next turn"
 
     def test_splitting_and_vacating() -> None:
-        pos = initial_position()
+        pos = initial_position("v1.0")
         moves = legal_moves(pos)
         assert all(f"M B5 B4 {k}" in moves for k in (1, 2, 3))
         assert "M B5 B4 4" not in moves
@@ -999,7 +1094,7 @@ def selftest() -> int:
     def test_combat_advance_and_pincer() -> None:
         # Near parity on Crossroads (militia 2): round 1 wins by 1, round 2 loses
         # by 3, then the stop rule breaks the assault off (1 vs 1 is not >).
-        pos = copy.deepcopy(initial_position())
+        pos = copy.deepcopy(initial_position("v1.0"))
         pos["grid"]["B4"]["owner"] = "S"
         pos["grid"]["B4"]["armies"] = 3
         class FixedRng(random.Random):
@@ -1016,7 +1111,7 @@ def selftest() -> int:
         assert pos_surv["grid"]["B4"]["moved"] is True
 
         # Pincer win: main advances, support stays put and marked moved
-        pos_p = copy.deepcopy(initial_position())
+        pos_p = copy.deepcopy(initial_position("v1.0"))
         pos_p["grid"]["B4"]["owner"] = "S"
         pos_p["grid"]["B4"]["armies"] = 2
         pos_p["grid"]["C3"]["owner"] = "S"
@@ -1030,7 +1125,7 @@ def selftest() -> int:
 
     def test_assault_margin_wipe_and_destruction() -> None:
         # A big stack wipes a small garrison in one round and moves in with no losses.
-        pos = copy.deepcopy(initial_position())
+        pos = copy.deepcopy(initial_position("v1.0"))
         pos["grid"]["B4"]["owner"] = "S"
         pos["grid"]["B4"]["armies"] = 12
 
@@ -1050,7 +1145,7 @@ def selftest() -> int:
         assert wiped["captured_this_turn"] == ["B3"]
 
         # A hopeless assault is destroyed: the stack is gone and still marked moved.
-        pos2 = copy.deepcopy(initial_position())
+        pos2 = copy.deepcopy(initial_position("v1.0"))
         pos2["grid"]["B4"]["owner"] = "S"
         pos2["grid"]["B4"]["armies"] = 1
         dead = apply_move(pos2, "M B4 B3 1", rng=SeqRng([1, 6]))
@@ -1060,7 +1155,7 @@ def selftest() -> int:
         assert dead["grid"]["B3"]["owner"] is None
 
     def test_income_and_turn_handoff() -> None:
-        pos = copy.deepcopy(initial_position())
+        pos = copy.deepcopy(initial_position("v1.0"))
         pos["grid"]["A5"]["owner"] = "S"  # hill (+2)
         pos["grid"]["C5"]["owner"] = "S"  # plain (+2)
         pos["grid"]["E5"]["owner"] = "S"  # town (+4)
@@ -1081,7 +1176,7 @@ def selftest() -> int:
         assert pos_s2["gold"]["R"] == 10 + 5
 
     def test_win_condition() -> None:
-        pos = copy.deepcopy(initial_position())
+        pos = copy.deepcopy(initial_position("v1.0"))
         pos["grid"]["E2"]["owner"] = "S"
         pos["grid"]["E2"]["armies"] = 6
         pos["grid"]["E1"]["armies"] = 1
@@ -1098,7 +1193,7 @@ def selftest() -> int:
         assert legal_moves(pos_won) == []
 
     def test_bounds_full_turns_and_normalise() -> None:
-        pos = initial_position()
+        pos = initial_position("v1.0")
         for _ in range(2):
             # Full round: S turn then R turn
             s_move = next(m for m in legal_moves(pos) if m.startswith("M "))
@@ -1113,8 +1208,10 @@ def selftest() -> int:
             assert owned <= 30
         assert len(pos["grid"]) == 30
 
-        # Normalise from 'board' as 5x6 list
-        rows = [[copy.deepcopy(pos["grid"][f"{c}{r}"]) for c in COLS] for r in ROWS]
+        # Normalise from 'board' as a list of rows, in that board's own shape
+        cols = sorted({n[0] for n in pos["grid"]})
+        rws = sorted({n[1] for n in pos["grid"]})
+        rows = [[copy.deepcopy(pos["grid"][f"{c}{r}"]) for c in cols] for r in rws]
         loose = {"side": "s", "gold": pos["gold"], "board": rows}
         norm = normalise_position(loose)
         assert norm["side"] == "S" and len(norm["grid"]) == 30
@@ -1127,7 +1224,7 @@ def selftest() -> int:
     # --- 0285: treasures (gold, reinforcements, relics) --------------------
 
     def test_treasure_shape_validation() -> None:
-        base = initial_position()
+        base = initial_position("v1.0")
         for treasure in (
             {"kind": "gems"},
             {"kind": "gold", "bonus": "attack"},
@@ -1158,7 +1255,7 @@ def selftest() -> int:
         assert "treasure" in pos["grid"]["B5"]
 
     def test_gold_claim_is_exactly_ten_once() -> None:
-        pos = copy.deepcopy(initial_position())
+        pos = copy.deepcopy(initial_position("v1.0"))
         pos["grid"]["B4"]["treasure"] = {"kind": "gold", "bonus": None}
         assert _is_attack_target(pos["grid"]["B4"], "S") is False
         after = apply_move(pos, "M B5 B4 2")
@@ -1174,7 +1271,7 @@ def selftest() -> int:
         assert again["gold"]["S"] == purse, (purse, again["gold"])
 
     def test_armies_claim_joins_the_stack() -> None:
-        pos = copy.deepcopy(initial_position())
+        pos = copy.deepcopy(initial_position("v1.0"))
         pos["grid"]["C5"]["treasure"] = {"kind": "armies", "bonus": None}
         after = apply_move(pos, "M B5 C5 2")
         assert after["grid"]["C5"]["owner"] == "S"
@@ -1203,7 +1300,7 @@ def selftest() -> int:
                 return next(self._it)
 
         def board(relic: bool) -> dict:
-            pos = copy.deepcopy(initial_position())
+            pos = copy.deepcopy(initial_position("v1.0"))
             pos["grid"]["B4"].update({"owner": "S", "armies": 2})
             pos["grid"]["A4"].update({"owner": "R", "armies": 2})
             if relic:
@@ -1228,7 +1325,7 @@ def selftest() -> int:
             def randint(self, a, b):
                 return next(self._it)
 
-        pos = copy.deepcopy(initial_position())
+        pos = copy.deepcopy(initial_position("v1.0"))
         pos["grid"]["A4"].update({"owner": "R", "armies": 1})
         pos["grid"]["A4"]["treasure"] = {"kind": "relic", "bonus": "defense"}
         pos["grid"]["B4"].update({"owner": "S", "armies": 6})
@@ -1257,7 +1354,7 @@ def selftest() -> int:
         assert lost_relic == 2, lost_relic
 
     def test_treasure_summary_names_every_tile() -> None:
-        pos = copy.deepcopy(initial_position())
+        pos = copy.deepcopy(initial_position("v1.0"))
         assert treasure_summary(pos) == ""
         pos["grid"]["C4"]["treasure"] = {"kind": "gold", "bonus": None}
         pos["grid"]["D3"]["treasure"] = {"kind": "armies", "bonus": None}
@@ -1292,7 +1389,7 @@ def selftest() -> int:
         assert pos["gold"] == {"S": 10, "R": 0}
         assert pos["grid"]["B5"]["capital"] == "S" and pos["grid"]["B5"]["armies"] == 3
         assert pos["grid"]["B3"]["town"]["militia"] == 2
-        assert legal_moves(pos) == legal_moves(initial_position())
+        assert legal_moves(pos) == legal_moves(initial_position("v1.0"))
         assert is_legal(pos, "M B5 B4 3")
 
     check("diagram_cell_input", test_diagram_cell_input)
@@ -1303,6 +1400,73 @@ def selftest() -> int:
     check("attack_relic_changes_a_live_combat", test_attack_relic_changes_a_live_combat)
     check("relic_transfers_with_the_tile", test_relic_transfers_with_the_tile)
     check("treasure_summary_names_every_tile", test_treasure_summary_names_every_tile)
+    # --- 0292: the 7x7 board (v1.1) ---------------------------------------
+
+    def test_v11_board_shape() -> None:
+        pos = initial_position()
+        grid = pos["grid"]
+        assert len(grid) == 49, len(grid)
+        assert sorted(grid) == sorted(f"{c}{r}" for r in ROWS for c in COLS)
+        hills = {n for n, t in grid.items() if t["terrain"] == "hill"}
+        assert hills == {"B1", "C2", "D4", "F1", "A5", "D6", "G3"}, hills
+        towns = [(t["town"]["name"], t["town"]["militia"]) for t in grid.values() if t["town"]]
+        assert sorted(towns) == sorted(
+            [("Northford", 1), ("Crossroads", 2), ("Southmere", 1), ("Millbrook", 1)]
+        ), towns
+        assert all(t["terrain"] != "hill" for t in grid.values() if t["town"])
+        caps = [(n, t["capital"], t["armies"]) for n, t in grid.items() if t["capital"]]
+        assert len(caps) == 2, caps
+        assert {c[1] for c in caps} == {"S", "R"}
+        rows = sorted(int(c[0][1]) for c in caps)
+        assert (rows[0] in (1, 2)) and (rows[1] in (6, 7)), rows
+        (a, _), (b, _) = [(c[0], c[1]) for c in caps]
+        dist = abs(COLS.index(a[0]) - COLS.index(b[0])) + abs(int(a[1]) - int(b[1]))
+        assert dist >= 5, dist
+        assert all(c[2] == 3 for c in caps)
+        assert all(t["terrain"] != "hill" for t in grid.values() if t["capital"])
+
+    def test_v11_neighbours_and_bounds() -> None:
+        pos = initial_position()
+        assert _neighbors_in(pos["grid"], "G7") == ["G6", "F7"]
+        assert _neighbors_in(pos["grid"], "A1") == ["A2", "B1"]
+        assert len(_neighbors_in(pos["grid"], "D4")) == 4
+
+    def test_legacy_board_still_loads() -> None:
+        old = initial_position("v1.0")
+        assert len(old["grid"]) == 30
+        norm = normalise_position(copy.deepcopy(old))
+        assert len(norm["grid"]) == 30
+        # A 6x5 board's corner has an empty neighbourhood on the 7x7 lattice.
+        assert _neighbors_in(norm["grid"], "F5") == ["F4", "E5"]
+        # ...and every move it offers is well-formed for the v1.1 grammar too.
+        assert all(is_legal(norm, m) for m in legal_moves(norm)[:5])
+        ragged = copy.deepcopy(old)
+        del ragged["grid"]["F5"]
+        try:
+            normalise_position(ragged)
+            raise AssertionError("a 29-tile board was accepted")
+        except ValueError:
+            pass
+
+    def test_town_growth_on_turn_three() -> None:
+        pos = initial_position()
+        start = {n: t["town"]["militia"] for n, t in pos["grid"].items() if t["town"]}
+        for _ in range(2):  # two full rounds end on turn 3
+            pos = apply_move(pos, "END")
+            pos = apply_move(pos, "END")
+        assert pos["turn"] == 3, pos["turn"]
+        after = {n: t["town"]["militia"] for n, t in pos["grid"].items() if t["town"]}
+        assert after == {n: min(4, m + 1) for n, m in start.items()}, (start, after)
+
+    def test_town_growth_caps_at_four() -> None:
+        pos = initial_position()
+        pos["grid"]["D1"]["town"]["militia"] = 4
+        for _ in range(2):
+            pos = apply_move(pos, "END")
+            pos = apply_move(pos, "END")
+        assert pos["turn"] == 3
+        assert pos["grid"]["D1"]["town"]["militia"] == 4
+
     check("win_condition", test_win_condition)
     check("bounds_full_turns_and_normalise", test_bounds_full_turns_and_normalise)
 

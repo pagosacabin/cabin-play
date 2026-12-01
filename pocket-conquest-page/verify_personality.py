@@ -320,11 +320,17 @@ with sync_playwright() as p:
     check("the two faction panels render in different materials",
           styles["nord"] != styles["ember"] and "gradient" in styles["nord"] and "gradient" in styles["ember"],
           "nord!=ember")
-    panel_sigils = page.evaluate("() => Array.from(document.querySelectorAll('.side .crest')).map(e => e.querySelectorAll('svg').length)")
-    check("both faction panels carry a drawn sigil", panel_sigils == [1, 1], str(panel_sigils))
+    # 0310: the sigils are painted shield art now, not drawn SVG. The check keeps
+    # its meaning — each panel carries one emblem, and the two courts differ — by
+    # reading the painted <img> and comparing the two sources.
+    panel_sigils = page.evaluate("() => Array.from(document.querySelectorAll('.side .crest')).map(e => Array.from(e.querySelectorAll('img.emblem-img')).map(i => i.src.slice(-40)))")
+    check("both faction panels carry a painted emblem",
+          len(panel_sigils) == 2 and all(len(x) == 1 for x in panel_sigils) and panel_sigils[0] != panel_sigils[1],
+          str([len(x) for x in panel_sigils]) + " distinct=" + str(len({x[0] for x in panel_sigils if x})))
     caps = page.evaluate("""() => Array.from(document.querySelectorAll('#board [data-tile].cap-nord, #board [data-tile].cap-ember'))
-        .map(e => ({ id: e.getAttribute('data-tile'), sigils: e.querySelectorAll('.sigil svg').length }))""")
-    check("both capital tiles carry a drawn sigil", len(caps) == 2 and all(c["sigils"] == 1 for c in caps),
+        .map(e => ({ id: e.getAttribute('data-tile'), painted: e.querySelectorAll('.sigil img.emblem-img').length,
+                     art: getComputedStyle(e).backgroundImage.indexOf('data:image/webp') >= 0 }))""")
+    check("both capital tiles carry a painted emblem and painted ground", len(caps) == 2 and all(c["painted"] == 1 and c["art"] for c in caps),
           str(caps))
     barb_emblem = page.evaluate("""() => Array.from(document.querySelectorAll('#board [data-tile]'))
         .filter(e => e.querySelector('.barb')).map(e => e.querySelectorAll('[data-emblem]').length)""")

@@ -671,13 +671,22 @@ def winner(position: dict) -> str | None:
 
 
 def _is_attack_target(tile: dict, side: str | None) -> bool:
-    """Return True if moving into tile triggers combat for side."""
+    """Return True if moving into tile triggers combat for side.
+
+    A town's militia is the town's own garrison: it fights a side other than
+    the town's owner, so your OWN militia town takes a reinforcing move instead
+    of an assault (0307, 0305 finding F1 -- the page already worked this way).
+    A neutral town has no owner, so its militia fights anyone, and a barbarian
+    attacker (`side` is None) is always foreign.
+    """
     if tile["owner"] not in (None, side) and tile["armies"] > 0:
         return True
     if tile.get("barbarians", 0) > 0:
         return True
     if tile["town"] is not None and tile["town"]["militia"] > 0:
-        return True
+        owner = tile["owner"]
+        if owner is None or side is None or owner != side:
+            return True
     return False
 
 

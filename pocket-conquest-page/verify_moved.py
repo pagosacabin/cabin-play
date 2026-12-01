@@ -254,6 +254,30 @@ with sync_playwright() as p:
     check("control: the same code without the `spent` map decodes fresh (the field is what carries it)",
           legacy["a1moved"] is False and legacy["a1ready"] == 1, str(legacy))
 
+    # v1.0 boards keep the legacy PC1 codec -- the spent map must survive that
+    # path too (review finding 4 claimed it did not).
+    legacy_game = page.evaluate("""() => {
+      S = newState(fixedLayout(V10_SHAPE));
+      S.fog = null; S.turn = 'nord'; S.ply = 1; S.winner = null; S.log = [];
+      S.techs = { nord: [], ember: [] }; S.researchedPly = { nord: 0, ember: 0 };
+      Object.keys(S.tiles).forEach(function (id) {
+        S.tiles[id].owner = null; S.tiles[id].armies = 0; S.tiles[id].immobile = 0;
+        S.tiles[id].moved = false; S.tiles[id].militia = 0; S.tiles[id].barbarians = 0;
+      });
+      S.tiles['A1'].owner = 'nord'; S.tiles['A1'].armies = 3;
+      doMove('nord', 'A1', 'A2', 1, null);
+      var code = encodeState();
+      S = decodeState(code);
+      return { prefix: code.slice(0, 4), a1moved: !!S.tiles['A1'].moved,
+               a1ready: movable(S.tiles['A1']), a1armies: S.tiles['A1'].armies,
+               rows: boardShape().rows, cols: boardShape().cols };
+    }""")
+    check("a v1.0 game encodes as a legacy PC1 code", legacy_game["prefix"] == "PC1.",
+          str(legacy_game))
+    check("the legacy code carries the spent stack too",
+          legacy_game["a1moved"] is True and legacy_game["a1ready"] == 0
+          and legacy_game["a1armies"] == 2, str(legacy_game))
+
     # ---------------------------------------------------------------- 6
     print("== 6. Juno mode: the page's state reaches the engine as moved:True")
     fixture(page, stacks=[{"id": "A1", "owner": "nord", "armies": 3,

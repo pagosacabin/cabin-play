@@ -544,7 +544,17 @@
       /* ---- Faction panels: two courts, not two tints of one panel ---- */
       .side { border-radius: 10px; padding: 9px 11px 10px; }
       .side::after { border-radius: 7px; }
-      .side .fhead { display: flex; align-items: center; gap: 7px; }
+      /* min-width:0 everywhere the panel's content could force the scoreboard
+         grid wider than a 320 px phone (review pass 3 pre-check: the sigil and
+         the capital name pushed .side.ember to 326 px). */
+      .side { min-width: 0; }
+      .side .fhead { display: flex; align-items: center; gap: 7px; min-width: 0; }
+      .side .fhead h2 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      @media (max-width: 360px) {
+        .side .fhead .crest svg { width: 18px; height: 18px; }
+        .side h2 { font-size: .88rem; }
+        .side .capname { font-size: .6rem; letter-spacing: .08em; }
+      }
       .side .fhead .crest { flex: none; line-height: 0; }
       .side .fhead .crest svg { width: 24px; height: 24px; display: block; }
       .side .capname {
@@ -597,7 +607,10 @@
           inset 0 0 0 7px rgba(10, 9, 7, .55),
           0 12px 26px rgba(24, 14, 4, .42);
       }
-      .board-ornament { position: absolute; inset: 0; pointer-events: none; z-index: 0; }
+      /* Clipped to the frame: the compass rose is drawn larger than the board
+         and must never push the page wider than the phone (review pass 2,
+         finding 2 — at 390 px it produced a 437 px scrollWidth). */
+      .board-ornament { position: absolute; inset: 0; pointer-events: none; z-index: 0; overflow: hidden; }
       .board-ornament svg { position: absolute; display: block; }
       .board-ornament .rose { left: 50%; top: 50%; width: 132%; height: 132%; transform: translate(-50%, -50%); opacity: .16; }
       .board-ornament .corner { width: 34px; height: 34px; color: var(--frame-gilt); opacity: .9; }

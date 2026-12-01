@@ -228,7 +228,7 @@ with sync_playwright() as p:
                     and a["y"] < b["y"] + b["h"] and b["y"] < a["y"] + a["h"]):
                 overlap.append((a["id"], b["id"]))
     check("splash controls do not overlap one another", overlap == [], str(overlap))
-    check("no horizontal overflow at 390 px",
+    check("no horizontal overflow at 390 px on the title screen",
           page.evaluate("() => document.documentElement.scrollWidth <= window.innerWidth + 1"),
           page.evaluate("() => document.documentElement.scrollWidth + '/' + window.innerWidth"))
 
@@ -376,6 +376,18 @@ with sync_playwright() as p:
     clipped = page.evaluate("""() => Array.from(document.querySelectorAll('.splash-btn, .tile .tname'))
         .filter(e => e.scrollWidth > e.clientWidth + 1).map(e => e.className + ':' + e.textContent.slice(0, 18))""")
     check("no splash control or tile label is clipped horizontally", clipped == [], str(clipped[:6]))
+
+    # The board screen is its own layout, and an absolutely-positioned ornament
+    # there does not show up in the title screen's width — check it directly, at
+    # a small phone as well as the standard one (review pass 2, finding 2).
+    for width in (390, 320):
+        pg = ctx.new_page()
+        pg.set_viewport_size({"width": width, "height": 800})
+        pg.goto(TARGET + "#/game")
+        pg.wait_for_timeout(600)
+        sw, iw = pg.evaluate("() => [document.documentElement.scrollWidth, window.innerWidth]")
+        check(f"no horizontal overflow at {width} px on the board screen", sw <= iw + 1, f"{sw}/{iw}")
+        pg.close()
 
     # ---------------------------------------------------------------- 5
     print("== 5. The capital-fall moment (real taps, both directions)")

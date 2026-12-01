@@ -103,7 +103,18 @@ HEALTH_PATHS = ("/health", "/pocket-conquest/health")
 # The page's Juno mode (index.html) calls three more routes on this same base
 # URL: POST /games, POST /games/{id}/move, GET /games/{id}. Under the Serve
 # mount they arrive prefixed, so the mount prefix is stripped before routing.
+# A preview instance can sit under its own Serve path (/pocket-conquest-preview),
+# so the mount prefix is a list: the longest matching prefix is stripped first,
+# which keeps /pocket-conquest-preview/games from being read as a nested path.
 MOUNT_PREFIX = "/pocket-conquest"
+# The live mount and the v1.1 preview mount are both accepted; PC_BRIDGE_MOUNT_PREFIXES
+# narrows or extends the list (comma-separated, longest prefix stripped first).
+MOUNT_PREFIXES = tuple(sorted(
+    {p.strip() for p in os.environ.get(
+        "PC_BRIDGE_MOUNT_PREFIXES", "/pocket-conquest,/pocket-conquest-preview"
+    ).split(",") if p.strip()},
+    key=len, reverse=True,
+))
 GAME_MOVE_BUDGET = 20.0      # the page's own client allows 30 s for this call
 MAX_LEGAL_FOR_PROMPT = 240   # bound the prompt (and so the model spend) by input size
 GAMES = gs.GameStore()
@@ -133,10 +144,11 @@ def bounded_legal(legal):
 
 def _strip_mount(path):
     """Drop the Serve mount prefix; return the service-relative path."""
-    if path == MOUNT_PREFIX:
-        return "/"
-    if path.startswith(MOUNT_PREFIX + "/"):
-        return path[len(MOUNT_PREFIX):]
+    for prefix in MOUNT_PREFIXES:
+        if path == prefix:
+            return "/"
+        if path.startswith(prefix + "/"):
+            return path[len(prefix):]
     return path
 
 

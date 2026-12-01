@@ -189,7 +189,7 @@
       .tile .coord { position: absolute; top: 2px; left: 5px; font-size: .6rem; font-weight: 700; color: var(--tile-ink); letter-spacing: .03em; text-shadow: 0 1px 0 rgba(255, 255, 240, .5); }
       .tile .glyph { position: relative; z-index: 1; margin-top: 12px; line-height: 0; opacity: .95; filter: drop-shadow(0 1px 0 rgba(255, 255, 235, .45)); }
       .tile .glyph svg { width: 22px; height: 22px; }
-      .tile .tname { position: relative; z-index: 1; font-size: .52rem; font-weight: 700; letter-spacing: 0; line-height: 1.05; color: var(--tile-ink); max-width: 100%; }
+      .tile .tname { position: relative; z-index: 1; margin-top: auto; font-size: .52rem; font-weight: 700; letter-spacing: 0; line-height: 1.05; color: var(--tile-ink); max-width: 100%; }
       .tile .glyph.treasure-glyph { color: var(--gold); opacity: 1; }
       .tile.hills { background-color: var(--tile-hills); }
       .tile.town { background-color: var(--tile-town); }
@@ -242,6 +242,27 @@
       }
       .tile .barb svg { width: 10px; height: 10px; }
       .tile .barb.camp { background: #5c1414; border-style: dashed; }
+      .tile .barb .bl { white-space: pre; }
+      /* The legend sits on the wood, not on a panel: light ink so it reads at
+         3:1 or better against --wood-1/--wood-2. */
+      .board-frame .legend { color: #f0e0bf; }
+      .board-frame .legend b { color: #fff8e8; }
+      /* Narrow phones: a 7x7 tile is ~50 px, so the barbarian badge drops the
+         word "camp" (the dashed border and the legend still say it), the
+         illustration tightens up, and the town label keeps its 1 px of room. */
+      @media (max-width: 560px) {
+        .tile .barb .bl { display: none; }
+        .tile .glyph svg { width: 18px; height: 18px; }
+        .tile .glyph { margin-top: 14px; }
+        .tile.town .glyph { margin-top: 14px; }
+        /* A 51 px tile cannot hold art and a counter without them colliding:
+           the number wins, so an occupied tile drops the illustration and a
+           tile with barbarians drops its name (the badge sits there). */
+        .tile:has(.armies) .glyph, .tile:has(.militia) .glyph { display: none; }
+        .tile:has(.barb) .tname, .tile:has(.barb) .glyph { display: none; }
+        .tile .tname { font-size: .48rem; line-height: 1; }
+        .tile .armies.stacked { top: 25px; }
+      }
       .tile:disabled { cursor: default; opacity: 1; }
 
       .legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: .8rem; color: var(--ink-soft); margin: 8px 2px 0; }
@@ -339,6 +360,19 @@
         100% { transform: none; }
       }
       @media (prefers-reduced-motion: reduce) { .log > div:first-child .die { animation: none; } }
+      /* Dark mode: the light-mode "letterpress" shadows become halos, and the
+         treasure glow is too hot, so both are toned down here. */
+      @media (prefers-color-scheme: dark) {
+        h1 { text-shadow: none; }
+        .tile .coord, .tile .glyph { text-shadow: none; filter: none; }
+        .tile.treasure {
+          background-image:
+            radial-gradient(circle at 68% 26%, rgba(255, 216, 120, .20), transparent 58%),
+            repeating-linear-gradient(45deg, rgba(169, 123, 18, .10) 0 2px, transparent 2px 7px);
+        }
+        .board-frame .legend { color: #ddcdad; }
+        .board-frame .legend b { color: #f7eedb; }
+      }
       .techbar { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; margin-top: 10px; }
       .techbar .tside { display: flex; align-items: center; gap: 6px; font-size: .82rem; }
       .techbar .tname { font-weight: 700; color: var(--ink-soft); }
@@ -411,11 +445,11 @@
           <span><b>▲</b> hills — defender +1</span>
           <span><b>⌂</b> town — 4 gold</span>
           <span><b>★</b> capital — 5 gold</span>
-          <span><b style="color:var(--gold)">◆</b> treasure — gold, armies, or a +2 relic</span>
+          <span><b style="color:#f4cf7a">◆</b> treasure — gold, armies, or a +2 relic</span>
           <span>other tiles — 2 gold</span>
           <span><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--reach)"></span> ready to move</span>
-          <span><b style="color:#8d877c">?</b> unrevealed — move a stack adjacent to flip it</span>
-          <span><b style="color:#b33">b2</b> barbarians — 2 armies, hidden camp until revealed</span>
+          <span><b style="color:#e8dcc4">?</b> unrevealed — move a stack adjacent to flip it</span>
+          <span><b style="color:#ffd0c4">b2</b> barbarians — 2 armies, hidden camp until revealed</span>
         </div>
       </div>
 
@@ -1637,8 +1671,7 @@ function renderBoard() {
         ? '<span class="armies ' + t.owner + (militia ? " stacked" : "") + '">' + t.armies + "</span>" : "";
       var barb = t.barbarians > 0
         ? '<span class="barb' + (t.camp ? " camp" : "") + '" title="barbarians: they attack after your turn">' +
-          '<svg viewBox="0 0 24 24" aria-hidden="true">' + GLYPH.barb.replace(/^<svg[^>]*>|<\/svg>$/g, "") + '</svg>' +
-          'b' + t.barbarians + (t.camp ? " camp" : "") + "</span>" : "";
+          BARB_ICON + '<span class="blwrap">b' + t.barbarians + (t.camp ? '<span class="bl"> camp</span>' : "") + "</span></span>" : "";
       var aria = label(id) + (t.treasure ? " — " + treasureDesc(t) : "") + (t.barbarians > 0 ? " — " + t.barbarians + " barbarians" : "");
       html += '<button type="button" class="' + cls + '" data-tile="' + id + '" aria-label="' + aria + '">' +
         '<span class="coord">' + id + "</span>" + glyph +
@@ -2103,7 +2136,8 @@ function escapeText(s) {
 }
 function findComment(data, st) {
   var cands = [data.comment, data.move_comment, data.moveComment, data.commentary,
-               st && st.comment, st && st.move_comment];
+               st && st.comment, st && st.move_comment,
+               st && st.state && st.state.comment];
   for (var i = 0; i < cands.length; i++) {
     if (typeof cands[i] === "string" && cands[i].trim()) {
       var text = cands[i].trim();

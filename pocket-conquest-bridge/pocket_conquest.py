@@ -351,9 +351,10 @@ def view_for(position: dict, side: str) -> dict:
 def _normalise_treasure(name: str, raw: object) -> dict | None:
     """Validate one tile's `treasure` field: {kind, bonus} or None.
 
-    The page owns placement (2-3 plains tiles, a relic at least 2 spaces from
-    every capital and town); the bridge validates only the shape it must act on,
-    so a placement the page decides is never second-guessed with a 400.
+    The page owns placement (3-4 plain tiles carry a treasure, 2-3 in a v1.0
+    6x5 game, each at least 2 spaces from every capital and town); the bridge
+    validates only the shape it must act on, so a placement the page decides is
+    never second-guessed with a 400.
     """
     if raw is None:
         return None

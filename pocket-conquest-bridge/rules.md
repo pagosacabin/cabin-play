@@ -74,8 +74,8 @@ owning the town with 0 militia, and it regrows under town growth.
 
 ## Treasures
 
-2–4 plain tiles carry a treasure, at least two tiles from every capital and
-town, and only one kind of hidden content per tile.
+3-4 plain tiles carry a treasure (2-3 in a v1.0 6x5 game), at least two tiles
+from every capital and town, and only one kind of hidden content per tile.
 
 - **Gold cache** — the first stack to move onto the tile gains 10 gold; the
   cache is then gone and the tile is an ordinary owned plain.

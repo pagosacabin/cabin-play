@@ -9,7 +9,8 @@ import pocket_conquest as pc
 
 _RULES_CONDENSED = (
     "RULES: {grid} grid ({cols},{rows}), orthogonal moves. Build: 5g/army at your capital or owned town "
-    "(not captured this turn); built armies cannot move this turn. Move: 1 tile, split allowed, "
+    "(not captured this turn); built armies cannot move this turn (the rest of the stack can). "
+    "Move: 1 tile, split allowed, "
     "moved stacks stop (~=moved/built). Empty tile claimed. ASSAULT (enemy tile or militia town): "
     "each round atk+1d6 vs def+1d6(+1 hill H), ties to def; the loser loses 1 army plus 1 more "
     "per 3 points of margin, the winner loses none. Fight rounds until the defenders are wiped "

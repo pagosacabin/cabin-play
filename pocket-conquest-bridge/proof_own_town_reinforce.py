@@ -190,6 +190,25 @@ def main():
               a2["owner"] == "S" and a2["town"]["militia"] == 0,
               f"owner={a2['owner']}, militia={a2['town']['militia']}")
 
+    # The barbarian direction of the same predicate: barbarians attack with
+    # `side` None. Review pass 1 worried this branch could not tell a barbarian
+    # attacker from a "barbarian-owned" town -- the engine has no barbarian
+    # owner at all: owners are S / R / None, and barbarians live in
+    # tile["barbarians"]. Both directions still resolve to a fight.
+    owners = {t["owner"] for t in pos["grid"].values()}
+    check("the engine's owner domain is S/R/None (barbarians are a tile count, not an owner)",
+          pc.SIDES == ("S", "R") and owners <= {None, "S", "R"}, str(sorted(owners, key=str)))
+    t = town(pos, "B5", None, armies=0, militia=2)
+    pos2 = normalised(pos)
+    check("a barbarian attacker (side None) fights a neutral militia town",
+          pc._is_attack_target(pos2["grid"]["B5"], None) is True)
+    t = town(pos, "B6", "R", armies=0, militia=2)
+    pos3 = normalised(pos)
+    check("a barbarian attacker (side None) fights a player-owned militia town",
+          pc._is_attack_target(pos3["grid"]["B6"], None) is True)
+    check("the same own town is still a non-fight for its owner",
+          pc._is_attack_target(pos3["grid"]["B6"], "R") is False)
+
     # ---------------------------------------------------------------- 5
     print("== 5. Page agreement: the page's case-9 outcome, engine side")
     # The page's verify_taps.py case 9 leaves A3 = {owner: nord, armies: 2,

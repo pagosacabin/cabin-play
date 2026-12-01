@@ -117,3 +117,22 @@ Average length (decisive games): **23.49 turns**
 - 60: 1
 - 61: 68
 
+
+## Reading the numbers
+
+- **Move order is not an advantage here.** The side that moves first (S) won 45.6% of the
+  892 decisive games in the main condition and 45.2% with Ember on +5 gold — below even, on
+  960 matches. The outside smoke test's 67–69% does not reproduce on the fixed engine with
+  five distinct personalities.
+- **The map half matters more than the move.** Splitting by seat: S won 42.5% of games on
+  boards as generated and 48.8% of the same boards rotated 180°, i.e. the north half is the
+  slightly worse half to start from, independent of who moves first.
+- **Personality spread is small except the turtle.** rush 59.1%, tech 58.3%, treasure 58.1%,
+  baseline 55.5%, turtle 1.3%. Aggression pays a little; a pure defensive line cannot win a
+  game whose only win condition is occupying the enemy capital.
+- **Stalemates are real but rare:** 68 of 960 (7.1%) hit the 60-turn bound, almost all of them
+  turtle-vs-turtle pairs. Wedged games: 0 — the fixed engine raised no exception in 960 matches.
+- **Games are longer than the smoke test reported:** 23.5 turns on average (vs 15–16), with a
+  long tail past turn 40.
+- **Ember +5 gold does not move the win rate** (S 45.6% → 45.2%): the handicap is inside the
+  noise band of a 480-match condition, so it buys no measurable correction.

@@ -2144,11 +2144,16 @@ function onTileTap(id) {
   // A tile this side has not revealed cannot be inspected or selected; it can
   // still be a destination (moving onto a face-down tile flips it).
   if (!ui.sel && !isRevealed(humanSide(), id)) return;
-  // Destination tap?
-  if (ui.sel && ui.sel !== id && S.tiles[ui.sel].owner === S.turn && movable(S.tiles[ui.sel]) > 0 &&
-      neighbors(ui.sel).indexOf(id) >= 0) {
+  // Destination tap? The reachable set comes from moveDestinations(), the same
+  // function renderBoard() highlights from, so the gate and the highlights can
+  // never disagree: range 1, or range 2 with Logistics (it already excludes a
+  // two-tile path that is blocked by, or ends on, a fight).
+  var selTile = ui.sel && S.tiles[ui.sel];
+  var dests = (selTile && selTile.owner === S.turn && movable(selTile) > 0)
+    ? moveDestinations(ui.sel, S.turn) : null;
+  if (dests && ui.sel !== id && dests[id]) {
     var count = Math.min(ui.moveCount, movable(S.tiles[ui.sel]));
-    if (t.armies > 0 && t.owner !== S.turn) {
+    if (dests[id] === 1 && t.armies > 0 && t.owner !== S.turn) {
       var supports = neighbors(id).filter(function (n) {
         return n !== ui.sel && S.tiles[n].owner === S.turn && movable(S.tiles[n]) > 0;
       });

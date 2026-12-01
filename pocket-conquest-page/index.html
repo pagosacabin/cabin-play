@@ -1027,7 +1027,7 @@
 
         <div id="mode-juno" class="panel modepane hidden">
           <h3>Juno</h3>
-          <p>Async play against Juno. The game URL lives in <a href="#/settings">Settings</a> and is already filled in &mdash; <code>https://home.tail2bff3f.ts.net/pocket-conquest</code>.</p>
+          <p>Async play against Juno. The game URL lives in <a href="#/settings">Settings</a> and is already filled in &mdash; <code class="juno-url"></code>.</p>
           <p><b>How to start:</b> 1) tap <b>Start Juno game</b> below. 2) Play your turn, then tap <b>End turn</b> to send it. Without step 1 the page falls back to the computer.</p>
           <div class="row">
             <button class="btn nordb" id="junoStartBtn">Start Juno game</button>
@@ -1049,8 +1049,8 @@
         <div class="panel">
           <h3>Juno game API</h3>
           <label class="flabel" for="junoUrl">Juno game API base URL &mdash; this is the game URL</label>
-          <input type="url" id="junoUrl" value="https://home.tail2bff3f.ts.net/pocket-conquest" placeholder="https://home.tail2bff3f.ts.net/pocket-conquest" autocomplete="off" />
-          <p><b>Looking for the game URL?</b> It goes <b>here</b>, not in the agent box. The Juno address is already filled in: <code>https://home.tail2bff3f.ts.net/pocket-conquest</code>. Start the game from <a href="#/play">Play &rarr; vs Juno</a>.</p>
+          <input type="url" id="junoUrl" placeholder="https://&hellip;/pocket-conquest" autocomplete="off" />
+          <p><b>Looking for the game URL?</b> It goes <b>here</b>, not in the agent box. The Juno address is already filled in: <code class="juno-url"></code>. Start the game from <a href="#/play">Play &rarr; vs Juno</a>.</p>
           <p>Async play: your finished turn is POSTed to the game API, and the finished state in that reply is applied right away. If the reply carries no finished state, the page polls the game JSON until Juno's reply lands. If the address is unreachable, nothing is sent and the page will say so; switch to Computer to keep playing.</p>
         </div>
 
@@ -3501,6 +3501,23 @@ window.addEventListener("touchstart", unlockAudio, { capture: true, passive: tru
 S = newState();
 logLine("note", "New game. Nordhold and the Ember Court each start with 3 armies and 10 gold. Nordhold moves first.");
 render();
+/* ============ The Juno-mode bridge URL (single constant) ============
+   This is the ONE place a deployed copy of the page is pointed at a bridge.
+   The live page keeps the live v1.0 bridge URL. A preview copy of this file
+   changes only this line, to the v1.1 preview bridge:
+       https://home.tail2bff3f.ts.net/pocket-conquest-preview
+   Everything else (the Settings field's default, the two help lines) is filled
+   from this constant at boot, so no second literal can drift. */
+var JUNO_BASE_DEFAULT = "https://home.tail2bff3f.ts.net/pocket-conquest";
+
+function applyJunoBaseDefault() {
+  var input = $("junoUrl");
+  if (input && !input.value.trim()) input.value = JUNO_BASE_DEFAULT;
+  var spans = document.querySelectorAll(".juno-url");
+  for (var i = 0; i < spans.length; i++) spans[i].textContent = JUNO_BASE_DEFAULT;
+}
+
+applyJunoBaseDefault();
 bootScreens();
 </script>
 </body>

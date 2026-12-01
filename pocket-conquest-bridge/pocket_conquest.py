@@ -972,7 +972,7 @@ def _grow_towns(position: dict) -> None:
 
 
 def _compute_income(position: dict, side: str) -> int:
-    """Compute end-of-turn gold income for side (Banking adds +1 per owned town)."""
+    """Compute end-of-turn gold income for side (Banking: each town you own pays 5 instead of 4)."""
     total = 0
     for tile in position["grid"].values():
         if tile["owner"] != side:

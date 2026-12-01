@@ -122,28 +122,34 @@ def main():
     place(p, "A1", "S", 3)
     place(p, "A3", terrain="town", militia=2, owner="S")
     fast = with_logistics(p)
-    # FINDING (pre-existing, NOT caused by 0305): _is_attack_target() treats any
-    # town with militia as a fight tile regardless of owner, so a two-tile move
-    # onto your OWN militia town is excluded from move_destinations. The same
-    # predicate makes a range-1 move onto it "legal" but resolves it as an
-    # assault against your own militia (proved below), while the page reinforces.
-    print("FINDING  own militia town at range 2 is refused by the engine: "
-          f"{'A3' not in pc.move_destinations(fast, 'A1')}")
+    # 0307 update: this was the F1 FINDING from 0305 (any town with militia was
+    # a fight tile regardless of owner, so an own town was refused here and
+    # assaulted at range 1). _is_attack_target() now follows the town's owner,
+    # so this check asserts the fixed behaviour: an own town is a destination at
+    # range 2 exactly as it is at range 1.
+    print("0307  own militia town at range 2 is a destination: "
+          f"{pc.move_destinations(fast, 'A1').get('A3')}")
     check("the engine's own-town rule is range-independent (same predicate both ranges)",
-          "A3" not in pc.move_destinations(fast, "A1"), str(pc.move_destinations(fast, "A1")))
+          pc.move_destinations(fast, "A1").get("A3") == 2, str(pc.move_destinations(fast, "A1")))
     own = base()
     place(own, "A1", "S", 3)
     place(own, "A2", terrain="town", militia=2, owner="S")
     own = pc.normalise_position(copy.deepcopy(own))
     legal1 = pc.is_legal(own, "M A1 A2 1")
     fought = pc.apply_move(copy.deepcopy(own), "M A1 A2 1")
-    print(f"FINDING  range-1 move onto the same own town: is_legal={legal1}, "
+    print(f"0307  range-1 move onto the same own town: is_legal={legal1}, "
           f"after apply A2 armies={fought['grid']['A2']['armies']} "
-          f"(reinforcement would leave 4), A1 armies={fought['grid']['A1']['armies']} (was 3)")
-    check("the page and the engine disagree on own militia towns (engine finding staged)",
-          legal1 and fought["grid"]["A2"]["armies"] != 3 and fought["grid"]["A1"]["armies"] > 0,
-          f"attack resolved in place: A2 armies={fought['grid']['A2']['armies']}, "
-          f"A1 armies={fought['grid']['A1']['armies']} (a reinforcement would move the stack in)")
+          f"(reinforcement leaves 1 here), A1 armies={fought['grid']['A1']['armies']} (was 3)")
+    # 0307 update: 0305 staged the page/engine disagreement as a finding; this
+    # now asserts they AGREE -- the move reinforces (armies join, militia stays,
+    # the mover keeps what it did not send) instead of assaulting its own town.
+    check("the page and the engine agree on own militia towns (0307 fixed the engine)",
+          legal1 and fought["grid"]["A2"]["armies"] == 1
+          and fought["grid"]["A2"]["town"]["militia"] == 2
+          and fought["grid"]["A1"]["armies"] == 2,
+          f"A2 armies={fought['grid']['A2']['armies']}, "
+          f"militia={fought['grid']['A2']['town']['militia']}, "
+          f"A1 armies={fought['grid']['A1']['armies']}")
 
     # 5 -- a fight on the intermediate tile blocks the path.
     p = base()

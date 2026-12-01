@@ -202,13 +202,40 @@
       .techbar { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; margin-top: 10px; }
       .techbar .tside { display: flex; align-items: center; gap: 6px; font-size: .82rem; }
       .techbar .tname { font-weight: 700; color: var(--ink-soft); }
-      .techbar .chip { border: 1px solid var(--line); border-radius: 999px; padding: 1px 8px; background: var(--panel-2); }
-      .techbar .chip.none { opacity: .55; }
-      .techbar .tresearch { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: .8rem; color: var(--ink-soft); }
-      .techbar .techbtn { font: inherit; border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 8px; padding: 3px 8px; cursor: pointer; }
-      .techbar .techbtn:disabled { opacity: .45; cursor: default; }
-      .techbar .techbtn .cost { margin-left: 5px; color: var(--gold); font-weight: 700; }
-      .techbar .techbtn.done { border-color: var(--reach); }
+      /* Owned techs are a display list, deliberately NOT pills or buttons: a
+         squared, dashed, flat marker with a tick and no pointer/gesture states.
+         0296: they used to be round pills in the same shape as the research
+         buttons, and players tapped them expecting a research to fire. */
+      .techbar .techown {
+        display: inline-flex; align-items: center; gap: 4px;
+        border: 1px dashed var(--line); border-radius: 3px; padding: 0 6px;
+        background: transparent; color: var(--ink-soft);
+        font-size: .74rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase;
+        cursor: default; -webkit-tap-highlight-color: transparent; -webkit-touch-callout: none;
+        user-select: none; pointer-events: none;
+      }
+      .techbar .techown .tick { color: var(--reach); font-size: .8rem; text-transform: none; }
+      .techbar .techown.none { border-style: none; padding: 0; opacity: .55; font-weight: 600; letter-spacing: 0; text-transform: none; }
+      .techbar .tresearch {
+        display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+        font-size: .8rem; color: var(--ink-soft);
+        border-left: 3px solid var(--gold); padding-left: 10px;
+      }
+      .techbar .tresearch .tlabel { font-weight: 700; color: var(--ink); }
+      .techbar .tresearch .tlabel .tmark { color: var(--gold); margin-right: 3px; }
+      .techbar .techbtn {
+        font: inherit; font-size: .82rem; font-weight: 700; color: var(--ink);
+        background: var(--panel-2); border: 1px solid var(--gold); border-bottom-width: 3px;
+        border-radius: 9px; padding: 3px 10px; cursor: pointer;
+        box-shadow: 0 1px 2px rgba(0, 0, 0, .12);
+        -webkit-tap-highlight-color: transparent;
+      }
+      .techbar .techbtn:hover:not(:disabled) { background: var(--panel); }
+      .techbar .techbtn:active:not(:disabled) { transform: translateY(1px); border-bottom-width: 1px; }
+      .techbar .techbtn:disabled { opacity: .5; cursor: not-allowed; border-bottom-width: 1px; box-shadow: none; }
+      .techbar .techbtn .cost { margin-left: 6px; color: var(--gold); font-weight: 700; }
+      .techbar .techbtn .short { color: var(--danger); font-weight: 600; font-size: .72rem; }
+      .techbar .tresearch .why { font-style: italic; }
 
       details.rules { margin-top: 10px; }
       details.rules summary { cursor: pointer; font-family: "Marcellus", Georgia, serif; font-size: 1.05rem; padding: 6px 0; }
@@ -1277,26 +1304,48 @@ function renderTech() {
   var el = $("techBar");
   if (!el || !S) return;
   var html = "";
+  // Owned techs: a display list only. Rendered as static markers (span.techown),
+  // never as buttons or pills, so a tap on one cannot be read as a research.
   ["nord", "ember"].forEach(function (side) {
     var list = techsOf(side);
     html += '<div class="tside ' + side + '"><span class="tname">' + SIDE_NAME[side] + ' techs</span>' +
       (list.length
-        ? list.map(function (t) { return '<span class="chip">' + TECHS[t].name + '</span>'; }).join("")
-        : '<span class="chip none">none</span>') + '</div>';
+        ? list.map(function (t) {
+          return '<span class="techown" aria-label="researched tech: ' + TECHS[t].name +
+            '"><span class="tick" aria-hidden="true">\u2713</span>' + TECHS[t].name + '</span>';
+        }).join("")
+        : '<span class="techown none">none</span>') + '</div>';
   });
   var side = humanSide();
   var human = isHumanTurn() && !ui.assault;
   if (human) {
-    var btns = TECH_ORDER.map(function (tech) {
-      var have = hasTech(side, tech);
+    // Only still-researchable techs become buttons; an owned tech is never a
+    // button, and every button carries its gold cost.
+    var open = TECH_ORDER.filter(function (tech) { return !hasTech(side, tech); });
+    // Why research is blocked right now. "" (the function's own sentinel, see
+    // researchBlockedReason) means the only remaining obstacle is gold.
+    var why = researchBlockedReason(side) || "";
+    var goldBlocked = why === "";
+    var btns = open.map(function (tech) {
       var ok = canResearch(side, tech);
-      return '<button class="techbtn' + (have ? " done" : "") + '" data-tech="' + tech + '"' +
-        (ok ? "" : " disabled") + '>' + (have ? "✓ " : "") + TECHS[tech].name +
-        '<span class="cost">' + TECHS[tech].cost + 'g</span></button>';
+      var afford = S.gold[side] >= TECHS[tech].cost;
+      return '<button type="button" class="techbtn" data-tech="' + tech + '"' +
+        (ok ? "" : " disabled") + ' title="Research ' + TECHS[tech].name + ' for ' +
+        TECHS[tech].cost + ' gold">' + TECHS[tech].name +
+        '<span class="cost">' + TECHS[tech].cost + 'g</span>' +
+        (goldBlocked && !afford ? '<span class="short">\u2014 short</span>' : '') +
+        '</button>';
     }).join("");
-    var why = researchBlockedReason(side);
-    html += '<div class="tresearch"><span>Research ' + SIDE_NAME[side] + '</span>' + btns +
-      (why ? '<span class="why">' + why + '</span>' : '<span class="why">first action of the turn</span>') + '</div>';
+    // The reason line: a real block wins; otherwise gold is the only obstacle.
+    if (goldBlocked && open.length) {
+      var cheapest = Math.min.apply(null, open.map(function (t) { return TECHS[t].cost; }));
+      why = (S.gold[side] < cheapest) ? "not enough gold" : "";
+    }
+    html += '<div class="tresearch"><span class="tlabel"><span class="tmark" aria-hidden="true">\u2726</span>Research ' +
+      SIDE_NAME[side] + '</span>' +
+      (btns || '<span class="why">all ' + TECH_ORDER.length + ' techs researched</span>') +
+      (why ? '<span class="why">' + why + '</span>'
+        : (open.length ? '<span class="why">first action of the turn</span>' : '')) + '</div>';
   }
   el.innerHTML = html;
   Array.prototype.forEach.call(el.querySelectorAll("button.techbtn"), function (b) {

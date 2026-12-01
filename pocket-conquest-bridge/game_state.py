@@ -129,8 +129,9 @@ def _capital_map_arg(capitals):
 def _treasure(value, name):
     """Validate a page tile's `treasure`: {kind, bonus} or None (0285).
 
-    The page decides placement (2-3 plains tiles, relics at least 2 spaces from
-    any capital or town); this only bounds-checks the shape the bridge acts on.
+    The page decides placement (3-4 plain tiles carry a treasure, 2-3 in a v1.0
+    6x5 game, each at least 2 spaces from any capital or town); this only
+    bounds-checks the shape the bridge acts on.
     The engine owns the validation so the two shapes cannot drift: this wrapper
     only turns its ValueError into the 400 the adapter raises.
     """

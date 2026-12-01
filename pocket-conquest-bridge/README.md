@@ -71,10 +71,10 @@ never written to a file, logged, or echoed.
   - `built_armies`: how many armies here were raised this turn — only those are
     immobile. `built` is accepted as a legacy flag and means `built_armies = armies`.
   - `treasure`: `null`, or `{"kind": "gold" | "armies" | "relic", "bonus":
-    "attack" | "defense" | null}` (0285). Placement is the page's: 2-3 plains
-    tiles, a relic at least 2 spaces (Manhattan) from any capital or town. The
-    bridge only bounds-checks the shape it acts on — it never second-guesses a
-    placement with a 400.
+    "attack" | "defense" | null}` (0285). Placement is the page's:
+    3-4 plain tiles carry a treasure (2-3 in a v1.0 6x5 game), each at least 2
+    spaces (Manhattan) from any capital or town. The bridge only bounds-checks
+    the shape it acts on — it never second-guesses a placement with a 400.
 - `captured_this_turn`: tiles captured by the side that just moved (no building
   there until next turn).
 - `winner` (optional): `"S"` or `"R"` once a capital has been taken.

@@ -1166,6 +1166,10 @@ def apply_move(position: dict, move: str, rng: random.Random | None = None) -> d
                 dst["camp"] = False  # a cleared camp becomes an ordinary plain
         if "armies" in remaining:
             dst["armies"] = remaining["armies"]
+        # A surviving built counter must not exceed the stack it belongs to:
+        # an assault that reduces the defenders without taking the tile would
+        # otherwise leave built_armies > armies, which normalisation rejects.
+        dst["built_armies"] = min(dst.get("built_armies", 0), dst["armies"])
 
         if captured:
             src["armies"] -= atk_armies

@@ -58,8 +58,7 @@ def run_game(seed, max_plies):
         # Exercise the barbarian phase on its own as well, on a copy, so a
         # barbarian_turn that wedges is caught even on a board where no END
         # move happens to run it.
-        probe = pos.copy()
-        if any(t.get("barbarians", 0) > 0 for t in probe["grid"].values()):
+        if any(t.get("barbarians", 0) > 0 for t in pos["grid"].values()):
             import copy
             probe = copy.deepcopy(pos)
             pc.barbarian_turn(probe, random.Random(seed * 1000003 + ply))
@@ -78,7 +77,6 @@ def main():
     for g in range(games):
         seed = seed0 + g
         log = run_game(seed, max_plies)
-        total_plies += 0
         if log:
             games_with_wedge += 1
             wedges.extend(log[:2])

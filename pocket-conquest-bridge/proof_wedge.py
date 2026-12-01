@@ -102,6 +102,44 @@ def scenario_weak_attacker():
     )
 
 
+def scenario_partial_clear():
+    """Militia falls but the barbarians hold: the tile must stay ownerless, and valid.
+
+    Sweeps seeds because the die decides how far the assault gets; every produced
+    state must validate, and at least one seed must reach the partial-clear state
+    (militia 0, barbarians > 0, no owner) -- the exact branch the original bug
+    mishandled.
+    """
+    partial = 0
+    invalid = 0
+    for seed in range(40):
+        pos = board()
+        town = sorted(n for n, t in pos["grid"].items() if t["town"] is not None)[0]
+        t = pos["grid"][town]
+        t["owner"] = None
+        t["armies"] = 0
+        t["town"]["militia"] = 3
+        t["barbarians"] = 6
+        nb = [n for n in pc._neighbors_in(pos["grid"], town) if pos["grid"][n]["terrain"] != "capital"]
+        src = nb[0]
+        pos["grid"][src]["owner"] = "S"
+        pos["grid"][src]["armies"] = 5
+        pos["side"] = "S"
+        out = pc.apply_move(pos, f"M {src} {town} 5", random.Random(seed))
+        ok, why = validates(out)
+        if not ok:
+            invalid += 1
+            if invalid == 1:
+                print(f"   first invalid: seed {seed}: {why}")
+        dst = out["grid"][town]
+        if dst["owner"] is None and dst["town"]["militia"] == 0 and dst["barbarians"] > 0:
+            partial += 1
+    check("an assault that clears the militia but not the barbarians stays valid", invalid == 0,
+          f"{invalid}/40 invalid")
+    check("at least one seed reached the militia-cleared / barbarians-holding state", partial > 0,
+          f"{partial}/40 reached it")
+
+
 def scenario_growth():
     """(b) an occupied town does not grow; a free one does."""
     pos = board()
@@ -162,6 +200,7 @@ def scenario_barbarian_attack_on_neutral_town():
 def main():
     scenario_assault_on_occupied_town()
     scenario_weak_attacker()
+    scenario_partial_clear()
     scenario_growth()
     scenario_barbarian_attack_on_neutral_town()
     print(f"\nproof_wedge failures: {len(FAILS)}")

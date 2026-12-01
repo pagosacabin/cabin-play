@@ -41,14 +41,14 @@ Average length (decisive games): **23.49 turns**
 | turtle vs treasure | 64 | 2 | 60 |
 | turtle vs turtle | 64 | 0 | 0 |
 
-## Tech adoption (games in which the tech was researched, any side)
+## Tech adoption (games in which the tech was owned at any sampled turn, either side)
 
 - smithing: 1152
 - fortification: 1152
 - banking: 1147
 - logistics: 1146
 
-## Treasure claims (by kind, both sides, all games)
+## Treasure claims (per tile claimed and cleared, both sides, all games — relics are never cleared, so they are not counted here)
 
 - gold: 814
 - armies: 775
@@ -117,6 +117,14 @@ Average length (decisive games): **23.49 turns**
 - 60: 1
 - 61: 68
 
+
+## Why the seat comparison works
+
+Each board is played twice: once as generated and once rotated 180°. The side that moves
+first (S) keeps move order in both halves, so **its overall win rate measures move order with
+map asymmetry cancelled** — S plays each half equally often, and a systematic advantage in one
+half lands on both S and R. The split by seat (`as-generated` vs `rotated`) is what then shows
+*which* half is better, because the only thing that changes between the two is where S starts.
 
 ## Reading the numbers
 

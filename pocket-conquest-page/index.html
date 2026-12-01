@@ -3166,6 +3166,12 @@ function adoptState(remote) {
       }
     });
     if (remote.gold) S.gold = { nord: remote.gold.nord | 0, ember: remote.gold.ember | 0 };
+    // 0309: research is part of the game state the bridge plays from, so take the
+    // techs it hands back; without this the page forgets Juno's research on every
+    // poll while the bridge's copy remembers it.
+    if (remote.techs && remote.techs.nord && remote.techs.ember) {
+      S.techs = { nord: remote.techs.nord.slice(), ember: remote.techs.ember.slice() };
+    }
     S.turn = remote.turn === "ember" ? "ember" : "nord";
     S.ply = remote.ply | 0 || S.ply;
     S.winner = remote.winner || null;

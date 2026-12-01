@@ -298,6 +298,19 @@ def engine_position_from_page(raw, side, capitals=None):
         "grid": grid,
         "captured_this_turn": [],
     }
+    # 0309: the page has sent `techs` since the v1.1 tech tree landed; without
+    # carrying them in, the bridge reconstructed a position with no research and
+    # re-offered a tech Juno already owned, so its legal list (and the prompt)
+    # were wrong from the second tech purchase onward.
+    raw_techs = raw.get("techs")
+    if isinstance(raw_techs, dict):
+        carried = {}
+        for page_side, engine_side in PAGE_OWNER_TO_ENGINE.items():
+            names = raw_techs.get(page_side, [])
+            if not isinstance(names, list):
+                raise GameStateError("techs.%s must be a list of tech names" % page_side)
+            carried[engine_side] = [str(n) for n in names if isinstance(n, str)]
+        payload["techs"] = carried
     raw_fog = raw.get("fog")
     if isinstance(raw_fog, dict):
         # The page's own vocabulary at the wire: nord/ember -> S/R.
@@ -350,6 +363,10 @@ def page_state_from_engine(position):
         "turn": ENGINE_OWNER_TO_PAGE.get(side),
         "ply": ply,
         "gold": {"nord": position["gold"]["S"], "ember": position["gold"]["R"]},
+        "techs": {
+            page_side: list(position.get("techs", {}).get(engine_side, []))
+            for page_side, engine_side in PAGE_OWNER_TO_ENGINE.items()
+        },
         "winner": ENGINE_OWNER_TO_PAGE.get(win) if win else None,
         "tiles": tiles,
     }

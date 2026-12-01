@@ -1,0 +1,119 @@
+# Pocket Conquest v1.1 — balance study
+
+Matches: **960** · decisive: 892 · stalemates (turn bound 60): 68 · wedged: 0
+
+Average length (decisive games): **23.49 turns**
+
+## By condition
+
+| Condition | matches | S wins | R wins | no winner | S win rate | avg turns | S win rate, board as generated | S win rate, board rotated |
+|---|---|---|---|---|---|---|---|---|
+| as-generated | 480 | 219 | 226 | 35 | 45.6% | 23.47 | 42.5% | 48.8% |
+| ember+5 | 480 | 217 | 230 | 33 | 45.2% | 23.5 | 44.6% | 45.8% |
+
+## By personality
+
+| Personality | games | wins | win rate |
+|---|---|---|---|
+| baseline | 384 | 213 | 55.5% |
+| rush | 384 | 227 | 59.1% |
+| turtle | 384 | 5 | 1.3% |
+| tech | 384 | 224 | 58.3% |
+| treasure | 384 | 223 | 58.1% |
+
+## Matchups (S personality vs R personality)
+
+| Pairing | games | S wins | R wins |
+|---|---|---|---|
+| baseline vs baseline | 64 | 27 | 37 |
+| baseline vs rush | 64 | 28 | 36 |
+| baseline vs tech | 64 | 30 | 34 |
+| baseline vs treasure | 64 | 30 | 34 |
+| baseline vs turtle | 64 | 61 | 1 |
+| rush vs rush | 64 | 29 | 35 |
+| rush vs tech | 64 | 36 | 28 |
+| rush vs treasure | 64 | 27 | 37 |
+| rush vs turtle | 64 | 64 | 0 |
+| tech vs tech | 64 | 31 | 33 |
+| tech vs treasure | 64 | 36 | 28 |
+| treasure vs treasure | 64 | 33 | 31 |
+| turtle vs tech | 64 | 2 | 62 |
+| turtle vs treasure | 64 | 2 | 60 |
+| turtle vs turtle | 64 | 0 | 0 |
+
+## Tech adoption (games in which the tech was researched, any side)
+
+- smithing: 1152
+- fortification: 1152
+- banking: 1147
+- logistics: 1146
+
+## Treasure claims (by kind, both sides, all games)
+
+- gold: 814
+- armies: 775
+
+## Combat losses (armies lost, both sides, all games)
+
+- S: 60308 · R: 62028
+
+## Town ownership at the end (average per decisive game)
+
+- S: 1.21 · R: 1.36
+
+## Game length distribution (turns)
+
+- 5: 1
+- 6: 11
+- 7: 4
+- 8: 6
+- 9: 10
+- 10: 19
+- 11: 17
+- 12: 24
+- 13: 29
+- 14: 24
+- 15: 28
+- 16: 30
+- 17: 29
+- 18: 56
+- 19: 35
+- 20: 43
+- 21: 44
+- 22: 33
+- 23: 42
+- 24: 40
+- 25: 35
+- 26: 46
+- 27: 31
+- 28: 35
+- 29: 23
+- 30: 15
+- 31: 23
+- 32: 17
+- 33: 25
+- 34: 13
+- 35: 14
+- 36: 11
+- 37: 15
+- 38: 6
+- 39: 4
+- 40: 11
+- 41: 2
+- 42: 5
+- 43: 5
+- 44: 1
+- 45: 6
+- 46: 4
+- 47: 4
+- 48: 1
+- 49: 1
+- 50: 4
+- 51: 4
+- 53: 1
+- 56: 1
+- 58: 2
+- 59: 1
+- 60: 1
+- 61: 68
+

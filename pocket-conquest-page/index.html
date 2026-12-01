@@ -1071,7 +1071,7 @@ function newState(layout) {
   for (var r = 1; r <= shape.rows; r++) {
     for (var c = 0; c < shape.cols; c++) {
       var id = tileId(c, r);
-      var t = { id: id, terrain: "plains", name: "", owner: null, armies: 0, immobile: 0, acquiredPly: 0, capitalSide: null, militia: 0, treasure: null, camp: false, barbarians: 0 };
+      var t = { id: id, terrain: "plains", name: "", owner: null, armies: 0, immobile: 0, moved: false, acquiredPly: 0, capitalSide: null, militia: 0, treasure: null, camp: false, barbarians: 0 };
       if (HILLS[id]) t.terrain = "hills";
       if (useLayout.towns[id]) { t.terrain = "town"; t.name = useLayout.towns[id].name; t.owner = "neutral"; t.militia = useLayout.towns[id].militia; t.armies = t.militia; }
       if (capByTile[id]) {
@@ -1177,7 +1177,11 @@ function setupReveal(state) {
   state.fog.ember = ids.slice();
 }
 
-function movable(t) { return Math.max(0, t.armies - t.immobile); }
+// A stack that moved or fought this turn is spent: `moved` is the per-tile
+// spent marker (the engine's `moved: True`), and it zeroes what the stack can
+// do for the rest of the turn -- no highlights, no second move, no support.
+// endPly() clears it for the side whose turn is beginning.
+function movable(t) { return t.moved ? 0 : Math.max(0, t.armies - t.immobile); }
 // A town's militia is its own garrison: while any is left it fights instead
 // of the owner's stack (v1.1 town growth, and the engine's rule).
 function defenseOf(t) {
@@ -1435,9 +1439,11 @@ function finishAssault(a, captured) {
     });
     a.parts.forEach(function (p) {
       if (p.left > 0) { S.tiles[p.id].immobile += p.left; p.left = 0; }
+      S.tiles[p.id].moved = true; // every stack that fought is spent
     });
     var wasCamp = !!to.camp;
-    to.owner = a.side; to.armies = adv; to.immobile = adv; to.acquiredPly = S.ply; to.militia = 0;
+    to.owner = a.side; to.armies = adv; to.immobile = adv; to.moved = true;
+    to.acquiredPly = S.ply; to.militia = 0;
     to.barbarians = 0; to.camp = false; // a cleared camp is an ordinary plain
     if (wasCamp) logLine("barbarians", SIDE_NAME[a.side] + " clears a barbarian camp at " + a.to + " — it is an ordinary plain now.");
     logLine("battle", SIDE_NAME[a.side] + " takes " + label(a.to) + " with " + adv + (adv === 1 ? " army" : " armies") + "!");
@@ -1453,6 +1459,7 @@ function finishAssault(a, captured) {
   a.parts.forEach(function (p) {
     if (p.left > 0) { S.tiles[p.id].immobile += p.left; p.left = 0; }
     var t = S.tiles[p.id];
+    t.moved = true;
     if (t.immobile > t.armies) t.immobile = t.armies;
     emptyTileOwnership(t);
   });
@@ -1501,9 +1508,11 @@ function doMove(side, fromId, toId, count, supportId) {
     // Plain move: empty, own, or a stronghold with no garrison.
     from.armies -= count;
     from.immobile = Math.min(from.immobile, from.armies);
+    from.moved = true; // whatever army is left at the source is spent
     emptyTileOwnership(from);
     var took = to.owner !== side;
     to.owner = side; to.armies += count; to.immobile += count;
+    to.moved = true; // the arriving stack is spent (merged troops too)
     if (took) to.acquiredPly = S.ply;
     logLine("move", SIDE_NAME[side] + " moves " + count + " from " + fromId + " to " + label(toId) + (took ? " — claimed!" : "."));
     if (took) claimTreasure(side, toId);
@@ -1516,6 +1525,8 @@ function doMove(side, fromId, toId, count, supportId) {
   }
 
   /* --- Combat: an assault fought in rounds --- */
+  // finishAssault() marks every stack that fought as spent (attacker, any
+  // support that joined, and on a capture the tile the survivors took).
   var won = runFullAssault(side, fromId, toId, count, support ? [supportId] : []);
   revealFor(side);
   return won;
@@ -1535,7 +1546,7 @@ function endPly() {
   // The incoming side's armies are all fresh.
   for (var id in S.tiles) {
     var t = S.tiles[id];
-    if (t.owner === S.turn) t.immobile = 0;
+    if (t.owner === S.turn) { t.immobile = 0; t.moved = false; }
   }
   revealFor(S.turn);
   flavorLine("turn", S.turn);
@@ -2497,12 +2508,19 @@ function adoptState(remote) {
         }
         if (typeof rt.barbarians !== "undefined") S.tiles[id].barbarians = rt.barbarians | 0;
         if (typeof rt.camp !== "undefined") S.tiles[id].camp = !!rt.camp;
+        if (typeof rt.moved !== "undefined") S.tiles[id].moved = !!rt.moved;
       }
     });
     if (remote.gold) S.gold = { nord: remote.gold.nord | 0, ember: remote.gold.ember | 0 };
     S.turn = remote.turn === "ember" ? "ember" : "nord";
     S.ply = remote.ply | 0 || S.ply;
     S.winner = remote.winner || null;
+    // A turn handed back is fresh for the side to move -- the same clear
+    // endPly() does locally (0306). Without it a page tile spent before the
+    // turn was sent would stay blocked after the bridge answered.
+    for (var tid in S.tiles) {
+      if (S.tiles[tid].owner === S.turn) S.tiles[tid].moved = false;
+    }
     if (remote.fog && remote.fog.nord && remote.fog.ember) {
       S.fog = { nord: remote.fog.nord.slice(), ember: remote.fog.ember.slice() };
     }
@@ -2517,9 +2535,11 @@ function encodeState() {
   var slim = legacy
     ? { v: 2, layout: S.layout ? cloneLayout(S.layout) : fixedLayout(V10_SHAPE), gold: S.gold, turn: S.turn, ply: S.ply, winner: S.winner, tiles: {}, treasure: {} }
     : { v: 3, shape: { cols: shape.cols, rows: shape.rows }, layout: S.layout ? cloneLayout(S.layout) : fixedLayout(shape), gold: S.gold, turn: S.turn, ply: S.ply, winner: S.winner, tiles: {}, treasure: {}, fog: S.fog ? { nord: S.fog.nord.slice(), ember: S.fog.ember.slice() } : null };
+  slim.spent = {};
   Object.keys(S.tiles).forEach(function (id) {
     var t = S.tiles[id];
     slim.tiles[id] = legacy ? [t.owner, t.armies, t.acquiredPly] : [t.owner, t.armies, t.acquiredPly, t.militia || 0, t.barbarians || 0, t.camp ? 1 : 0];
+    if (t.moved) slim.spent[id] = 1;
     if (t.treasure) slim.treasure[id] = { kind: t.treasure.kind, bonus: t.treasure.bonus };
   });
   var json = JSON.stringify(slim);
@@ -2565,6 +2585,13 @@ function decodeState(code) {
     var tr = slim.treasure && slim.treasure[id];
     fresh.tiles[id].treasure = tr ? { kind: tr.kind, bonus: tr.bonus || null } : null;
   });
+  // The spent marker travels with the code (0306): a mid-turn position keeps
+  // its spent stacks spent. Older codes carry no `spent` map and decode fresh.
+  if (slim.spent) {
+    Object.keys(slim.spent).forEach(function (id) {
+      if (fresh.tiles[id]) fresh.tiles[id].moved = !!slim.spent[id];
+    });
+  }
   // Fog came in with v1.1: a code that carries it restores the sender's exact
   // reveal state; an older code (no fog) plays as the open board it was.
   if (slim.v >= 3 && slim.fog && slim.fog.nord && slim.fog.ember) {

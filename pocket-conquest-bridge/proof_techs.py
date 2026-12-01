@@ -132,14 +132,23 @@ def test_one_per_turn_and_gold():
     return "40 gold -> 25 after Banking; no second research offered; reopens after END"
 
 
-def test_research_is_first():
+def test_research_any_time_in_turn():
+    """0297: research is allowed anywhere in your turn; one per turn still holds."""
     pos = rich_position()
     built = pc.apply_move(pos, "B B2 1")
     moved = pc.apply_move(pos, "M B2 B3 1")
-    assert not pc.is_legal(built, "T smithing"), "research allowed after a build"
-    assert not pc.is_legal(moved, "T smithing"), "research allowed after a move"
-    assert pc.can_research(pos, "S", "smithing")[0] is True
-    return "refused after B B2 1 and after M B2 B3 1; allowed as the first action"
+    assert pc.is_legal(built, "T smithing"), "research refused after a build"
+    assert pc.is_legal(moved, "T banking"), "research refused after a move"
+    after = pc.apply_move(moved, "T banking")
+    assert after["techs"]["S"] == ["banking"] and after["gold"]["S"] == 40 - 15, after
+    assert pc.can_research(after, "S", "smithing") == (False, "one tech per turn")
+    # Still only on your own turn, and still refused once the game is over.
+    other = pc.initial_position()
+    assert pc.can_research(other, "R", "smithing")[0] is False
+    over = pc.initial_position()
+    over["winner"] = "S"
+    assert pc.can_research(over, "S", "smithing")[0] is False
+    return "allowed after B B2 1 and after M B2 B3 1; second refused; other side and game over refused"
 
 
 def test_prompt_carries_the_rules():
@@ -250,7 +259,7 @@ def main():
     check("logistics_two_tile_move_blocks_the_attack", test_logistics)
     check("banking_raises_town_income", test_banking)
     check("one_tech_per_turn_and_gold", test_one_per_turn_and_gold)
-    check("research_is_the_first_action", test_research_is_first)
+    check("research_is_allowed_any_time_in_turn", test_research_any_time_in_turn)
     check("prompt_carries_the_rules", test_prompt_carries_the_rules)
     check("bridge_agent_researches_in_a_probe_game", test_bridge_research)
     print(f"\n{len([1 for _ in range(0)])} " if False else "")

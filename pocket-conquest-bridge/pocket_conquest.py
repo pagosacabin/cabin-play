@@ -78,10 +78,11 @@ INCOME_LAND = 2
 # on its tile, belongs to the tile's owner, and adds +2 to that holder's combat
 # total on the tile (attack relic when it attacks from the tile, defense relic
 # when it defends the tile).
-# Tech tree (v1.1, task 0292b). Flat, no prerequisites, four techs. At the
-# start of your turn -- before moving or building -- you may research at most
-# one, paying its gold cost immediately. Both sides can research. Every effect
-# is paper-playable: a token on a small chart, plus arithmetic.
+# Tech tree (v1.1, task 0292b; ordering relaxed by task 0297). Flat, no
+# prerequisites, four techs. At any point in your own turn, before you end it,
+# you may research at most one, paying its gold cost immediately. Both sides can
+# research. Every effect is paper-playable: a token on a small chart, plus
+# arithmetic.
 TECHS = {
     "smithing": {"cost": 10, "name": "Smithing"},
     "fortification": {"cost": 10, "name": "Fortification"},
@@ -690,23 +691,16 @@ def has_tech(position: dict, side: str, tech: str) -> bool:
     return tech in position.get("techs", {}).get(side, [])
 
 
-def _acted_this_turn(position: dict, side: str) -> bool:
-    """Return True if side has already moved or built this turn.
-
-    Research is a start-of-turn action: it must come before any stack moves and
-    before any army is raised. Only the side to move can have these flags set
-    (END clears both), so a board-wide scan is exact.
-    """
-    for tile in position["grid"].values():
-        if tile["owner"] != side:
-            continue
-        if tile.get("moved") or tile.get("built_armies", 0) > 0:
-            return True
-    return False
-
-
 def can_research(position: dict, side: str, tech: str) -> tuple[bool, str]:
-    """Return (ok, reason) for researching tech as side's first action this turn."""
+    """Return (ok, reason) for researching tech at any point in side's own turn.
+
+    0297 relaxed the ordering: research used to be the turn's first action, so
+    that a stack move or a build locked it out. It is now allowed anywhere in
+    your turn before you end it; the one-per-turn cap, the own-turn rule and the
+    immediate gold cost are unchanged.
+    """
+    if winner(position) is not None:
+        return False, "game over"
     if position.get("side") != side:
         return False, "not your turn"
     if tech not in TECHS:
@@ -715,8 +709,6 @@ def can_research(position: dict, side: str, tech: str) -> tuple[bool, str]:
         return False, "already researched"
     if position.get("researched_this_turn"):
         return False, "one tech per turn"
-    if _acted_this_turn(position, side):
-        return False, "research must come before moving or building"
     if position["gold"][side] < TECH_COST[tech]:
         return False, "not enough gold"
     return True, ""
@@ -797,7 +789,8 @@ def legal_moves(position: dict) -> list[str]:
     captured = set(position["captured_this_turn"])
     moves: list[str] = []
 
-    # Research comes first in the list: it is the one start-of-turn action.
+    # Research is listed first for readability only; since 0297 it is legal at
+    # any point in the turn, so this ordering is not a rule.
     for tech in TECH_NAMES:
         ok, _reason = can_research(position, side, tech)
         if ok:
@@ -2021,21 +2014,26 @@ def selftest() -> int:
         assert "T smithing" in legal_moves(nxt)
         assert "T banking" not in legal_moves(nxt)
 
-    def test_research_before_moving_or_building() -> None:
+    def test_research_any_time_in_turn() -> None:
+        # 0297: research is legal after a build and after a move, still once per
+        # turn, still paid at once, still only on your own turn.
         pos = initial_position("v1.1")
         pos["gold"]["S"] = 40
         built = apply_move(pos, "B B2 1")
-        try:
-            apply_move(built, "T smithing")
-            raise AssertionError("research after a build was accepted")
-        except ValueError:
-            pass
+        after_build = apply_move(built, "T smithing")
+        assert after_build["techs"]["S"] == ["smithing"]
+        assert after_build["gold"]["S"] == 40 - BUILD_COST - TECH_COST["smithing"]
         moved = apply_move(pos, "M B2 B3 1")
+        after_move = apply_move(moved, "T banking")
+        assert after_move["techs"]["S"] == ["banking"]
+        # A second research in the same turn is still refused.
         try:
-            apply_move(moved, "T smithing")
-            raise AssertionError("research after a move was accepted")
+            apply_move(after_move, "T smithing")
+            raise AssertionError("a second tech in one turn was accepted")
         except ValueError:
             pass
+        # The other side cannot research on our turn.
+        assert can_research(pos, "R", "smithing")[0] is False
 
     def test_smithing_flips_a_tie_to_a_round_win() -> None:
         # 5 + 4 vs 5 + 4 is a tie: the defender holds. Smithing's +1 wins it.
@@ -2088,7 +2086,7 @@ def selftest() -> int:
     check("town_growth_on_turn_three", test_town_growth_on_turn_three)
     check("town_growth_caps_at_four", test_town_growth_caps_at_four)
     check("research_cost_and_one_per_turn", test_research_cost_and_one_per_turn)
-    check("research_before_moving_or_building", test_research_before_moving_or_building)
+    check("research_any_time_in_turn", test_research_any_time_in_turn)
     check("smithing_flips_a_tie_to_a_round_win", test_smithing_flips_a_tie_to_a_round_win)
     check("fortification_flips_a_tie_to_a_hold", test_fortification_flips_a_tie_to_a_hold)
     check("tech_and_relic_bonuses_stack", test_tech_and_relic_bonuses_stack)

@@ -371,7 +371,7 @@
             <li><b>Combined assault:</b> friendly stacks next to the target can join the assault — their armies are summed with the main stack's every round. They stay put; only the main stack advances when the tile falls. Every stack that fights is spent for the turn.</li>
             <li><b>Treasures:</b> 3 or 4 plains tiles per board hold a treasure (2 or 3 in a v1.0 6×5 game), placed at least 2 spaces away from any capital or town and marked with a dashed gold border so you can fight over them. Move onto a treasure tile to claim it. A <b>gold cache</b> pays +10 gold and a <b>reinforcements</b> cache adds 3 armies to the claiming stack — both are gone once claimed. A <b>relic</b> stays on its tile and is randomly an attack or defense relic: +2 while you hold the tile. An attack relic adds +2 to your assault rolls when attacking from that tile; a defense relic adds +2 to your rolls when defending that tile. Lose the tile, lose the bonus — the tile's new owner holds the relic.</li>
             <li><b>Town growth:</b> at the start of every third turn (turns 3, 6, 9 …) every town on the board adds 1 militia, up to 4. Paper-playable: put one more token on each town. A town's militia fights before the owner's stack, so a grown town is a real obstacle — and a town you take keeps growing its militia back.</li>
-            <li><b>Tech tree (4 techs, flat — no prerequisites):</b> at the start of your turn, before any stack moves or any army is built, you may research <b>one</b> tech and pay its cost at once. Both sides can research. <b>Smithing</b> (10g) +1 to your assault rolls; <b>Fortification</b> (10g) +1 to your defense rolls; <b>Logistics</b> (15g) your stacks may move 2 tiles — a stack that moves 2 tiles cannot attack that turn; <b>Banking</b> (15g) each town you own pays +1 gold. A tech bonus adds to a relic bonus: a held attack relic and Smithing is +3 on that tile. Paper-playable: a small chart with a token on each tech you own.</li>
+            <li><b>Tech tree (4 techs, flat — no prerequisites):</b> at any point in your own turn, before you end it, you may research <b>one</b> tech and pay its cost at once — after moving or building is fine. Both sides can research. <b>Smithing</b> (10g) +1 to your assault rolls; <b>Fortification</b> (10g) +1 to your defense rolls; <b>Logistics</b> (15g) your stacks may move 2 tiles — a stack that moves 2 tiles cannot attack that turn; <b>Banking</b> (15g) each town you own pays +1 gold. A tech bonus adds to a relic bonus: a held attack relic and Smithing is +3 on that tile. Paper-playable: a small chart with a token on each tech you own.</li>
             <li><b>Income</b> lands at the end of your turn: capital 5, each town 4, every other tile you hold 2 — including tiles you've left empty. Held territory pays until someone takes it from you.</li>
           </ul>
         </details>
@@ -499,10 +499,11 @@ function randomLayout(shape) {
 }
 var SIDE_NAME = { nord: "Nordhold", ember: "Ember Court", neutral: "Neutral" };
 var ARMY_COST = 5;
-// v1.1 tech tree (task 0292b): flat, no prerequisites, four techs. At most one
-// research per turn, and only as your first action -- before any stack moves or
-// any army is built. Cost is paid at once and the effect is immediate. Every
-// effect is paper-playable: a token on a small chart plus arithmetic.
+// v1.1 tech tree (task 0292b; ordering relaxed by 0297): flat, no prerequisites,
+// four techs. At most one research per turn, at any point in your own turn before
+// you end it -- after moving or building is fine. Cost is paid at once and the
+// effect is immediate. Every effect is paper-playable: a token on a small chart
+// plus arithmetic.
 var TECHS = {
   smithing:      { cost: 10, name: "Smithing",      blurb: "+1 attack in assaults" },
   fortification: { cost: 10, name: "Fortification", blurb: "+1 defense when defending" },
@@ -832,28 +833,19 @@ function hasTech(side, tech) { return !!(S.techs && S.techs[side] && S.techs[sid
 function techsOf(side) {
   return (S.techs && S.techs[side]) ? S.techs[side].slice() : [];
 }
-// Research is the first action of a turn: nothing has moved and nothing has
-// been built yet. `immobile` marks both (a built army, or a stack that has
-// acted), and it is cleared for the incoming side at end of turn.
-function actedThisTurn(side) {
-  for (var id in S.tiles) {
-    var t = S.tiles[id];
-    if (t.owner === side && t.immobile > 0) return true;
-  }
-  return false;
-}
+// Research (0297): allowed at any point in your own turn, before you end it --
+// moving or building first no longer locks it out. Still at most one per turn,
+// still paid at once, still only on your own turn and never after the game ends.
 function canResearch(side, tech) {
   if (!S || S.winner || S.turn !== side) return false;
   if (!TECHS[tech] || hasTech(side, tech)) return false;
   if (S.researchedPly[side] === S.ply) return false;
-  if (actedThisTurn(side)) return false;
   return S.gold[side] >= TECHS[tech].cost;
 }
 function researchBlockedReason(side) {
   if (!S || S.winner) return "game over";
   if (S.turn !== side) return "not your turn";
   if (S.researchedPly[side] === S.ply) return "one tech per turn";
-  if (actedThisTurn(side)) return "research comes first, before moving or building";
   return "";
 }
 function doResearch(side, tech) {
@@ -1345,7 +1337,7 @@ function renderTech() {
       SIDE_NAME[side] + '</span>' +
       (btns || '<span class="why">all ' + TECH_ORDER.length + ' techs researched</span>') +
       (why ? '<span class="why">' + why + '</span>'
-        : (open.length ? '<span class="why">first action of the turn</span>' : '')) + '</div>';
+        : (open.length ? '<span class="why">any time in your turn</span>' : '')) + '</div>';
   }
   el.innerHTML = html;
   Array.prototype.forEach.call(el.querySelectorAll("button.techbtn"), function (b) {
@@ -1676,7 +1668,8 @@ function sleep(ms) { return new Promise(function (res) { setTimeout(res, ms); })
 
 function aiTakeTurn() {
   var side = "ember", foe = "nord";
-  // Research first (it must be the first action): prefer the tech that pays.
+  // Research first (still one per turn, now legal any time in the turn): prefer
+  // the tech that pays.
   ["banking", "logistics", "smithing", "fortification"].forEach(function (tech) {
     if (!S.winner && canResearch(side, tech) && S.tiles) doResearch(side, tech);
   });
@@ -1772,7 +1765,7 @@ function statePayload(side) {
     fog: S.fog ? { nord: S.fog.nord.slice(), ember: S.fog.ember.slice() } : null,
     board: tiles,
     legal: legalSummary(side),
-    rules: "Army costs 5 gold, built at your capital or a town you own. Stacks move 1 tile orthogonally per turn (2 with the Logistics tech; a stack that moves 2 tiles cannot attack). Combat is an assault fought in rounds: attacker rolls combined armies + 1d6 (+1 with the Smithing tech) vs defender armies + 1d6 (+1 defender on hills, +1 with the Fortification tech); higher total wins the round, ties to the defender; the loser loses 1 army plus 1 more per 3 points of margin, the winner loses none; rounds repeat until the defenders hit 0 or the attacker breaks off (an assault from a plan presses on while it outnumbers the defenders, then breaks off); a support stack joins the assault and is spent for the turn; a tile falls only at 0 defenders. Tech tree (flat, no prerequisites, at most one research per turn and only as your first action before moving or building, cost paid at once): smithing 10g (+1 your assault rounds), fortification 10g (+1 your defense rounds), logistics 15g (move 2 tiles), banking 15g (+1 gold per town you own at income). Tech bonuses add to relic bonuses. Treasures: 2-3 plains tiles at least 2 spaces from any capital or town carry a treasure field {kind: gold|armies|relic, bonus: attack|defense|null}; moving onto one claims it — gold pays +10 gold, armies adds 3 armies to the claiming stack, and both then clear the field; a relic keeps its field, its owner is the holder, and it gives +2 — an attack relic to assault rolls launched from that tile, a defense relic to rolls defending that tile. Income at end of your turn: capital 5, town 4, other tile 2; with Banking each town you own pays 5 instead of 4. Fog of war (v1.1): towns, treasures and barbarian camps start face-down and capitals, hills and plains are visible; a tile flips and stays revealed when a stack of yours stands on it or moves adjacent to it, and both capitals' neighbours start revealed. The board you are given shows '?' on tiles you have not revealed, and you must not plan on their contents. Barbarians (v1.1): three hidden camps hold 2 barbarian armies each; after each player's turn every revealed barbarian stack steps 1 tile toward the nearest player stack or town (ties to the lower tile name) and attacks it as the attacker under the assault rules if it lands there; barbarians never enter a capital; a camp whose stack is destroyed becomes an ordinary plain; barbarians that beat a town's militia occupy it and it pays no income until a stack destroys them. Win by occupying the enemy capital (" + capitalOf(other(side)) + "). Reply with JSON: {research:[tech], builds:[{tile,count}], moves:[{from,to,count,support?}]}."
+    rules: "Army costs 5 gold, built at your capital or a town you own. Stacks move 1 tile orthogonally per turn (2 with the Logistics tech; a stack that moves 2 tiles cannot attack). Combat is an assault fought in rounds: attacker rolls combined armies + 1d6 (+1 with the Smithing tech) vs defender armies + 1d6 (+1 defender on hills, +1 with the Fortification tech); higher total wins the round, ties to the defender; the loser loses 1 army plus 1 more per 3 points of margin, the winner loses none; rounds repeat until the defenders hit 0 or the attacker breaks off (an assault from a plan presses on while it outnumbers the defenders, then breaks off); a support stack joins the assault and is spent for the turn; a tile falls only at 0 defenders. Tech tree (flat, no prerequisites, at most one research per turn at any point in your turn before you end it — after moving or building is fine — cost paid at once): smithing 10g (+1 your assault rounds), fortification 10g (+1 your defense rounds), logistics 15g (move 2 tiles), banking 15g (+1 gold per town you own at income). Tech bonuses add to relic bonuses. Treasures: 2-3 plains tiles at least 2 spaces from any capital or town carry a treasure field {kind: gold|armies|relic, bonus: attack|defense|null}; moving onto one claims it — gold pays +10 gold, armies adds 3 armies to the claiming stack, and both then clear the field; a relic keeps its field, its owner is the holder, and it gives +2 — an attack relic to assault rolls launched from that tile, a defense relic to rolls defending that tile. Income at end of your turn: capital 5, town 4, other tile 2; with Banking each town you own pays 5 instead of 4. Fog of war (v1.1): towns, treasures and barbarian camps start face-down and capitals, hills and plains are visible; a tile flips and stays revealed when a stack of yours stands on it or moves adjacent to it, and both capitals' neighbours start revealed. The board you are given shows '?' on tiles you have not revealed, and you must not plan on their contents. Barbarians (v1.1): three hidden camps hold 2 barbarian armies each; after each player's turn every revealed barbarian stack steps 1 tile toward the nearest player stack or town (ties to the lower tile name) and attacks it as the attacker under the assault rules if it lands there; barbarians never enter a capital; a camp whose stack is destroyed becomes an ordinary plain; barbarians that beat a town's militia occupy it and it pays no income until a stack destroys them. Win by occupying the enemy capital (" + capitalOf(other(side)) + "). Reply with JSON: {research:[tech], builds:[{tile,count}], moves:[{from,to,count,support?}]}."
   };
 }
 function applyPlan(side, plan) {

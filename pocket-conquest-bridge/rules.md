@@ -87,9 +87,9 @@ town, and only one kind of hidden content per tile.
 
 ## Tech tree
 
-Four flat techs, no prerequisites. At most one research per turn, and only as
-your first action — before any stack moves or any army is built. Its cost is
-paid at once, and both sides may research.
+Four flat techs, no prerequisites. At most one research per turn, at any point
+during your own turn before you end it — after moving or building is fine. Its
+cost is paid at once, and both sides may research.
 
 | Tech | Cost | Effect |
 |---|---|---|
@@ -153,8 +153,8 @@ other ending.
 
 ## Turn order
 
-1. Research (optional, your first action only).
-2. Build at your capital or an owned town.
-3. Move stacks and fight assaults, in any order you like.
-4. End your turn: collect income, then revealed barbarian stacks move (fog and
+1. Do your turn's actions in any order: research (optional, at most one, any
+   time before you end the turn), build at your capital or an owned town, and
+   move stacks and fight assaults.
+2. End your turn: collect income, then revealed barbarian stacks move (fog and
    barbarians rules above), then the other side begins.

@@ -130,7 +130,12 @@ keep a token per tech beside your gold.
   militia the same way.
 - If barbarians wipe out a town's militia they **occupy** the town: it pays no
   income to anyone until a player stack destroys the occupying barbarians. Then
-  the town is normal again with 0 militia and regrows.
+  the town is normal again with 0 militia and regrows. An occupied town has 0
+  militia and never holds a stack, so the only thing defending it is the
+  barbarian stack itself.
+- Attacking an occupied town with a stack means fighting the barbarians that
+  hold it, and you take the town only if you destroy them. If your stack breaks
+  off, the barbarians keep the town.
 - Destroying a camp's stack **clears the camp**: the tile becomes an ordinary
   plain and can be claimed by walking in.
 - Barbarian stacks never build, never research, never take income, and never
@@ -143,8 +148,11 @@ turn.
 ## Town growth
 
 At the start of every third turn (turns 3, 6, 9, …) each town on the board gains
-1 militia, up to a maximum of 4 — owned or neutral. On paper: add a token or
-turn a die to show the militia.
+1 militia, up to a maximum of 4 — owned or neutral. A town occupied by
+barbarians does not grow: it comes back with 0 militia and starts growing only
+once a player stack has destroyed the occupying barbarians. On paper: add a
+token or turn a die to show the militia, and skip a town with a barbarian token
+on it.
 
 ## Winning
 

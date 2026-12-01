@@ -139,7 +139,8 @@ half lands on both S and R. The split by seat (`as-generated` vs `rotated`) is w
   baseline 55.5%, turtle 1.3%. Aggression pays a little; a pure defensive line cannot win a
   game whose only win condition is occupying the enemy capital.
 - **Stalemates are real but rare:** 68 of 960 (7.1%) hit the 60-turn bound, almost all of them
-  turtle-vs-turtle pairs. Wedged games: 0 — the fixed engine raised no exception in 960 matches.
+  turtle-vs-turtle pairs. 42 decisive games ran past turn 40, so a 60-turn cap costs nothing and
+  a 40-turn cap would turn those 42 into points decisions. Wedged games: 0 — the fixed engine raised no exception in 960 matches.
 - **Games are longer than the smoke test reported:** 23.5 turns on average (vs 15–16), with a
   long tail past turn 40.
 - **Ember +5 gold does not move the win rate** (S 45.6% → 45.2%): the handicap is inside the

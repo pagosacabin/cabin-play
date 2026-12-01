@@ -212,13 +212,13 @@ with sync_playwright() as p:
           and m.get_attribute("aria-pressed") in ("true", "false"))
 
     # geometry at phone width
-    boxes = page.evaluate("""() => Array.from(document.querySelectorAll('.splash-btn')).map(e => {
+    boxes = page.evaluate("""() => Array.from(document.querySelectorAll('.splash-btn, #muteBtn')).map(e => {
         var r = e.getBoundingClientRect();
         return { id: e.id, x: r.x, y: r.y, w: r.width, h: r.height,
                  hidden: e.classList.contains('hidden') };
       })""")
     visible = [b for b in boxes if not b["hidden"]]
-    check("every visible splash control is at least 44 px tall",
+    check("every visible splash control, the mute toggle included, is at least 44 px tall",
           all(b["h"] >= 44 for b in visible), str([(b["id"], round(b["h"], 1)) for b in visible]))
     overlap = []
     for i in range(len(visible)):

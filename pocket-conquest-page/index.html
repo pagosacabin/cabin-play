@@ -761,7 +761,9 @@
       .splash-foot .mute {
         font: inherit; font-size: .66rem; letter-spacing: .1em; text-transform: uppercase;
         color: inherit; background: transparent; border: 1px solid rgba(224, 196, 140, .35);
-        border-radius: 999px; padding: 4px 10px; min-height: 1.9rem; cursor: pointer;
+        /* A real touch target on a phone: the footer text can be small, the
+           control may not be (review finding 1, 0308). */
+        border-radius: 999px; padding: 8px 12px; min-height: 2.75rem; cursor: pointer;
       }
       .splash-foot .mute[aria-pressed="true"] { color: rgba(255, 200, 150, .95); border-color: rgba(255, 176, 96, .6); }
 

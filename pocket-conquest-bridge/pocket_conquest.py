@@ -959,7 +959,14 @@ def _grow_towns(position: dict) -> None:
         return
     for tile in position["grid"].values():
         town = tile.get("town")
-        if town is not None and town["militia"] < TOWN_GROWTH_MAX:
+        if town is None:
+            continue
+        # 0300: an occupied town does not grow (rules.md: it comes back with 0
+        # militia and regrows only once a player stack has cleared the
+        # barbarians). Growing it was how a town reached militia 3 while held.
+        if tile.get("barbarians", 0) > 0:
+            continue
+        if town["militia"] < TOWN_GROWTH_MAX:
             town["militia"] += 1
 
 
@@ -1074,14 +1081,25 @@ def apply_move(position: dict, move: str, rng: random.Random | None = None) -> d
 
     if _is_attack_target(dst, side):
         roller = rng if rng is not None else _deterministic_rng({"p": pos, "m": move})
-        is_militia = dst["town"] is not None and dst["town"]["militia"] > 0
-        is_barbs = not is_militia and dst.get("barbarians", 0) > 0
-        if is_militia:
-            def_armies = dst["town"]["militia"]
-        elif is_barbs:
-            def_armies = dst["barbarians"]
-        else:
-            def_armies = dst["armies"]
+        # 0300: a town can be held by militia AND a barbarian stack at once.
+        # The defenders are fought as an ordered list -- militia first, then the
+        # barbarians -- and the tile changes hands only when every group is
+        # cleared (rules.md: an occupied town yields no income until a player
+        # stack defeats the barbarians). Treating the pair as a single
+        # militia-only fight left an owned tile still carrying barbarians,
+        # which normalise_position rejects.
+        militia = dst["town"]["militia"] if dst["town"] is not None else 0
+        barbs = dst.get("barbarians", 0)
+        groups: list[tuple[str, int]] = []
+        if militia > 0:
+            # A town with militia is defended by its militia, as it always was;
+            # the stack standing on it is not a second defender.
+            groups.append(("militia", militia))
+        elif barbs == 0:
+            groups.append(("armies", dst["armies"]))
+        if barbs > 0:
+            groups.append(("barbs", barbs))
+        remaining = {kind: n for kind, n in groups}
         on_hill = dst["terrain"] == "hill"
 
         # An assault is fought in rounds: after each round the attacker keeps
@@ -1104,34 +1122,39 @@ def apply_move(position: dict, move: str, rng: random.Random | None = None) -> d
             if has_tech(pos, _other_side(side), "fortification")
             else 0
         )
-        captured = False
-        while True:
-            result = resolve_attack(
-                atk_armies,
-                def_armies,
-                on_hill,
-                roller.randint(1, 6),
-                roller.randint(1, 6),
-                support_armies=sup_armies,
-                attacker_relic_bonus=atk_relic,
-                defender_relic_bonus=def_relic,
-                attacker_tech_bonus=atk_tech,
-                defender_tech_bonus=def_tech,
-            )
-            if result["winner"] == "attacker":
-                def_armies = max(0, def_armies - result["defender_losses"])
-                if def_armies == 0:
-                    captured = True
-                    break
-            else:
-                losses = result["attacker_losses"]
-                main_loss = min(atk_armies, losses)
-                atk_armies -= main_loss
-                sup_armies = max(0, sup_armies - (losses - main_loss))
-                if atk_armies == 0 and sup_armies == 0:
-                    break
-            if atk_armies + sup_armies <= def_armies:
-                break  # stop rule: break off instead of grinding to the last army
+        captured = True
+        for kind in list(remaining):
+            def_armies = remaining[kind]
+            while True:
+                result = resolve_attack(
+                    atk_armies,
+                    def_armies,
+                    on_hill,
+                    roller.randint(1, 6),
+                    roller.randint(1, 6),
+                    support_armies=sup_armies,
+                    attacker_relic_bonus=atk_relic,
+                    defender_relic_bonus=def_relic,
+                    attacker_tech_bonus=atk_tech,
+                    defender_tech_bonus=def_tech,
+                )
+                if result["winner"] == "attacker":
+                    def_armies = max(0, def_armies - result["defender_losses"])
+                    if def_armies == 0:
+                        break
+                else:
+                    losses = result["attacker_losses"]
+                    main_loss = min(atk_armies, losses)
+                    atk_armies -= main_loss
+                    sup_armies = max(0, sup_armies - (losses - main_loss))
+                    if atk_armies == 0 and sup_armies == 0:
+                        break
+                if atk_armies + sup_armies <= def_armies:
+                    break  # stop rule: break off instead of grinding to the last army
+            remaining[kind] = def_armies
+            if def_armies:
+                captured = False
+                break  # this group held the tile: the assault is over
 
         # Apply the losers' losses to the starting tiles first.
         src["armies"] -= count - atk_armies
@@ -1141,14 +1164,25 @@ def apply_move(position: dict, move: str, rng: random.Random | None = None) -> d
             sup["armies"] -= sup_count - sup_armies
             sup["built_armies"] = min(sup.get("built_armies", 0), sup["armies"])
 
+        # What survived on the defending tile, group by group. A cleared camp
+        # becomes an ordinary plain; a militia town whose militia fell but whose
+        # barbarians still hold it stays ownerless with 0 militia.
+        if "militia" in remaining:
+            dst["town"]["militia"] = remaining["militia"]
+        if "barbs" in remaining:
+            dst["barbarians"] = remaining["barbs"]
+            if remaining["barbs"] == 0:
+                dst["camp"] = False  # a cleared camp becomes an ordinary plain
+        if "armies" in remaining:
+            dst["armies"] = remaining["armies"]
+        # A surviving built counter must not exceed the stack it belongs to:
+        # an assault that reduces the defenders without taking the tile would
+        # otherwise leave built_armies > armies, which normalisation rejects.
+        dst["built_armies"] = min(dst.get("built_armies", 0), dst["armies"])
+
         if captured:
             src["armies"] -= atk_armies
             src["built_armies"] = min(src.get("built_armies", 0), src["armies"])
-            if is_militia:
-                dst["town"]["militia"] = 0
-            if is_barbs:
-                dst["barbarians"] = 0
-                dst["camp"] = False  # a cleared camp becomes an ordinary plain
             if dst["terrain"] in ("town", "capital") and dst["owner"] != side:
                 if dst_name not in pos["captured_this_turn"]:
                     pos["captured_this_turn"].append(dst_name)
@@ -1158,19 +1192,16 @@ def apply_move(position: dict, move: str, rng: random.Random | None = None) -> d
             dst["armies"] = atk_armies
             dst["moved"] = True
             dst["built"] = False
+            # Nothing on a captured tile was built by its new owner this turn,
+            # so the counter must not carry the old owner's `built_armies`
+            # (which could exceed the incoming stack and fail normalisation).
+            dst["built_armies"] = 0
             # Moving onto the tile is what claims its treasure, and an assault
             # that takes it is a move onto it (a failed assault claims nothing).
             _claim_treasure(pos, side, dst)
             win = winner(pos)
             if win is not None:
                 pos["winner"] = win
-        else:
-            if is_militia:
-                dst["town"]["militia"] = def_armies
-            elif is_barbs:
-                dst["barbarians"] = def_armies
-            else:
-                dst["armies"] = def_armies
 
         # The assault is the stack's one action for the turn: moved whether it
         # wins and moves in, falls back, or is destroyed.
@@ -1317,9 +1348,10 @@ def _barbarians_attack(position: dict, src: str, dst: str, roller) -> None:
     if atk == 0:
         atk_tile["camp"] = False  # a wiped camp's stack is gone for good
     if is_militia:
+        # 0300: the surviving militia lives in town["militia"] only. Writing it
+        # into `armies` as well put armies on an ownerless tile, which
+        # normalise_position rejects ("Neutral militia town ... cannot have armies").
         def_tile["town"]["militia"] = defenders
-        if def_tile["owner"] == "neutral" or def_tile["owner"] is None:
-            def_tile["armies"] = defenders
     else:
         def_tile["armies"] = defenders
 

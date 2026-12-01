@@ -6,9 +6,6 @@
     <meta name="color-scheme" content="light dark" />
     <link rel="icon" href="data:," />
     <title>Pocket Conquest v1.1</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Marcellus&family=Source+Sans+3:wght@400;600;700&display=swap" rel="stylesheet" />
     <style>
       /* 0299 board-game flavour: parchment paper, ink, and a wooden
          table. Everything is drawn in CSS and inline SVG — the page stays a
@@ -508,24 +505,458 @@
         .lid h1 { font-size: 1.8rem; }
         .wrap { padding: 8px 10px 32px; }
       }
+
+      /* ==================================================================
+         0308 — the personality pass. Faction identity (steel-and-ice
+         Nordhold vs fire-and-black Ember Court, weathered brown
+         barbarians), a modern printed-board frame, the title screen, and
+         the capital-fall moment. Still one self-contained file: CSS,
+         inline SVG and WebAudio only.
+         ================================================================== */
+      :root {
+        --steel: #8fa6bf;
+        --steel-hi: #eaf2fb;
+        --ice: #cfe3f5;
+        --nord-deep: #16314f;
+        --ember-glow: #ff8a45;
+        --ember-deep: #140b09;
+        --ember-ink: #f7e3d4;
+        --barb-brown: #7d5f3f;
+        --barb-deep: #3d2b19;
+        --frame-gilt: #c8a45a;
+        --frame-dark: #1b1913;
+        --sigil-ink: #f6ecd8;
+        --gold-hi: #e8c37a;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --steel: #9db4cd;
+          --steel-hi: #24313f;
+          --ice: #2a3d52;
+          --nord-deep: #0e1c2b;
+          --barb-brown: #8a6a48;
+          --barb-deep: #2a1d10;
+          --frame-gilt: #b8913f;
+          --frame-dark: #0d0c09;
+        }
+      }
+
+      /* ---- Faction panels: two courts, not two tints of one panel ---- */
+      .side { border-radius: 10px; padding: 9px 11px 10px; }
+      .side::after { border-radius: 7px; }
+      .side .fhead { display: flex; align-items: center; gap: 7px; }
+      .side .fhead .crest { flex: none; line-height: 0; }
+      .side .fhead .crest svg { width: 24px; height: 24px; display: block; }
+      .side .capname {
+        font-size: .68rem; letter-spacing: .12em; text-transform: uppercase;
+        font-weight: 700; opacity: .78; margin: 1px 0 5px;
+      }
+      .side.nord {
+        background:
+          linear-gradient(168deg, rgba(255, 255, 255, .55), transparent 46%),
+          linear-gradient(160deg, var(--steel-hi), var(--ice) 55%, #b6c9da);
+        border-color: #7e93aa; border-top: 3px solid var(--nord);
+        box-shadow: inset 0 1px 0 #fff, inset 0 0 0 1px rgba(120, 148, 178, .45), 0 3px 9px rgba(28, 44, 64, .22);
+      }
+      .side.nord .fhead h2, .side.nord .capname { color: var(--nord-deep); }
+      .side.nord .nums { color: #3c556f; }
+      .side.nord .nums b { color: #12283d; }
+      .side.ember {
+        background:
+          radial-gradient(ellipse at 50% 118%, rgba(255, 122, 51, .45), transparent 62%),
+          linear-gradient(165deg, #3d1512, #25100d 58%, var(--ember-deep));
+        border-color: #6d2a1c; border-top: 3px solid var(--ember-glow);
+        box-shadow: inset 0 1px 0 rgba(255, 190, 150, .25), inset 0 0 0 1px rgba(201, 122, 60, .45), 0 3px 9px rgba(20, 8, 4, .45);
+        color: var(--ember-ink);
+      }
+      .side.ember::after { border-color: rgba(224, 160, 90, .4); }
+      .side.ember .fhead h2 { color: #ffc79a; }
+      .side.ember .capname { color: #e0a878; }
+      .side.ember .nums { color: #e8c8b4; }
+      .side.ember .nums b { color: #fff3e8; }
+      .side.ember .crest { color: var(--ember-glow); }
+      .side.nord .crest { color: var(--nord-deep); }
+      .side.active { outline: 2px solid var(--gold); outline-offset: 1px; }
+      .side.ember.active { outline-color: var(--ember-glow); }
+      .side.nord.active { outline-color: var(--nord); }
+      .banner-emblem { display: inline-block; vertical-align: -5px; margin-right: 6px; line-height: 0; }
+      .banner-emblem svg { width: 20px; height: 20px; }
+
+      /* ---- The board: a printed board-game table ---- */
+      .board-frame {
+        position: relative;
+        background:
+          radial-gradient(ellipse at 50% 0%, rgba(255, 226, 174, .10), transparent 62%),
+          repeating-linear-gradient(93deg, rgba(0, 0, 0, .13) 0 2px, transparent 2px 15px),
+          repeating-linear-gradient(87deg, rgba(255, 240, 200, .04) 0 1px, transparent 1px 11px),
+          linear-gradient(150deg, #3b3226, var(--frame-dark) 46%, #2e271e);
+        border: 2px solid var(--frame-gilt);
+        border-radius: 6px; padding: 15px 13px;
+        box-shadow:
+          inset 0 0 0 1px rgba(255, 236, 196, .30),
+          inset 0 0 0 7px rgba(10, 9, 7, .55),
+          0 12px 26px rgba(24, 14, 4, .42);
+      }
+      .board-ornament { position: absolute; inset: 0; pointer-events: none; z-index: 0; }
+      .board-ornament svg { position: absolute; display: block; }
+      .board-ornament .rose { left: 50%; top: 50%; width: 132%; height: 132%; transform: translate(-50%, -50%); opacity: .16; }
+      .board-ornament .corner { width: 34px; height: 34px; color: var(--frame-gilt); opacity: .9; }
+      .board-ornament .c1 { left: 3px; top: 3px; }
+      .board-ornament .c2 { right: 3px; top: 3px; transform: scaleX(-1); }
+      .board-ornament .c3 { left: 3px; bottom: 3px; transform: scaleY(-1); }
+      .board-ornament .c4 { right: 3px; bottom: 3px; transform: scale(-1, -1); }
+      .board-frame .colheads, .board-frame .board, .board-frame .legend { position: relative; z-index: 1; }
+      .colheads span { color: var(--frame-gilt); font-family: "Marcellus", Georgia, serif; letter-spacing: .16em; }
+      .board { background: rgba(8, 7, 5, .42); border-radius: 4px; padding: 5px; box-shadow: inset 0 0 10px rgba(0, 0, 0, .55); }
+
+      /* ---- Terrain: painterly, darker and richer than the paper table ---- */
+      .tile {
+        border-radius: 3px; border: 1px solid rgba(24, 18, 10, .55);
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, .30), inset 0 -3px 6px rgba(30, 20, 8, .22), 0 1px 2px rgba(0, 0, 0, .35);
+      }
+      .tile.plains {
+        background-image:
+          repeating-linear-gradient(112deg, rgba(72, 92, 38, .16) 0 1px, transparent 1px 7px),
+          repeating-linear-gradient(68deg, rgba(72, 92, 38, .10) 0 1px, transparent 1px 10px),
+          radial-gradient(ellipse at 32% 12%, rgba(255, 255, 224, .50), transparent 58%),
+          linear-gradient(160deg, rgba(255, 255, 240, .18), rgba(60, 74, 34, .20));
+      }
+      .tile.hills {
+        background-image:
+          repeating-radial-gradient(ellipse 92% 62% at 50% 116%, rgba(52, 66, 26, .36) 0 2px, transparent 3px 10px),
+          radial-gradient(ellipse at 68% 34%, rgba(255, 250, 220, .34), transparent 60%),
+          linear-gradient(160deg, rgba(255, 255, 235, .30), rgba(60, 74, 34, .18));
+      }
+      .tile.town {
+        background-image:
+          repeating-linear-gradient(45deg, rgba(140, 96, 40, .18) 0 3px, transparent 3px 8px),
+          radial-gradient(circle at 50% 104%, rgba(255, 246, 214, .62), transparent 60%),
+          linear-gradient(180deg, rgba(255, 250, 230, .22), rgba(120, 86, 40, .14));
+      }
+      .tile.cap-nord, .tile.cap-ember {
+        background-image:
+          repeating-conic-gradient(from 0deg at 50% 46%, rgba(255, 255, 255, .20) 0 11deg, transparent 11deg 22deg),
+          radial-gradient(ellipse at 50% 20%, rgba(255, 255, 255, .42), transparent 62%),
+          linear-gradient(180deg, rgba(255, 255, 255, .26), rgba(40, 34, 20, .10));
+      }
+      .tile.cap-ember {
+        background-image:
+          repeating-conic-gradient(from 0deg at 50% 46%, rgba(255, 190, 120, .22) 0 11deg, transparent 11deg 22deg),
+          radial-gradient(ellipse at 50% 26%, rgba(255, 148, 74, .40), transparent 64%),
+          linear-gradient(180deg, rgba(120, 44, 22, .30), rgba(30, 12, 8, .18));
+      }
+      .tile .sigil {
+        position: absolute; right: 3px; bottom: 2px; line-height: 0; opacity: .55;
+        color: var(--nord-deep); pointer-events: none;
+      }
+      .tile.cap-ember .sigil { color: #3a1109; opacity: .6; }
+      .tile .sigil svg { width: 15px; height: 15px; }
+      /* Ownership: a gilt-edged court colour, and a hairline of the court's
+         own material around the tile so the board reads at a glance. */
+      .tile.owned-nord { box-shadow: inset 0 0 0 2px var(--nord), inset 0 0 8px rgba(94, 150, 214, .35), 0 1px 2px rgba(0, 0, 0, .3); }
+      .tile.owned-ember { box-shadow: inset 0 0 0 2px var(--ember), inset 0 0 8px rgba(226, 108, 62, .40), 0 1px 2px rgba(0, 0, 0, .3); }
+      .tile .armies.nord {
+        background: linear-gradient(160deg, #7ea7d8, var(--nord) 62%, #1d4479);
+        border-color: #12283d; color: #f4f9ff;
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, .55), 0 1px 3px rgba(0, 0, 0, .4);
+      }
+      .tile .armies.ember {
+        background: linear-gradient(160deg, #ffb070, #d2522a 55%, #8c2b1b);
+        border-color: #3d1108; color: #fff5ea;
+        box-shadow: inset 0 1px 0 rgba(255, 226, 196, .6), 0 0 7px rgba(255, 122, 51, .55), 0 1px 3px rgba(0, 0, 0, .4);
+      }
+      .tile .armies.neutral { background: linear-gradient(160deg, #9d8467, var(--barb-brown) 60%, var(--barb-deep)); border-color: #2b1d10; }
+      .tile .barb, .tile .barb.camp {
+        background: linear-gradient(160deg, var(--barb-brown), var(--barb-deep));
+        border-color: #241708; color: #f6ead8; border-style: solid;
+      }
+      .tile .barb.camp { border-style: dashed; border-color: #d8c1a2; }
+      .tile .militia { background: linear-gradient(180deg, #fdf6e6, #e6d3ae); border-color: #a9855a; }
+
+      /* ---- Title screen (the splash) ---- */
+      .splash {
+        position: relative; overflow: hidden; border-radius: 14px;
+        min-height: min(72vh, 640px); margin: 10px 0 0;
+        border: 1px solid #2a2117;
+        box-shadow: 0 14px 34px rgba(20, 12, 4, .40), inset 0 0 0 1px rgba(255, 234, 190, .14);
+        background: #0b0c10;
+        isolation: isolate;
+      }
+      .splash-art { position: absolute; inset: 0; z-index: 0; }
+      .splash-art svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+      .splash-art::after {
+        /* a readable foot for the menu over the art */
+        content: ""; position: absolute; inset: 0;
+        background: linear-gradient(180deg, rgba(6, 8, 14, .10) 0%, rgba(6, 8, 14, .30) 42%, rgba(6, 8, 14, .82) 78%, rgba(6, 8, 14, .94) 100%);
+      }
+      .splash-embers, .splash-frost { position: absolute; inset: 0; z-index: 1; pointer-events: none; }
+      .splash-embers {
+        background-image:
+          radial-gradient(1.6px 1.6px at 72% 58%, rgba(255, 170, 80, .95), transparent 100%),
+          radial-gradient(1.2px 1.2px at 81% 44%, rgba(255, 208, 140, .85), transparent 100%),
+          radial-gradient(1.8px 1.8px at 63% 70%, rgba(255, 140, 60, .75), transparent 100%),
+          radial-gradient(1.1px 1.1px at 88% 66%, rgba(255, 190, 120, .8), transparent 100%);
+        animation: ember-drift 7s ease-in-out infinite alternate;
+      }
+      .splash-frost {
+        background-image:
+          radial-gradient(1.4px 1.4px at 22% 40%, rgba(214, 236, 255, .85), transparent 100%),
+          radial-gradient(1px 1px at 32% 62%, rgba(190, 220, 250, .7), transparent 100%),
+          radial-gradient(1.6px 1.6px at 14% 66%, rgba(226, 240, 255, .75), transparent 100%);
+        animation: frost-drift 9s ease-in-out infinite alternate;
+      }
+      @keyframes ember-drift { from { transform: translateY(4px); opacity: .65; } to { transform: translateY(-8px); opacity: 1; } }
+      @keyframes frost-drift { from { transform: translateY(-5px); opacity: .7; } to { transform: translateY(6px); opacity: 1; } }
+      .splash-ui {
+        position: relative; z-index: 2; display: flex; flex-direction: column;
+        min-height: min(72vh, 640px); padding: 20px 18px 16px;
+        color: var(--sigil-ink); text-align: center;
+      }
+      .splash-crest { margin: 2px auto 0; line-height: 0; color: var(--gold-hi); filter: drop-shadow(0 3px 6px rgba(0, 0, 0, .55)); }
+      .splash-crest svg { width: 54px; height: 40px; }
+      .splash-studio {
+        margin: 6px 0 0; font-size: .66rem; letter-spacing: .34em; text-transform: uppercase;
+        color: rgba(240, 226, 200, .78); font-weight: 600;
+      }
+      .splash-title {
+        font-family: "Marcellus", Georgia, serif; font-weight: 400;
+        margin: 6px 0 0; font-size: clamp(1.9rem, 8.6vw, 2.9rem); line-height: 1.02;
+        letter-spacing: .09em; text-transform: uppercase;
+        color: #fdf6e6; text-shadow: 0 2px 0 rgba(0, 0, 0, .55), 0 0 26px rgba(255, 176, 96, .35);
+      }
+      .splash-tagline {
+        margin: 7px 0 0; font-family: "Marcellus", Georgia, serif; font-style: italic;
+        font-size: clamp(.86rem, 3.4vw, 1.02rem); letter-spacing: .06em;
+        color: rgba(246, 232, 208, .92);
+      }
+      .splash-banners { position: absolute; left: 0; right: 0; top: 44%; pointer-events: none; }
+      .splash-banner { position: absolute; top: 0; width: 46px; line-height: 0; filter: drop-shadow(0 6px 10px rgba(0, 0, 0, .55)); }
+      .splash-banner.left { left: 6px; color: #9fc4ea; }
+      .splash-banner.right { right: 6px; color: #ff9a5c; }
+      .splash-banner svg { width: 100%; height: auto; }
+      .splash-menu { margin: auto auto 0; width: 100%; max-width: 300px; display: grid; gap: 8px; }
+      .splash-btn {
+        font: inherit; font-weight: 700; letter-spacing: .12em; text-transform: uppercase;
+        font-size: .9rem; padding: 13px 14px; min-height: 3rem; cursor: pointer;
+        color: #f7edda; background: rgba(18, 20, 26, .58);
+        border: 1px solid rgba(224, 196, 140, .42); border-radius: 3px;
+        backdrop-filter: blur(2px);
+        box-shadow: inset 0 1px 0 rgba(255, 240, 210, .12), 0 2px 10px rgba(0, 0, 0, .35);
+        transition: background .12s ease, border-color .12s ease, transform .08s ease;
+      }
+      .splash-btn:active { transform: translateY(1px); }
+      .splash-btn:hover { border-color: rgba(238, 214, 162, .78); background: rgba(30, 32, 40, .72); }
+      .splash-btn.primary {
+        background: linear-gradient(180deg, rgba(196, 152, 78, .96), rgba(146, 104, 44, .96));
+        border-color: #e8cd92; color: #1c130a;
+        text-shadow: 0 1px 0 rgba(255, 246, 224, .45);
+        box-shadow: inset 0 1px 0 rgba(255, 248, 226, .65), 0 3px 12px rgba(0, 0, 0, .45);
+      }
+      .splash-btn.primary:hover { background: linear-gradient(180deg, #d8ac60, #a2752f); }
+      .splash-foot {
+        display: flex; align-items: center; justify-content: center; gap: 12px;
+        margin: 12px 0 0; font-size: .66rem; letter-spacing: .08em;
+        color: rgba(236, 222, 198, .68); flex-wrap: wrap;
+      }
+      .splash-foot .mute {
+        font: inherit; font-size: .66rem; letter-spacing: .1em; text-transform: uppercase;
+        color: inherit; background: transparent; border: 1px solid rgba(224, 196, 140, .35);
+        border-radius: 999px; padding: 4px 10px; min-height: 1.9rem; cursor: pointer;
+      }
+      .splash-foot .mute[aria-pressed="true"] { color: rgba(255, 200, 150, .95); border-color: rgba(255, 176, 96, .6); }
+
+      /* ---- The capital-fall moment ---- */
+      .fall { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; pointer-events: none; }
+      .fall.hidden { display: none; }
+      .fall-backdrop {
+        position: absolute; inset: 0;
+        background:
+          radial-gradient(circle at 50% 46%, var(--fall-glow, rgba(255, 150, 70, .35)), transparent 62%);
+        opacity: 1; transition: opacity .8s ease;
+      }
+      .fall.won { --fall-glow: rgba(126, 170, 224, .42); --fall-edge: #cfe3f5; --fall-ink: #f2f8ff; }
+      .fall.lost { --fall-glow: rgba(226, 90, 44, .45); --fall-edge: #ff9a5c; --fall-ink: #ffeee2; }
+      .fall.side-nord.won, .fall.side-nord.lost { --fall-glow: rgba(126, 170, 224, .40); }
+      .fall.side-ember { --fall-glow: rgba(255, 122, 51, .42); }
+      .fallcard {
+        position: relative; pointer-events: auto; text-align: center;
+        width: min(92vw, 420px); padding: 22px 20px 18px;
+        border-radius: 4px; border: 1px solid rgba(240, 214, 164, .55);
+        background: linear-gradient(180deg, rgba(14, 14, 18, .93), rgba(8, 8, 11, .97));
+        color: var(--fall-ink, #f7ecd8);
+        box-shadow: 0 24px 60px rgba(0, 0, 0, .65), inset 0 0 0 1px rgba(255, 236, 196, .16);
+        animation: fall-card-in .55s cubic-bezier(.16, .84, .32, 1) both;
+        transition: transform .55s ease, opacity .55s ease, padding .55s ease;
+      }
+      .fallcard::before, .fallcard::after {
+        content: ""; position: absolute; left: 8px; right: 8px; height: 1px;
+        background: linear-gradient(90deg, transparent, rgba(232, 200, 140, .7), transparent);
+      }
+      .fallcard::before { top: 6px; }
+      .fallcard::after { bottom: 6px; }
+      .fall-seal { line-height: 0; margin: 0 auto 8px; color: var(--fall-edge, #ffb27a); animation: fall-seal .9s ease-out both; }
+      .fall-seal svg { width: 46px; height: 46px; filter: drop-shadow(0 0 10px var(--fall-glow, rgba(255, 150, 70, .6))); }
+      .fall-kicker { margin: 0; font-size: .64rem; letter-spacing: .34em; text-transform: uppercase; color: rgba(238, 220, 190, .72); }
+      .fall-title {
+        font-family: "Marcellus", Georgia, serif; font-weight: 400;
+        margin: 6px 0 0; font-size: clamp(1.18rem, 5.4vw, 1.62rem); line-height: 1.14;
+        letter-spacing: .06em; color: var(--fall-ink, #fff6e6);
+        animation: fall-title .9s ease-out both;
+      }
+      .fall-victor {
+        margin: 9px 0 0; font-family: "Marcellus", Georgia, serif; font-style: italic;
+        font-size: .96rem; color: var(--fall-edge, #ffc79a);
+      }
+      .fall-dismiss {
+        margin-top: 14px; width: 100%;
+        background: transparent; color: inherit; border: 1px solid rgba(232, 200, 140, .55);
+        letter-spacing: .12em; text-transform: uppercase; font-size: .72rem;
+      }
+      .fall.settled .fall-backdrop { opacity: 0; }
+      .fall.settled { align-items: flex-end; }
+      .fall.settled .fallcard {
+        transform: translateY(6px) scale(.82); opacity: .96; padding: 10px 14px 8px;
+        width: min(92vw, 380px); margin-bottom: 12px;
+      }
+      .fall.settled .fall-seal, .fall.settled .fall-kicker, .fall.settled .fall-victor { display: none; }
+      .fall.settled .fall-title { font-size: .92rem; animation: none; }
+      .fall.settled .fall-dismiss { margin-top: 8px; font-size: .66rem; padding: 6px; min-height: 2rem; }
+      @keyframes fall-card-in { from { opacity: 0; transform: translateY(14px) scale(.94); } to { opacity: 1; transform: none; } }
+      @keyframes fall-seal { 0% { opacity: 0; transform: scale(.4); } 60% { opacity: 1; transform: scale(1.14); } 100% { transform: none; } }
+      @keyframes fall-title { 0% { opacity: 0; letter-spacing: .30em; } 100% { opacity: 1; letter-spacing: .06em; } }
+      @media (prefers-reduced-motion: reduce) {
+        .fallcard, .fall-seal, .fall-title, .splash-embers, .splash-frost { animation: none; }
+      }
+      /* The fallen capital tile flares in the victor's colours for a beat. */
+      .tile.fallflare { animation: fall-flare 2.4s ease-out both; z-index: 3; }
+      @keyframes fall-flare {
+        0% { box-shadow: inset 0 0 0 3px var(--gold-hi), 0 0 0 rgba(255, 214, 140, 0); }
+        25% { box-shadow: inset 0 0 0 3px #fff4d8, 0 0 26px 10px rgba(255, 206, 130, .85); }
+        100% { box-shadow: inset 0 0 0 2px var(--gold-hi), 0 0 0 rgba(255, 214, 140, 0); }
+      }
+      @media (prefers-reduced-motion: reduce) { .tile.fallflare { animation: none; } }
     </style>
   </head>
   <body>
     <div class="wrap">
 
-      <!-- ================= Intro: the box lid ================= -->
+      <!-- ================= Intro: the title screen ================= -->
       <section class="screen" id="screen-intro">
-        <div class="lid">
-          <p class="lid-kicker">A board game for two</p>
-          <h1>Pocket Conquest<span class="crest" aria-hidden="true">&#9819;</span></h1>
-          <p class="sub">Nordhold vs the Ember Court on a 7&times;7 field. Take Emberhold to win &mdash; lose Nordhold and it's over.</p>
-          <p class="verline"><b>v1.1</b> &mdash; 7&times;7 field &middot; four towns with militia growth &middot; 3&ndash;4 treasures &middot; a 4-tech tree &middot; fog of war and barbarian camps</p>
-          <p class="lid-pitch">Two capitals, four towns, seven hills, and a field of hidden camps. Build armies, march, and storm the enemy capital &mdash; against the computer, against Juno across the wire, or against a friend on the next phone.</p>
-          <div class="lid-actions">
-            <button class="btn primary big" id="introPlayBtn">Play</button>
-            <button class="btn big hidden" id="introContinueBtn">Continue your game</button>
+        <div class="splash" id="splash">
+          <!-- Layer 0: the artwork. Decorative only — every control lives in
+               .splash-ui above it, so nothing is baked into the picture. -->
+          <div class="splash-art" aria-hidden="true">
+            <svg viewBox="0 0 400 640" preserveAspectRatio="xMidYMid slice" focusable="false">
+              <defs>
+                <linearGradient id="skyL" x1="0" y1="0" x2="0.7" y2="1">
+                  <stop offset="0" stop-color="#070e18" />
+                  <stop offset="55%" stop-color="#0e2134" />
+                  <stop offset="100%" stop-color="#1c344b" />
+                </linearGradient>
+                <linearGradient id="skyR" x1="1" y1="0" x2="0.3" y2="1">
+                  <stop offset="0" stop-color="#160704" />
+                  <stop offset="55%" stop-color="#2b0f08" />
+                  <stop offset="100%" stop-color="#4a1508" />
+                </linearGradient>
+                <radialGradient id="moonGlow">
+                  <stop offset="0" stop-color="#eaf4ff" stop-opacity=".95" />
+                  <stop offset="100%" stop-color="#eaf4ff" stop-opacity="0" />
+                </radialGradient>
+                <radialGradient id="emberHaze">
+                  <stop offset="0" stop-color="#ff7a33" stop-opacity=".55" />
+                  <stop offset="100%" stop-color="#ff7a33" stop-opacity="0" />
+                </radialGradient>
+                <linearGradient id="frostRidge" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0" stop-color="#22415c" />
+                  <stop offset="100%" stop-color="#0a1622" />
+                </linearGradient>
+                <linearGradient id="emberRidge" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0" stop-color="#5a1a0b" />
+                  <stop offset="100%" stop-color="#160704" />
+                </linearGradient>
+                <linearGradient id="towerN" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0" stop-color="#a8c8e8" />
+                  <stop offset="100%" stop-color="#14304d" />
+                </linearGradient>
+                <linearGradient id="towerE" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0" stop-color="#ffa165" />
+                  <stop offset="100%" stop-color="#37100a" />
+                </linearGradient>
+                <linearGradient id="valleyFloor" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0" stop-color="#141a1e" />
+                  <stop offset="100%" stop-color="#05070a" />
+                </linearGradient>
+              </defs>
+              <rect width="200" height="640" fill="url(#skyL)" />
+              <rect x="200" width="200" height="640" fill="url(#skyR)" />
+              <circle cx="86" cy="104" r="92" fill="url(#moonGlow)" />
+              <circle cx="86" cy="104" r="24" fill="#e7f2ff" opacity=".85" />
+              <ellipse cx="336" cy="452" rx="156" ry="132" fill="url(#emberHaze)" />
+              <path d="M0 322 L36 262 L74 300 L118 232 L164 300 L200 268 L200 640 L0 640 Z" fill="url(#frostRidge)" opacity=".95" />
+              <path d="M400 318 L360 250 L318 296 L272 230 L226 298 L200 264 L200 640 L400 640 Z" fill="url(#emberRidge)" opacity=".95" />
+              <!-- Nordhold: the frost tower, west -->
+              <g>
+                <path d="M92 306 L92 190 L100 172 L108 190 L108 306 Z" fill="url(#towerN)" />
+                <path d="M84 306 L116 306 L121 330 L79 330 Z" fill="#122c46" />
+                <path d="M84 174 L92 158 L100 174 Z" fill="#cfe3f5" opacity=".9" />
+                <path d="M100 158 L100 118" stroke="#cfe3f5" stroke-width="2" />
+                <path d="M100 118 L128 128 L100 138 Z" fill="#8fb6dd" />
+                <rect x="96" y="210" width="9" height="15" fill="#eaf6ff" opacity=".85" />
+                <rect x="96" y="244" width="9" height="15" fill="#eaf6ff" opacity=".55" />
+                <rect x="96" y="278" width="9" height="15" fill="#eaf6ff" opacity=".35" />
+              </g>
+              <!-- Ember Court: the fire tower, east -->
+              <g>
+                <path d="M292 306 L292 190 L300 172 L308 190 L308 306 Z" fill="url(#towerE)" />
+                <path d="M284 306 L316 306 L321 330 L279 330 Z" fill="#2a0c06" />
+                <path d="M284 174 L292 158 L300 174 Z" fill="#ffb27a" opacity=".9" />
+                <path d="M300 158 L300 118" stroke="#ffb27a" stroke-width="2" />
+                <path d="M300 118 L328 128 L300 138 Z" fill="#e0561f" />
+                <rect x="296" y="210" width="9" height="15" fill="#ffe6cf" opacity=".9" />
+                <rect x="296" y="244" width="9" height="15" fill="#ffbe8c" opacity=".6" />
+                <rect x="296" y="278" width="9" height="15" fill="#ff9a5c" opacity=".4" />
+                <path d="M300 172 q-10 -22 2 -34 q4 14 8 2 q8 18 -2 32 Z" fill="#ff8a45" opacity=".85" />
+              </g>
+              <path d="M0 470 Q100 448 200 468 T400 456 L400 640 L0 640 Z" fill="url(#valleyFloor)" />
+              <path d="M200 640 L186 468 L214 468 Z" fill="#2b2519" opacity=".85" />
+              <path d="M0 512 Q120 496 200 512 T400 500" stroke="#2f3a33" stroke-width="1.5" fill="none" opacity=".6" />
+            </svg>
+            <div class="splash-frost"></div>
+            <div class="splash-embers"></div>
           </div>
-          <p class="lid-foot">Dice, tokens, arithmetic &mdash; the same rules work on paper.</p>
+
+          <!-- Layer 1: the interface. Real controls, never part of the art. -->
+          <div class="splash-ui">
+            <div class="splash-crest" aria-hidden="true">
+              <svg viewBox="0 0 54 40" focusable="false">
+                <path d="M6 30 L6 12 L16 20 L27 6 L38 20 L48 12 L48 30 Z" fill="currentColor" opacity=".92" />
+                <rect x="6" y="30" width="42" height="5" rx="1.4" fill="currentColor" opacity=".92" />
+                <circle cx="27" cy="4" r="2.6" fill="currentColor" />
+                <circle cx="6" cy="10" r="2" fill="currentColor" />
+                <circle cx="48" cy="10" r="2" fill="currentColor" />
+              </svg>
+            </div>
+            <p class="splash-studio">Nordtronics Presents</p>
+            <h1 class="splash-title">Pocket Conquest</h1>
+            <p class="splash-tagline">Two kingdoms. One crown.</p>
+
+            <div class="splash-banners" aria-hidden="true">
+              <span class="splash-banner left" data-emblem="wolf" data-banner="1"></span>
+              <span class="splash-banner right" data-emblem="phoenix" data-banner="1"></span>
+            </div>
+
+            <nav class="splash-menu" aria-label="Title screen">
+              <button type="button" class="splash-btn primary" id="introPlayBtn">New Game</button>
+              <button type="button" class="splash-btn hidden" id="introContinueBtn">Continue</button>
+              <button type="button" class="splash-btn" id="introSettingsBtn">Settings</button>
+              <button type="button" class="splash-btn" id="introDocsBtn">How to Play</button>
+            </nav>
+
+            <div class="splash-foot">
+              <button type="button" class="mute" id="muteBtn" aria-pressed="false">Sound on</button>
+              <span>v1.1 &middot; dice, tokens, arithmetic</span>
+            </div>
+          </div>
         </div>
       </section>
 
@@ -636,7 +1067,7 @@
           <h2>The board</h2>
           <p>A 7&times;7 grid, columns A&ndash;G and rows 1&ndash;7, 49 tiles. Every tile is orthogonal to its neighbours &mdash; no diagonals. A v1.0 share code still loads its 6&times;5 board unchanged.</p>
           <ul>
-            <li><b>Capitals</b> &mdash; Nordhold and Emberhold. One starts in rows 1&ndash;2, the other in rows 6&ndash;7, at least five Manhattan steps apart and never on a hill. A capital pays 5 gold, and holding the enemy capital wins the game at once.</li>
+            <li><b>Capitals</b> &mdash; Frosthold (Nordhold's seat) and Emberhold (the Ember Court's). One starts in rows 1&ndash;2, the other in rows 6&ndash;7, at least five Manhattan steps apart and never on a hill. A capital pays 5 gold, and holding the enemy capital wins the game at once.</li>
             <li><b>Hills</b> &mdash; seven fixed hills (B1, C2, D4, F1, A5, D6, G3 on the fixed board). They are passable; a defender on a hill adds +1 to every assault round.</li>
             <li><b>Towns</b> &mdash; Northford (militia 1), Crossroads (militia 2), Southmere (militia 1), Millbrook (militia 1). A town pays 4 gold to its owner, and its militia defends before any stack does.</li>
             <li><b>Plains</b> &mdash; everything else: 2 gold.</li>
@@ -734,6 +1165,27 @@
         <div class="techbar" id="techBar"></div>
 
         <div class="board-frame">
+          <div class="board-ornament" aria-hidden="true">
+            <svg class="rose" viewBox="0 0 200 200" focusable="false">
+              <g fill="none" stroke="#e8d3a4" stroke-width=".6">
+                <circle cx="100" cy="100" r="94" />
+                <circle cx="100" cy="100" r="72" stroke-dasharray="2 6" />
+                <circle cx="100" cy="100" r="30" />
+                <path d="M100 6 L100 194 M6 100 L194 100" />
+                <path d="M100 34 L114 100 L100 166 L86 100 Z" />
+                <path d="M34 100 L100 86 L166 100 L100 114 Z" />
+                <path d="M53 53 L100 100 L147 147 M147 53 L100 100 L53 147" stroke-dasharray="3 5" />
+              </g>
+              <g fill="#e8d3a4">
+                <circle cx="100" cy="100" r="3.4" />
+                <path d="M100 18 l5 12 -5 -4 -5 4 Z" />
+              </g>
+            </svg>
+            <svg class="corner c1" viewBox="0 0 34 34" focusable="false"><path d="M2 32 V10 Q2 2 10 2 H32" fill="none" stroke="currentColor" stroke-width="1.4" /><path d="M8 32 V14 Q8 8 14 8 H32" fill="none" stroke="currentColor" stroke-width=".8" opacity=".7" /><circle cx="8" cy="8" r="2.2" fill="currentColor" /></svg>
+            <svg class="corner c2" viewBox="0 0 34 34" focusable="false"><path d="M2 32 V10 Q2 2 10 2 H32" fill="none" stroke="currentColor" stroke-width="1.4" /><path d="M8 32 V14 Q8 8 14 8 H32" fill="none" stroke="currentColor" stroke-width=".8" opacity=".7" /><circle cx="8" cy="8" r="2.2" fill="currentColor" /></svg>
+            <svg class="corner c3" viewBox="0 0 34 34" focusable="false"><path d="M2 32 V10 Q2 2 10 2 H32" fill="none" stroke="currentColor" stroke-width="1.4" /><path d="M8 32 V14 Q8 8 14 8 H32" fill="none" stroke="currentColor" stroke-width=".8" opacity=".7" /><circle cx="8" cy="8" r="2.2" fill="currentColor" /></svg>
+            <svg class="corner c4" viewBox="0 0 34 34" focusable="false"><path d="M2 32 V10 Q2 2 10 2 H32" fill="none" stroke="currentColor" stroke-width="1.4" /><path d="M8 32 V14 Q8 8 14 8 H32" fill="none" stroke="currentColor" stroke-width=".8" opacity=".7" /><circle cx="8" cy="8" r="2.2" fill="currentColor" /></svg>
+          </div>
           <div class="colheads" id="colheads"></div>
           <div class="board" id="board"></div>
           <div class="legend">
@@ -789,6 +1241,21 @@
       </section>
     </div>
 
+    <!-- The capital-fall moment. Overlay only: it covers the board for a beat
+         and then settles to a slim bar, so the final position stays tappable
+         and inspectable. Pointer events are off on the backdrop, on for the
+         card — the board underneath is never blocked. -->
+    <div class="fall hidden" id="fallOverlay" aria-live="assertive">
+      <div class="fall-backdrop"></div>
+      <div class="fallcard" id="fallCard" role="dialog" aria-labelledby="fallTitle">
+        <div class="fall-seal" id="fallSeal" aria-hidden="true"></div>
+        <p class="fall-kicker">The capital has fallen</p>
+        <h2 class="fall-title" id="fallTitle">THE FALL OF EMBERHOLD</h2>
+        <p class="fall-victor" id="fallVictor">Nordhold triumphs</p>
+        <button type="button" class="btn fall-dismiss" id="fallDismiss">View the field</button>
+      </div>
+    </div>
+
 <script>
 "use strict";
 /* ============ Board definition ============ */
@@ -821,7 +1288,31 @@ var TOWN_DEFS = [
 ];
 var TOWN_GROWTH_TURNS = 3; // every third turn...
 var TOWN_GROWTH_MAX = 4;   // ...each town gains 1 militia, capped here
-var CAPITAL_NAMES = { nord: "Nordhold", ember: "Emberhold" };
+var CAPITAL_NAMES = { nord: "Frosthold", ember: "Emberhold" };
+/* 0308: the two courts and their sigils. Nordhold flies the wolf in steel and
+   frost; the Ember Court flies the phoenix in fire and gold. The barbarians
+   fly nothing — that absence is their identity, so EMBLEM has no entry for
+   them and every caller that draws a faction badge is guarded. */
+var FACTION = {
+  nord: { name: "Nordhold", capital: "Frosthold", emblem: "wolf" },
+  ember: { name: "Ember Court", capital: "Emberhold", emblem: "phoenix" }
+};
+var EMBLEM = {
+  wolf: '<svg viewBox="0 0 32 32" aria-hidden="true" focusable="false"><path d="M16 29 L6.2 19.4 L4.6 6.2 L11.4 11.8 L16 10.2 L20.6 11.8 L27.4 6.2 L25.8 19.4 Z" fill="currentColor" fill-opacity=".18" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M11.5 16.4 l3.1 1.3 -3.1 1.3 Z" fill="currentColor"/><path d="M20.5 16.4 l-3.1 1.3 3.1 1.3 Z" fill="currentColor"/><path d="M13.2 22.2 L16 26.2 L18.8 22.2" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>',
+  phoenix: '<svg viewBox="0 0 32 32" aria-hidden="true" focusable="false"><path d="M16 4.2 c3.3 4.1 3.5 8.2 .4 12.7 c-3.1 -4.5 -2.9 -8.6 -.4 -12.7 Z" fill="currentColor" fill-opacity=".30" stroke="currentColor" stroke-width="1.3"/><path d="M14.4 13.2 C10.4 8 5.2 7.8 2.8 12.2 C6.2 11.4 8.8 12.8 10.6 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M17.6 13.2 C21.6 8 26.8 7.8 29.2 12.2 C25.8 11.4 23.2 12.8 21.4 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M16 17.6 c-1.5 4.8 -.7 7.9 1.6 10.8 c2.1 -2.9 2.9 -6 1.4 -10.8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><path d="M16 6.2 l1.7 -3.4 l1 3.2" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>'
+};
+var BANNER = {
+  wolf: '<svg viewBox="0 0 40 66" aria-hidden="true" focusable="false"><path d="M4 3 H36 V55 L20 63 L4 55 Z" fill="currentColor" fill-opacity=".16" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><g transform="translate(6 11) scale(0.875)">' + EMBLEM.wolf + '</g></svg>',
+  phoenix: '<svg viewBox="0 0 40 66" aria-hidden="true" focusable="false"><path d="M4 3 H36 V55 L20 63 L4 55 Z" fill="currentColor" fill-opacity=".16" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><g transform="translate(6 11) scale(0.875)">' + EMBLEM.phoenix + '</g></svg>'
+};
+function fillEmblems(root) {
+  var nodes = (root || document).querySelectorAll("[data-emblem]");
+  for (var i = 0; i < nodes.length; i++) {
+    var kind = nodes[i].getAttribute("data-emblem");
+    var src = nodes[i].getAttribute("data-banner") ? BANNER[kind] : EMBLEM[kind];
+    if (src) nodes[i].innerHTML = src;
+  }
+}
 function shuffleArr(arr) {
   for (var i = arr.length - 1; i > 0; i--) {
     var j = Math.floor(Math.random() * (i + 1));
@@ -1043,7 +1534,13 @@ var ui = {
   junoGameId: null,
   junoPollTimer: null,
   newGameArmed: false,
-  started: false      // 0303: has the player entered a game on this page load?
+  started: false,     // 0303: has the player entered a game on this page load?
+  // 0308: the capital-fall moment and the in-page sound.
+  fallKey: null,      // "<winner>|<ply>" of the fall already announced
+  fallTimer: null,
+  audioUnlocked: false, // set by the first real user gesture; no sound before it
+  muted: false,         // persisted in localStorage
+  soundLog: []          // cues that actually played, for the proof harness
 };
 
 function newState(layout) {
@@ -1773,7 +2270,134 @@ function treasureDesc(t) {
   return "Treasure — defense relic (+2)." + held + " Defenders of this tile get +2 on their rolls while the holder owns it. Lose the tile, lose the bonus.";
 }
 
+/* ============ 0308: the capital-fall moment, and the local save ============
+   The announcement is driven from render(), not from the assault code, so it
+   fires on every path that can end a game — the player's own move, the
+   computer's, a Juno reply and a friend's share code all end in render().
+   The sound is WebAudio, synthesised in-page: no audio files, and nothing is
+   created before a real user gesture (autoplay policy). */
+var SAVE_KEY = "pc-save-v1";
+var MUTE_KEY = "pc-muted";
+var AUDIO = { ctx: null };
+
+function storageGet(k) { try { return window.localStorage.getItem(k); } catch (e) { return null; } }
+function storageSet(k, v) { try { window.localStorage.setItem(k, v); return true; } catch (e) { return false; } }
+
+function saveGame() {
+  // Only a game the player actually entered is worth resuming: a fresh page
+  // load must not leave a "Continue" pointing at a board nobody has played.
+  if (!S || !S.tiles || !ui.started) return false;
+  try { return storageSet(SAVE_KEY, encodeState(S)); } catch (e) { return false; }
+}
+function hasSavedGame() {
+  var raw = storageGet(SAVE_KEY);
+  if (!raw) return false;
+  try { return !!decodeState(raw).tiles; } catch (e) { return false; }
+}
+function resumeSavedGame() {
+  var raw = storageGet(SAVE_KEY);
+  if (!raw) return false;
+  var st;
+  try { st = decodeState(raw); } catch (e) { return false; }
+  S = st;
+  ui.sel = null; ui.pendingAttack = null; ui.assault = null; ui.supportPicked = [];
+  ui.busy = false; ui.locked = false; ui.junoGameId = null;
+  ui.started = true;
+  // A finished game resumes on its final position without replaying the fall.
+  ui.fallKey = S.winner ? S.winner + "|" + S.ply : null;
+  markModePanes();
+  nav("game");
+  return true;
+}
+
+function audioReady() {
+  if (ui.muted || !ui.audioUnlocked) return false;
+  var C = window.AudioContext || window.webkitAudioContext;
+  if (!C) return false;
+  if (!AUDIO.ctx) { try { AUDIO.ctx = new C(); } catch (e) { return false; } }
+  if (AUDIO.ctx.state === "suspended") { try { AUDIO.ctx.resume(); } catch (e) {} }
+  return AUDIO.ctx;
+}
+function tone(ctx, freq, at, dur, type, peak) {
+  var o = ctx.createOscillator(), g = ctx.createGain();
+  o.type = type || "triangle";
+  o.frequency.setValueAtTime(freq, at);
+  g.gain.setValueAtTime(0.0001, at);
+  g.gain.exponentialRampToValueAtTime(peak || 0.14, at + 0.03);
+  g.gain.exponentialRampToValueAtTime(0.0001, at + dur);
+  o.connect(g); g.connect(ctx.destination);
+  o.start(at); o.stop(at + dur + 0.05);
+}
+function drum(ctx, at, peak) {
+  var o = ctx.createOscillator(), g = ctx.createGain();
+  o.type = "sine";
+  o.frequency.setValueAtTime(124, at);
+  o.frequency.exponentialRampToValueAtTime(46, at + 0.26);
+  g.gain.setValueAtTime(0.0001, at);
+  g.gain.exponentialRampToValueAtTime(peak || 0.26, at + 0.012);
+  g.gain.exponentialRampToValueAtTime(0.0001, at + 0.34);
+  o.connect(g); g.connect(ctx.destination); o.start(at); o.stop(at + 0.4);
+}
+// A horn figure answered by drums when your own banner goes up; the same
+// figure a fifth lower, slower, when your capital is the one that fell.
+function playFallCue(won) {
+  var ctx = audioReady();
+  if (!ctx) return false;
+  var t = ctx.currentTime + 0.02;
+  if (won) {
+    [[196, 0, .34], [261.6, .18, .34], [392, .36, .66]].forEach(function (n) {
+      tone(ctx, n[0], t + n[1], n[2], "sawtooth", .09);
+      tone(ctx, n[0] * 2, t + n[1], n[2], "triangle", .045);
+    });
+    drum(ctx, t + 0.30, .28); drum(ctx, t + 0.64, .2);
+    ui.soundLog.push("victory");
+  } else {
+    [[196, 0, .44], [155.6, .26, .72], [110, .56, .95]].forEach(function (n) {
+      tone(ctx, n[0], t + n[1], n[2], "sine", .12);
+    });
+    drum(ctx, t + 0.10, .32); drum(ctx, t + 0.54, .28);
+    ui.soundLog.push("defeat");
+  }
+  return true;
+}
+function setMuted(m) {
+  ui.muted = !!m;
+  storageSet(MUTE_KEY, m ? "1" : "0");
+  var b = $("muteBtn");
+  if (b) {
+    b.setAttribute("aria-pressed", m ? "true" : "false");
+    b.textContent = m ? "Sound off" : "Sound on";
+  }
+}
+function unlockAudio() {
+  if (ui.audioUnlocked) return;
+  ui.audioUnlocked = true;
+  var ctx = audioReady(); // create/resume on the gesture itself
+  if (ctx && ctx.state === "suspended") { try { ctx.resume(); } catch (e) {} }
+}
+function announceFall() {
+  if (!S || !S.winner) return;
+  var key = S.winner + "|" + S.ply;
+  if (ui.fallKey === key) return;
+  ui.fallKey = key;
+  var el = $("fallOverlay");
+  if (!el) return;
+  var loser = S.winner === "nord" ? "ember" : "nord"; // the capital that fell
+  var won = ui.mode === "friend" ? null : S.winner === "nord";
+  el.className = "fall side-" + S.winner + (won === null ? "" : won ? " won" : " lost");
+  $("fallTitle").textContent = "THE FALL OF " + CAPITAL_NAMES[loser].toUpperCase();
+  $("fallVictor").textContent = SIDE_NAME[S.winner] + " triumphs";
+  $("fallSeal").innerHTML = EMBLEM[FACTION[S.winner].emblem];
+  el.classList.remove("hidden");
+  clearTimeout(ui.fallTimer);
+  ui.fallTimer = setTimeout(function () { el.classList.add("settled"); }, 3400);
+  playFallCue(won !== false);
+}
+
 function render() {
+  // First: if a capital just fell, raise the announcement before the board is
+  // drawn, so the captured capital carries its flare in this same pass.
+  announceFall();
   renderScore();
   renderTech();
   renderBoard();
@@ -1786,14 +2410,17 @@ function render() {
     ui.busy ? "Opponent is playing…" :
     ui.locked ? "Waiting…" :
     "End turn — " + SIDE_NAME[S.turn];
+  saveGame();
 }
 
 function renderScore() {
   var n = sideStats("nord"), e = sideStats("ember");
   function sideHtml(side, st) {
     var active = S.turn === side && !S.winner;
-    return '<div class="side ' + side + (active ? " active" : "") + '"><h2>' +
-      (side === "nord" ? "Nordhold" : "Ember Court") + '</h2><div class="nums">' +
+    return '<div class="side ' + side + (active ? " active" : "") + '">' +
+      '<div class="fhead"><span class="crest" data-emblem="' + FACTION[side].emblem + '" aria-hidden="true"></span>' +
+      '<h2>' + (side === "nord" ? "Nordhold" : "Ember Court") + '</h2></div>' +
+      '<div class="capname">' + FACTION[side].capital + '</div><div class="nums">' +
       '<span>🪙 <b>' + S.gold[side] + '</b></span>' +
       '<span>tiles <b>' + st.tiles + '</b></span>' +
       '<span>armies <b>' + st.armies + '</b></span></div></div>';
@@ -1804,6 +2431,7 @@ function renderScore() {
     (S.turn === "nord" ? "nord-dark" : "ember-dark") + ')">' +
     (S.winner ? "Finished" : S.turn === "nord" ? "Nordhold" : "Ember") + '</span></div>' +
     sideHtml("ember", e);
+  fillEmblems($("scoreboard"));
 }
 
 function renderTech() {
@@ -1911,6 +2539,13 @@ function renderBoard() {
       if (reach[id]) cls += " reachable";
       var glyph = t.treasure ? '<span class="glyph treasure-glyph">' + treasureGlyph(t) + "</span>"
         : t.terrain === "plains" ? "" : '<span class="glyph">' + GLYPH[t.terrain] + "</span>";
+      // A capital flies its court's sigil, drawn as inline SVG like the rest.
+      var sigil = t.capitalSide
+        ? '<span class="sigil" data-emblem="' + FACTION[t.capitalSide].emblem + '" aria-hidden="true"></span>' : "";
+      // The captured capital flares for as long as its fall is being announced.
+      if (S.winner && t.capitalSide && t.owner === S.winner &&
+          ui.fallKey === (S.winner + "|" + S.ply) &&
+          $("fallOverlay") && !$("fallOverlay").classList.contains("hidden")) cls += " fallflare";
       var ready = human && t.owner === S.turn && movable(t) > 0 ? '<span class="ready"></span>' : "";
       // A town always shows its militia: it is the town's own garrison and the
       // number the growth rule moves. The army badge is only drawn when it says
@@ -1924,11 +2559,12 @@ function renderBoard() {
           BARB_ICON + '<span class="blwrap">b' + t.barbarians + (t.camp ? '<span class="bl"> camp</span>' : "") + "</span></span>" : "";
       var aria = label(id) + (t.treasure ? " — " + treasureDesc(t) : "") + (t.barbarians > 0 ? " — " + t.barbarians + " barbarians" : "");
       html += '<button type="button" class="' + cls + '" data-tile="' + id + '" aria-label="' + aria + '">' +
-        '<span class="coord">' + id + "</span>" + glyph +
+        '<span class="coord">' + id + "</span>" + glyph + sigil +
         '<span class="tname">' + (t.name || treasureLabel(t)) + "</span>" + ready + armies + militia + barb + "</button>";
     }
   }
   $("board").innerHTML = html;
+  fillEmblems($("board"));
   var btns = $("board").querySelectorAll("[data-tile]");
   for (var i = 0; i < btns.length; i++) {
     btns[i].addEventListener("click", function () { onTileTap(this.getAttribute("data-tile")); });
@@ -2074,9 +2710,12 @@ function renderBanner() {
   var b = $("banner");
   if (S.winner) {
     var mine = ui.mode !== "friend" ? S.winner === "nord" : null;
-    b.innerHTML = '<div class="banner ' + (mine === false ? "lose" : "win") + '">🏰 ' +
-      SIDE_NAME[S.winner] + " wins — " + (S.winner === "nord" ? "Emberhold" : "Nordhold") + " has fallen. " +
+    var fallen = S.winner === "nord" ? "ember" : "nord";
+    b.innerHTML = '<div class="banner ' + (mine === false ? "lose" : "win") + '">' +
+      '<span class="banner-emblem" data-emblem="' + FACTION[S.winner].emblem + '" aria-hidden="true"></span>' +
+      SIDE_NAME[S.winner] + " wins — " + CAPITAL_NAMES[fallen] + " has fallen. " +
       (ui.mode === "friend" ? "Send the final code to your opponent so they see the result." : "") + "</div>";
+    fillEmblems(b);
     return;
   }
   if (ui.busy) {
@@ -2722,7 +3361,9 @@ function markModePanes() {
   if (cur) cur.classList.remove("hidden");
 }
 function syncChrome(name) {
-  var started = !!ui.started;
+  // A resumable game is a saved one, not merely a session that has started:
+  // a first visit must never show a Continue that has nothing to continue.
+  var started = !!ui.started || hasSavedGame();
   $("introContinueBtn").classList.toggle("hidden", !started);
   $("menuResumeBtn").classList.toggle("hidden", !started);
   var cards = document.querySelectorAll(".opp-card");
@@ -2764,7 +3405,7 @@ function pickMode(mode) {
 }
 (function bindScreens() {
   var pairs = [
-    ["introPlayBtn", "menu"], ["introContinueBtn", "game"],
+    ["introPlayBtn", "play"], ["introSettingsBtn", "settings"], ["introDocsBtn", "docs"],
     ["menuPlayBtn", "play"], ["menuSettingsBtn", "settings"], ["menuDocsBtn", "docs"],
     ["menuResumeBtn", "game"], ["menuIntroBtn", "intro"],
     ["playBackBtn", "menu"], ["settingsBackBtn", "menu"], ["docsBackBtn", "menu"],
@@ -2776,6 +3417,11 @@ function pickMode(mode) {
       if (el) el.addEventListener("click", function () { nav(dest); });
     })(pairs[i][0], pairs[i][1]);
   }
+  // Continue resumes the saved game; when there is none it is not shown at all
+  // (syncChrome), so there is never a dead control on the title screen.
+  $("introContinueBtn").addEventListener("click", function () {
+    if (!resumeSavedGame()) nav("play");
+  });
   var cards = document.querySelectorAll(".opp-card");
   for (var j = 0; j < cards.length; j++) {
     (function (card) {
@@ -2816,8 +3462,26 @@ function bootScreens() {
       return;
     }
   }
+  // 0308: a reload that lands on the board resumes the saved game instead of
+  // starting a fresh one behind the player's back (and then overwriting the
+  // save with it). A first visit with no save falls through to the title.
+  if (routeOf() === "game" && hasSavedGame() && resumeSavedGame()) return;
   showScreen(routeOf());
 }
+
+/* 0308: the splash's sigils, the sound toggle, and the fall overlay. */
+fillEmblems(document);
+setMuted(storageGet(MUTE_KEY) === "1");
+$("muteBtn").addEventListener("click", function () { setMuted(!ui.muted); });
+$("fallDismiss").addEventListener("click", function () {
+  clearTimeout(ui.fallTimer);
+  $("fallOverlay").classList.add("hidden");
+  render(); // drop the captured capital's flare with the announcement
+});
+// The first real gesture unlocks WebAudio; nothing plays before it.
+window.addEventListener("pointerdown", unlockAudio, true);
+window.addEventListener("keydown", unlockAudio, true);
+window.addEventListener("touchstart", unlockAudio, { capture: true, passive: true });
 
 S = newState();
 logLine("note", "New game. Nordhold and the Ember Court each start with 3 armies and 10 gold. Nordhold moves first.");

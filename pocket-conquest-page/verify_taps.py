@@ -105,8 +105,9 @@ with sync_playwright() as p:
     page.goto(TARGET)
     page.wait_for_timeout(500)
     # Reach the game screen through the UI so the board is visible and clickable.
+    # 0308: the title screen's New Game opens the Play setup directly (it used
+    # to hop through the Menu screen), so the path is title -> Play -> board.
     page.click("#introPlayBtn"); page.wait_for_timeout(150)
-    page.click("#menuPlayBtn"); page.wait_for_timeout(150)
     page.click('.opp-card[data-mode="computer"]'); page.wait_for_timeout(300)
 
     print(f"== tap-sequence test on {LABEL}: {TARGET}")

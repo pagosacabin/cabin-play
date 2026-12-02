@@ -2666,6 +2666,9 @@ function renderDifficulty() {
 // made in Settings mid-game moves the badge on the same tap that stores it --
 // the bot's next turn already reads the new level, and the badge must agree.
 var MODE_LABEL = { computer: "Computer", juno: "Juno", agent: "Agent", friend: "Friend" };
+// 0329: the modes a save can carry. An unknown value in a save decodes to
+// Computer rather than to a mode the page cannot run.
+var SAVE_MODES = ["computer", "juno", "agent", "friend"];
 function renderModeBadge() {
   var el = $("modeBadge");
   if (!el) return;
@@ -2692,7 +2695,37 @@ function saveGame() {
   // live board, the fall overlay and "View the field" are untouched (they read S,
   // not the save).
   if (S.winner) { storageRemove(SAVE_KEY); return false; }
-  try { return storageSet(SAVE_KEY, encodeState(S)); } catch (e) { return false; }
+  // 0329: the save carries WHICH opponent the game is against, and the session
+  // state that opponent needs. Before this the save was the bare game code, so a
+  // vs Juno game resumed as vs Computer and its Ember turns silently went to the
+  // built-in bot instead of the bridge. The code itself stays a pure game state
+  // -- share codes must not carry a mode -- so the envelope wraps it.
+  var env = { v: 2, code: encodeState(S), mode: ui.mode, juno: null, agent: null };
+  if (ui.mode === "juno") {
+    var jb = $("junoUrl");
+    env.juno = { gameId: ui.junoGameId || null, base: jb ? jb.value.trim() : null };
+  } else if (ui.mode === "agent") {
+    var ab = $("agentUrl");
+    env.agent = { url: ab ? ab.value.trim() : null };
+  }
+  try { return storageSet(SAVE_KEY, JSON.stringify(env)); } catch (e) { return false; }
+}
+// 0329: read a save in either shape. A pre-0329 save is the bare "PC3...." code
+// (no mode), which resumes exactly as it did before -- as vs Computer. Anything
+// unreadable is treated as no save, as before.
+function readSave(raw) {
+  if (!raw) return null;
+  if (raw.charAt(0) !== "{") return { code: raw, mode: null, juno: null, agent: null, legacy: true };
+  try {
+    var o = JSON.parse(raw);
+    if (o && typeof o.code === "string") return o;
+  } catch (e) {}
+  return null;
+}
+function savedMode() {
+  var rec = readSave(storageGet(SAVE_KEY));
+  if (!rec || !rec.mode) return "computer"; // legacy save: the old behaviour
+  return SAVE_MODES.indexOf(rec.mode) >= 0 ? rec.mode : "computer";
 }
 function hasSavedGame() {
   // 0314: a save carrying a winner counts as NO save everywhere it is consulted
@@ -2700,19 +2733,30 @@ function hasSavedGame() {
   // option, chosen over clearing only at finish because older builds and any
   // path that writes a save before the winner is known would otherwise still
   // resurrect a finished board.
-  var raw = storageGet(SAVE_KEY);
-  if (!raw) return false;
-  try { var st = decodeState(raw); return !!st.tiles && !st.winner; } catch (e) { return false; }
+  var rec = readSave(storageGet(SAVE_KEY));
+  if (!rec) return false;
+  try { var st = decodeState(rec.code); return !!st.tiles && !st.winner; } catch (e) { return false; }
 }
 function resumeSavedGame() {
-  var raw = storageGet(SAVE_KEY);
-  if (!raw) return false;
+  var rec = readSave(storageGet(SAVE_KEY));
+  if (!rec) return false;
   var st;
-  try { st = decodeState(raw); } catch (e) { return false; }
+  try { st = decodeState(rec.code); } catch (e) { return false; }
   if (st.winner) { storageRemove(SAVE_KEY); return false; }
   S = st;
   ui.sel = null; ui.pendingAttack = null; ui.assault = null; ui.supportPicked = [];
   ui.busy = false; ui.locked = false; ui.junoGameId = null;
+  // 0329: restore the opponent before the first render of the game screen, so
+  // the mode badge, the panes and Ember's next turn all agree with the save.
+  ui.mode = savedMode();
+  if (ui.mode === "juno" && rec.juno) {
+    ui.junoGameId = rec.juno.gameId || null;
+    var jb = $("junoUrl");
+    if (jb && rec.juno.base) jb.value = rec.juno.base;
+  } else if (ui.mode === "agent" && rec.agent) {
+    var ab = $("agentUrl");
+    if (ab && rec.agent.url) ab.value = rec.agent.url;
+  }
   ui.started = true;
   // A finished game resumes on its final position without replaying the fall.
   ui.fallKey = S.winner ? S.winner + "|" + S.ply : null;
@@ -4163,6 +4207,14 @@ function syncChrome(name) {
   // promise to resume it is withdrawn).
   var started = (!!ui.started && !(S && S.winner)) || hasSavedGame();
   $("introContinueBtn").classList.toggle("hidden", !started);
+  // 0329: the affordance names what it will resume, so a player re-entering a
+  // vs Juno game knows the opponent before the board opens. With no save (a
+  // session still open) it is the plain "Continue" it always was.
+  if (hasSavedGame()) {
+    $("introContinueBtn").textContent = "Continue vs " + (MODE_LABEL[savedMode()] || "Computer") + " game";
+  } else {
+    $("introContinueBtn").textContent = "Continue";
+  }
   var cards = document.querySelectorAll(".opp-card");
   for (var i = 0; i < cards.length; i++) {
     cards[i].setAttribute("aria-pressed", cards[i].getAttribute("data-mode") === ui.mode ? "true" : "false");

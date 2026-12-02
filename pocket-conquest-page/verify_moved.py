@@ -1,26 +1,31 @@
 #!/usr/bin/env python3
-"""0306: the per-tile spent (`moved`) flag -- tap-sequence test.
+"""0312: split-stack movement -- the spent count, tap-sequence test.
 
 Drives the real page in Chromium and taps real board buttons ([data-tile]), so
 the gate exercised is the same onTileTap() a finger hits, not a direct doMove()
-call. Cases map to the task's success criteria:
+call. The model under test (0312) is a COUNT of spent armies per tile:
 
-  1. F2 probe, range 1: a stack that moved 1 army cannot move the rest of its
-     stack again that turn (criterion 1)
-  2. F2 probe, range 2 (Logistics): the same, for a two-tile move (criterion 1)
-  3. A stack that fought is spent, and a support stack that joined it is spent
-     (criterion 2)
-  4. Turn rollover clears the marker for the side whose turn begins; a built
-     army still cannot move the turn it is built (criterion 3)
-  5. Share-code round trip keeps a spent stack spent, and the `spent` map is
-     what carries it (criterion 4)
-  6. Juno mode: the state the page sends the bridge converts to engine
-     `moved: True` (criterion 5)
-  7. Built-in computer: every AI stack is spent after its turn, and a full
-     AI-vs-AI game still completes (criterion 6)
+  movable(tile) = armies - immobile (raised this turn) - spent (moved/fought)
+
+Cases map to the task's success criteria:
+
+  1. Split a stack 3 -> move 1, then move the remaining 2 (criterion 1)
+  2. Split, then assault with the remainder (criterion 1/3)
+  3. Merge two unmoved stacks and move the destination's original count onward;
+     the arrivals stay spent (Stephen's merge case, no double move) (criterion 1)
+  4. Merge into a partially spent stack: only the fresh count is movable
+     (criterion 3)
+  5. A stack that spends all its armies is fully spent; endPly clears the count
+     and a built army cannot move the turn it is built (criterion 3)
+  6. Share codes carry the counts (v4); a v3 marker code loads as a fully spent
+     stack; a legacy PC1 code still loads (criterion 4)
+  7. Juno mode: the page's spent counts reach the engine's spent counts, and
+     adoptState clears them for the side to move (criterion 2)
+  8. Built-in computer: no AI stack moves twice in a ply, and a full AI-vs-AI
+     game still completes (criterion 6)
 
 Run it twice for the negative control: once against the fixed page and once
-against the base revision, where cases 1-3 must FAIL.
+against the base revision, where cases 1-4 must FAIL.
 
 Usage: /usr/bin/python3 verify_moved.py <url> [label]
 Exit 0 only when every check passes.
@@ -52,12 +57,14 @@ FIXTURE = """(opts) => {
   if (opts.gold) { S.gold = { nord: opts.gold, ember: opts.gold }; }
   Object.keys(S.tiles).forEach(function (id) {
     S.tiles[id] = { id: id, terrain: 'plains', name: '', owner: null, armies: 0, immobile: 0,
-                    moved: false, acquiredPly: 0, capitalSide: null, militia: 0, treasure: null,
+                    spent: 0, acquiredPly: 0, capitalSide: null, militia: 0, treasure: null,
                     camp: false, barbarians: 0 };
   });
   (opts.stacks || []).forEach(function (s) {
     var t = S.tiles[s.id];
-    t.owner = s.owner; t.armies = s.armies || 0; t.immobile = 0; t.moved = !!s.moved;
+    t.owner = s.owner; t.armies = s.armies || 0;
+    t.immobile = s.immobile || 0;
+    t.spent = s.spent || 0;
     if (s.terrain) t.terrain = s.terrain;
     if (s.capitalSide) { t.terrain = 'capital'; t.capitalSide = s.capitalSide; }
     if (s.militia) { t.militia = s.militia; t.terrain = 'town'; }
@@ -74,7 +81,7 @@ STATE = """() => ({
   sel: ui.sel, pending: ui.pendingAttack,
   reachable: Array.from(document.querySelectorAll('#board [data-tile].reachable'))
                   .map(e => e.getAttribute('data-tile')).sort(),
-  moved: Object.fromEntries(Object.keys(S.tiles).map(id => [id, !!S.tiles[id].moved])),
+  spent: Object.fromEntries(Object.keys(S.tiles).map(id => [id, S.tiles[id].spent || 0])),
   ready: Object.fromEntries(Object.keys(S.tiles).map(id => [id, movable(S.tiles[id])])),
   tiles: Object.fromEntries(Object.keys(S.tiles).map(id => [id, {
     owner: S.tiles[id].owner, armies: S.tiles[id].armies, terrain: S.tiles[id].terrain,
@@ -98,10 +105,6 @@ def fixture(page, logistics=False, stacks=None, gold=None, move_count=1):
 def tap(page, tile):
     page.click(f'#board [data-tile="{tile}"]')
     page.wait_for_timeout(120)
-
-
-def dests(page, src):
-    return page.evaluate("(src) => moveDestinations(src, S.turn)", src)
 
 
 def clear_sel(page):
@@ -134,89 +137,144 @@ with sync_playwright() as p:
     page.click("#introPlayBtn"); page.wait_for_timeout(150)
     page.click('.opp-card[data-mode="computer"]'); page.wait_for_timeout(300)
 
-    print(f"== spent-flag tap test on {LABEL}: {TARGET}")
+    print(f"== split-stack tap test on {LABEL}: {TARGET}")
 
     # ---------------------------------------------------------------- 1
-    print("== 1. F2 probe, range 1: a moved stack cannot move again")
-    fixture(page, stacks=[{"id": "A1", "owner": "nord", "armies": 2}])
+    print("== 1. split 3 -> move 1, then move the remaining 2 (Stephen's case)")
+    fixture(page, stacks=[{"id": "A1", "owner": "nord", "armies": 3}])
     tap(page, "A1"); set_count(page, 1); tap(page, "A2")
     d = st(page)
-    check("the first move happened (2 -> 1 left at A1, 1 at A2)",
-          d["tiles"]["A1"]["armies"] == 1 and d["tiles"]["A2"]["armies"] == 1,
+    check("the first move happened (2 left at A1, 1 at A2)",
+          d["tiles"]["A1"]["armies"] == 2 and d["tiles"]["A2"]["armies"] == 1,
           f"A1={d['tiles']['A1']}, A2={d['tiles']['A2']}")
-    check("A1 is marked spent", d["moved"]["A1"] is True, str(d["moved"]["A1"]))
-    check("A1 reports 0 armies ready", d["ready"]["A1"] == 0, str(d["ready"]["A1"]))
+    check("A1 keeps 2 fresh armies (spent count is 0, not a tile flag)",
+          d["spent"]["A1"] == 0 and d["ready"]["A1"] == 2,
+          f"spent={d['spent']['A1']}, ready={d['ready']['A1']}")
+    check("A2's arrival is spent", d["spent"]["A2"] == 1 and d["ready"]["A2"] == 0,
+          f"spent={d['spent']['A2']}, ready={d['ready']['A2']}")
     clear_sel(page)
     tap(page, "A1")
     d = st(page)
-    check("selecting the spent A1 highlights nothing", d["reachable"] == [], str(d["reachable"]))
+    check("selecting the remainder highlights its neighbours again",
+          d["reachable"] == ["A2", "B1"], str(d["reachable"]))
+    set_count(page, 2); tap(page, "B1")
+    d = st(page)
+    check("the remaining 2 moved (A1 empty, B1 holds 2)",
+          d["tiles"]["A1"]["armies"] == 0 and d["tiles"]["B1"]["armies"] == 2,
+          f"A1={d['tiles']['A1']}, B1={d['tiles']['B1']}")
+    check("two move lines were logged", d["moveLines"] == 2, str(d["moveLines"]))
+    check("B1's arrival is spent, so it cannot move on", d["ready"]["B1"] == 0,
+          str(d["ready"]["B1"]))
+    clear_sel(page)
     tap(page, "B1")
     d = st(page)
-    check("a second tap-move from A1 is refused (the F2 bug)",
-          d["tiles"]["A1"]["armies"] == 1 and d["tiles"]["B1"]["armies"] == 0
-          and d["tiles"]["B1"]["owner"] is None,
-          f"A1={d['tiles']['A1']}, B1={d['tiles']['B1']}")
-    check("exactly one move line was logged", d["moveLines"] == 1, str(d["moveLines"]))
+    check("the spent stack at B1 highlights nothing", d["reachable"] == [], str(d["reachable"]))
+    check("A1 is empty after the split completed", d["tiles"]["A1"]["armies"] == 0,
+          str(d["tiles"]["A1"]))
 
     # ---------------------------------------------------------------- 2
-    print("== 2. F2 probe, range 2 (Logistics)")
-    fixture(page, logistics=True, stacks=[{"id": "A1", "owner": "nord", "armies": 2}])
-    tap(page, "A1"); set_count(page, 1); tap(page, "A3")
+    print("== 2. split, then assault with the remainder")
+    fixture(page, stacks=[{"id": "A1", "owner": "nord", "armies": 6},
+                          {"id": "B1", "owner": "ember", "armies": 1}])
+    tap(page, "A1"); set_count(page, 1); tap(page, "A2")
     d = st(page)
-    check("the two-tile move happened (1 left at A1, 1 at A3)",
-          d["tiles"]["A1"]["armies"] == 1 and d["tiles"]["A3"]["armies"] == 1,
-          f"A1={d['tiles']['A1']}, A3={d['tiles']['A3']}")
-    check("A1 is marked spent after the two-tile move", d["moved"]["A1"] is True,
-          str(d["moved"]["A1"]))
-    check("A3 is marked spent too", d["moved"]["A3"] is True, str(d["moved"]["A3"]))
+    check("the split move happened (5 left at A1)", d["tiles"]["A1"]["armies"] == 5,
+          str(d["tiles"]["A1"]))
     clear_sel(page)
-    tap(page, "A1"); tap(page, "A4")
+    tap(page, "A1")
     d = st(page)
-    check("a second two-tile move from A1 is refused",
-          d["tiles"]["A1"]["armies"] == 1 and d["tiles"]["A4"]["armies"] == 0,
-          f"A1={d['tiles']['A1']}, A4={d['tiles']['A4']}")
-    check("no highlights on the spent stack at range 2 either", d["reachable"] == [],
-          str(d["reachable"]))
-
-    # ---------------------------------------------------------------- 3
-    print("== 3. A fight spends the attacker and the support that joined")
-    fixture(page, stacks=[{"id": "A1", "owner": "nord", "armies": 8},
-                          {"id": "B2", "owner": "nord", "armies": 4},
-                          {"id": "A2", "owner": "ember", "armies": 1}])
-    tap(page, "A1"); tap(page, "A2")
+    check("the remainder can still reach the enemy tile",
+          "B1" in d["reachable"], str(d["reachable"]))
+    tap(page, "B1")
     d = st(page)
     check("the enemy tap opened the attack panel", d["pending"] is not None,
           str(d["pending"])[:80])
-    page.click("#attackGo")
-    page.wait_for_timeout(400)
+    if d["pending"] is not None:
+        page.click("#attackGo")
+    page.wait_for_timeout(500)
     d = st(page)
-    check("the assault resolved (A2 is nord or its garrison is gone)",
-          d["tiles"]["A2"]["owner"] == "nord" or d["tiles"]["A2"]["armies"] == 0,
-          f"A2={d['tiles']['A2']}")
-    check("the attacking stack at A1 is spent", d["moved"]["A1"] is True,
-          str(d["moved"]["A1"]))
-    check("the support stack at B2 is spent", d["moved"]["B2"] is True,
-          str(d["moved"]["B2"]))
-    check("both report 0 ready", d["ready"]["A1"] == 0 and d["ready"]["B2"] == 0,
-          f"A1={d['ready']['A1']}, B2={d['ready']['B2']}")
-    tap(page, "B2")
+    check("the assault resolved (B1 is nord)", d["tiles"]["B1"]["owner"] == "nord",
+          str(d["tiles"]["B1"]))
+    check("the stack that took B1 arrives fully spent (5 of 5)",
+          d["spent"]["B1"] == 5 and d["tiles"]["B1"]["armies"] == 5
+          and d["ready"]["B1"] == 0,
+          f"spent={d['spent']['B1']}, armies={d['tiles']['B1']['armies']}")
+    check("the assaulting tile is vacated", d["tiles"]["A1"]["armies"] == 0,
+          str(d["tiles"]["A1"]))
+    clear_sel(page)
+    tap(page, "A1")
     d = st(page)
-    check("the spent support cannot move afterwards", d["reachable"] == [],
+    check("the spent attacker highlights nothing", d["reachable"] == [], str(d["reachable"]))
+
+    # ---------------------------------------------------------------- 3
+    print("== 3. merge two unmoved stacks, then move the destination's count onward")
+    fixture(page, stacks=[{"id": "A1", "owner": "nord", "armies": 2},
+                          {"id": "A2", "owner": "nord", "armies": 2}])
+    tap(page, "A1"); set_count(page, 2); tap(page, "A2")
+    d = st(page)
+    check("the merge happened (A2 holds 4, A1 empty)",
+          d["tiles"]["A2"]["armies"] == 4 and d["tiles"]["A1"]["armies"] == 0,
+          f"A1={d['tiles']['A1']}, A2={d['tiles']['A2']}")
+    check("only the arrivals are spent: A2 keeps 2 ready (its original count)",
+          d["spent"]["A2"] == 2 and d["ready"]["A2"] == 2,
+          f"spent={d['spent']['A2']}, ready={d['ready']['A2']}")
+    clear_sel(page)
+    tap(page, "A2")
+    d = st(page)
+    check("the merged stack can move (Stephen's merge symptom)", "B2" in d["reachable"],
           str(d["reachable"]))
+    set_count(page, 2); tap(page, "A3")
+    d = st(page)
+    check("it moved exactly its fresh count (2 left at A2, all spent)",
+          d["tiles"]["A2"]["armies"] == 2 and d["spent"]["A2"] == 2
+          and d["tiles"]["A3"]["armies"] == 2,
+          f"A2={d['tiles']['A2']} spent={d['spent']['A2']} A3={d['tiles']['A3']}")
+    check("no army is left movable on the merged tile", d["ready"]["A2"] == 0,
+          str(d["ready"]["A2"]))
+    check("the arrivals at A3 are spent too", d["ready"]["A3"] == 0, str(d["ready"]["A3"]))
+    check("no leapfrog: only 2 armies ever moved out of A3",
+          d["tiles"]["A3"]["armies"] == 2, str(d["tiles"]["A3"]))
 
     # ---------------------------------------------------------------- 4
-    print("== 4. Turn rollover clears the marker; a built army is still immobile")
+    print("== 4. merge into a partially spent stack: only the fresh count is movable")
+    fixture(page, stacks=[{"id": "A3", "owner": "nord", "armies": 2},
+                          {"id": "A4", "owner": "nord", "armies": 3, "spent": 1}])
+    d = st(page)
+    check("the partially spent stack reports 2 ready of 3",
+          d["ready"]["A4"] == 2 and d["spent"]["A4"] == 1,
+          f"ready={d['ready']['A4']}, spent={d['spent']['A4']}")
+    page.evaluate("() => { doMove('nord', 'A3', 'A4', 2, null); render(); }")
+    page.wait_for_timeout(120)
+    d = st(page)
+    check("the merge added the 2 fresh armies (5 on A4, 3 spent)",
+          d["tiles"]["A4"]["armies"] == 5 and d["spent"]["A4"] == 3,
+          f"A4={d['tiles']['A4']} spent={d['spent']['A4']}")
+    check("the merged stack's movable count is the destination's fresh 2",
+          d["ready"]["A4"] == 2, str(d["ready"]["A4"]))
+    page.evaluate("() => { doMove('nord', 'A4', 'B4', 2, null); render(); }")
+    page.wait_for_timeout(120)
+    d = st(page)
+    check("it moved 2 and is now fully spent (3 left, 3 spent)",
+          d["tiles"]["A4"]["armies"] == 3 and d["spent"]["A4"] == 3
+          and d["ready"]["A4"] == 0,
+          f"A4={d['tiles']['A4']} spent={d['spent']['A4']} ready={d['ready']['A4']}")
+
+    # ---------------------------------------------------------------- 5
+    print("== 5. a fully spent stack is spent; rollover clears the count; built armies")
     fixture(page, stacks=[{"id": "A1", "owner": "nord", "armies": 2}])
-    tap(page, "A1"); tap(page, "A2")
-    check("A2 is spent before rollover", st(page)["moved"]["A2"] is True)
+    tap(page, "A1"); set_count(page, 2); tap(page, "A2")
+    d = st(page)
+    check("moving the whole stack leaves the destination fully spent",
+          d["spent"]["A2"] == 2 and d["ready"]["A2"] == 0,
+          f"spent={d['spent']['A2']}, ready={d['ready']['A2']}")
     page.evaluate("() => { endPly(); endPly(); }")
     page.wait_for_timeout(150)
     d = st(page)
     check("after a full round the stack is fresh again (turn back to nord)",
           d["turn"] == "nord", d["turn"])
-    check("the spent marker was cleared for the incoming side",
-          d["moved"]["A2"] is False, str(d["moved"]["A2"]))
-    check("its armies are ready to move again", d["ready"]["A2"] == 2, str(d["ready"]["A2"]))
+    check("the spent count was cleared for the incoming side",
+          d["spent"]["A2"] == 0 and d["ready"]["A2"] == 2,
+          f"spent={d['spent']['A2']}, ready={d['ready']['A2']}")
 
     fixture(page, stacks=[{"id": "A1", "owner": "nord", "armies": 2,
                            "capitalSide": "nord"}], gold=10)
@@ -228,59 +286,75 @@ with sync_playwright() as p:
           f"{d0['tiles']['A1']['armies']} -> {d['tiles']['A1']['armies']}")
     check("the newly built army adds no ready armies",
           d["ready"]["A1"] == d0["ready"]["A1"], f"{d0['ready']['A1']} -> {d['ready']['A1']}")
+    page.evaluate("() => { endPly(); endPly(); render(); }")
+    page.wait_for_timeout(150)
+    d = st(page)
+    check("next turn the built army can move", d["ready"]["A1"] == d["tiles"]["A1"]["armies"],
+          f"ready={d['ready']['A1']}, armies={d['tiles']['A1']['armies']}")
 
-    # ---------------------------------------------------------------- 5
-    print("== 5. Share code round trip keeps a spent stack spent")
-    fixture(page, stacks=[{"id": "A1", "owner": "nord", "armies": 2}])
+    # ---------------------------------------------------------------- 6
+    print("== 6. share codes carry the counts; v3 marker and PC1 still load")
+    fixture(page, stacks=[{"id": "A1", "owner": "nord", "armies": 3}])
     tap(page, "A1"); set_count(page, 1); tap(page, "A2")
     page.evaluate("""() => {
       window.__code = encodeState();
       var b64 = window.__code.slice(4).replace(/-/g, '+').replace(/_/g, '/');
       while (b64.length % 4) b64 += '=';
       var slim = JSON.parse(decodeURIComponent(escape(atob(b64))));
+      // A 0306-era code: version 3 and the old 1-per-tile spent marker.
+      slim.v = 3; slim.spent = { A2: 1 };
+      window.__legacyMarker = 'PC3.' + btoa(unescape(encodeURIComponent(JSON.stringify(slim))))
+        .replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '');
+      // A code with no spent map at all (pre-0306).
       delete slim.spent;
       window.__legacyCode = 'PC3.' + btoa(unescape(encodeURIComponent(JSON.stringify(slim))))
         .replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '');
     }""")
     code = page.evaluate("() => window.__code")
     d = page.evaluate("""() => { S = decodeState(window.__code);
-        return { a1moved: !!S.tiles['A1'].moved, a1ready: movable(S.tiles['A1']),
-                 a1armies: S.tiles['A1'].armies, a2moved: !!S.tiles['A2'].moved }; }""")
-    check("the code decoded", d["a1armies"] == 1, str(d))
-    check("the spent stack is still spent after decoding", d["a1moved"] is True, str(d))
-    check("and it still reports 0 ready", d["a1ready"] == 0, str(d))
-    check("the tile it moved to is still spent", d["a2moved"] is True, str(d))
-    legacy = page.evaluate("""() => { S = decodeState(window.__legacyCode);
-        return { a1moved: !!S.tiles['A1'].moved, a1ready: movable(S.tiles['A1']) }; }""")
-    check("control: the same code without the `spent` map decodes fresh (the field is what carries it)",
-          legacy["a1moved"] is False and legacy["a1ready"] == 1, str(legacy))
+        return { version: window.__code.slice(0, 4), a1spent: S.tiles['A1'].spent,
+                 a1ready: movable(S.tiles['A1']), a1armies: S.tiles['A1'].armies,
+                 a2spent: S.tiles['A2'].spent }; }""")
+    check("the code decoded (PC3)", d["version"] == "PC3." and d["a1armies"] == 2, str(d))
+    check("the split state survives the round trip: A1 fresh, A2 spent",
+          d["a1spent"] == 0 and d["a1ready"] == 2 and d["a2spent"] == 1, str(d))
+    legacy = page.evaluate("""() => { S = decodeState(window.__legacyMarker);
+        return { a2spent: S.tiles['A2'].spent, a2ready: movable(S.tiles['A2']),
+                 a2armies: S.tiles['A2'].armies }; }""")
+    check("a v3 marker code loads as a fully spent stack",
+          legacy["a2spent"] == legacy["a2armies"] == 1 and legacy["a2ready"] == 0, str(legacy))
+    fresh = page.evaluate("""() => { S = decodeState(window.__legacyCode);
+        return { a2spent: S.tiles['A2'].spent, a2ready: movable(S.tiles['A2']) }; }""")
+    check("control: the same code without a spent map decodes fresh",
+          fresh["a2spent"] == 0 and fresh["a2ready"] == 1, str(fresh))
 
-    # v1.0 boards keep the legacy PC1 codec -- the spent map must survive that
-    # path too (review finding 4 claimed it did not).
+    # v1.0 boards keep the legacy PC1 codec -- the counts must survive that
+    # path too.
     legacy_game = page.evaluate("""() => {
       S = newState(fixedLayout(V10_SHAPE));
       S.fog = null; S.turn = 'nord'; S.ply = 1; S.winner = null; S.log = [];
       S.techs = { nord: [], ember: [] }; S.researchedPly = { nord: 0, ember: 0 };
       Object.keys(S.tiles).forEach(function (id) {
         S.tiles[id].owner = null; S.tiles[id].armies = 0; S.tiles[id].immobile = 0;
-        S.tiles[id].moved = false; S.tiles[id].militia = 0; S.tiles[id].barbarians = 0;
+        S.tiles[id].spent = 0; S.tiles[id].militia = 0; S.tiles[id].barbarians = 0;
       });
       S.tiles['A1'].owner = 'nord'; S.tiles['A1'].armies = 3;
       doMove('nord', 'A1', 'A2', 1, null);
       var code = encodeState();
       S = decodeState(code);
-      return { prefix: code.slice(0, 4), a1moved: !!S.tiles['A1'].moved,
+      return { prefix: code.slice(0, 4), a1spent: S.tiles['A1'].spent,
                a1ready: movable(S.tiles['A1']), a1armies: S.tiles['A1'].armies,
-               rows: boardShape().rows, cols: boardShape().cols };
+               a2spent: S.tiles['A2'].spent, rows: boardShape().rows, cols: boardShape().cols };
     }""")
     check("a v1.0 game encodes as a legacy PC1 code", legacy_game["prefix"] == "PC1.",
           str(legacy_game))
-    check("the legacy code carries the spent stack too",
-          legacy_game["a1moved"] is True and legacy_game["a1ready"] == 0
-          and legacy_game["a1armies"] == 2, str(legacy_game))
+    check("the legacy code carries the split counts too (A1 fresh 2, A2 spent 1)",
+          legacy_game["a1armies"] == 2 and legacy_game["a1spent"] == 0
+          and legacy_game["a1ready"] == 2 and legacy_game["a2spent"] == 1,
+          str(legacy_game))
 
-    # ---------------------------------------------------------------- 6
-    print("== 6. Juno mode: the page's state reaches the engine as moved:True")
+    # ---------------------------------------------------------------- 7
+    print("== 7. Juno mode: the page's spent counts reach the engine as counts")
     fixture(page, stacks=[{"id": "A1", "owner": "nord", "armies": 3,
                            "capitalSide": "nord"},
                           {"id": "G7", "owner": "ember", "armies": 3,
@@ -299,39 +373,42 @@ with sync_playwright() as p:
         pos = game_state.engine_position_from_page(payload, "S", capitals)
         grid = pos["grid"]
         check(f"the bridge accepted the page state ({len(grid)} tiles)", len(grid) == 49, str(len(grid)))
-        check("the spent source converts to engine moved:True",
-              grid["A1"]["moved"] is True, str(grid["A1"]["moved"]))
-        check("the stack that arrived converts to engine moved:True",
-              grid["A2"]["moved"] is True, str(grid["A2"]["moved"]))
-        check("the page sends 0 ready for the spent source and 1 army left there",
-              payload["board"]["A1"]["ready"] == 0 and payload["board"]["A1"]["armies"] == 2,
-              str(payload["board"]["A1"]))
+        check("the split source converts to engine spent=0 with 2 movable armies",
+              grid["A1"]["spent"] == 0 and grid["A1"]["armies"] == 2,
+              str(grid["A1"]))
+        check("the arrival converts to engine spent=1",
+              grid["A2"]["spent"] == 1 and grid["A2"]["armies"] == 1, str(grid["A2"]))
+        check("the page sends the counts on the wire",
+              payload["board"]["A1"]["spent"] == 0 and payload["board"]["A2"]["spent"] == 1
+              and payload["board"]["A1"]["ready"] == 2,
+              f"A1={payload['board']['A1']}, A2={payload['board']['A2']}")
     finally:
         try:
             os.remove(scratch)
         except OSError:
             pass
     # And the other direction: when the bridge hands the turn back, the page's
-    # own spent marker must clear for the side to move (adoptState), or a tile
+    # own spent counts must clear for the side to move (adoptState), or a tile
     # spent before the turn was sent stays blocked next turn.
     back = page.evaluate("""() => {
-      var spentBefore = !!S.tiles['A1'].moved;
+      var spentBefore = S.tiles['A2'].spent;
       var remote = { tiles: {}, gold: { nord: 10, ember: 10 }, turn: 'nord', ply: S.ply + 1 };
       Object.keys(S.tiles).forEach(function (id) {
-        remote.tiles[id] = { owner: S.tiles[id].owner, armies: S.tiles[id].armies, immobile: 0 };
+        remote.tiles[id] = { owner: S.tiles[id].owner, armies: S.tiles[id].armies,
+                             immobile: 0, spent: S.tiles[id].spent || 0 };
       });
       adoptState(remote);
-      return { spentBefore: spentBefore, a1moved: !!S.tiles['A1'].moved,
-               a1ready: movable(S.tiles['A1']), a1armies: S.tiles['A1'].armies, turn: S.turn };
+      return { spentBefore: spentBefore, a2spent: S.tiles['A2'].spent,
+               a2ready: movable(S.tiles['A2']), a2armies: S.tiles['A2'].armies, turn: S.turn };
     }""")
-    check("the local stack was spent before the bridge answered", back["spentBefore"] is True,
+    check("the local stack was spent before the bridge answered", back["spentBefore"] == 1,
           str(back))
-    check("adopting the handed-back turn clears the page's spent marker",
-          back["a1moved"] is False and back["a1ready"] == back["a1armies"] == 2
+    check("adopting the handed-back turn clears the page's spent count",
+          back["a2spent"] == 0 and back["a2ready"] == back["a2armies"] == 1
           and back["turn"] == "nord", str(back))
 
-    # ---------------------------------------------------------------- 7
-    print("== 7. Built-in computer: every AI stack is spent; a full game completes")
+    # ---------------------------------------------------------------- 8
+    print("== 8. Built-in computer: no stack moves twice in a ply; a full game completes")
     fixture(page, stacks=[{"id": "A1", "owner": "ember", "armies": 5},
                           {"id": "C4", "owner": "ember", "armies": 3},
                           {"id": "G7", "owner": "nord", "armies": 2,
@@ -359,7 +436,7 @@ with sync_playwright() as p:
       S.techs = { nord: [], ember: [] }; S.researchedPly = { nord: 0, ember: 0 };
       Object.keys(S.tiles).forEach(function (id) {
         S.tiles[id] = { id: id, terrain: 'plains', name: '', owner: null, armies: 0,
-                        immobile: 0, moved: false, acquiredPly: 0, capitalSide: null,
+                        immobile: 0, spent: 0, acquiredPly: 0, capitalSide: null,
                         militia: 0, treasure: null, camp: false, barbarians: 0 };
       });
       S.tiles['A1'].owner = 'nord'; S.tiles['A1'].terrain = 'capital'; S.tiles['A1'].capitalSide = 'nord';

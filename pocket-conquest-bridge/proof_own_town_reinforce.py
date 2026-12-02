@@ -107,10 +107,15 @@ def main():
         check("the militia is unchanged", a2["town"]["militia"] == 2, str(a2["town"]["militia"]))
         check("the town is still owned by the mover", a2["owner"] == "S", str(a2["owner"]))
         check("the mover took no losses (1 army left at A1)", a1["armies"] == 1, str(a1["armies"]))
-        check("the mover is spent", a1["moved"] is True, str(a1["moved"]))
-        check("the town tile is marked moved", a2["moved"] is True, str(a2["moved"]))
+        # 0312: only the armies that moved are spent; the one left behind is fresh.
+        check("the two armies that moved are spent, the one left behind is not",
+              a1["spent"] == 0 and a1["armies"] == 1, str(a1))
+        check("the armies that joined the town are spent",
+              a2["spent"] == 2 and a2["moved"] is True, str(a2["spent"]))
         moves = [m for m in pc.legal_moves(out) if m.startswith("M A1 ")]
-        check("no further move is offered from the spent source", moves == [], str(moves[:4]))
+        check("the remainder may still move, and only 1 army of it",
+              "M A1 A2 1" in moves and not any(m.split()[3] == "2" for m in moves),
+              str(moves[:4]))
 
     # ---------------------------------------------------------------- 2
     print("== 2. Range 2 (Logistics): own town is a two-tile destination")
@@ -129,7 +134,8 @@ def main():
         a3, a1 = out["grid"]["A3"], out["grid"]["A1"]
         check("the armies joined the town", a3["armies"] == 2, str(a3["armies"]))
         check("the militia is unchanged", a3["town"]["militia"] == 2, str(a3["town"]["militia"]))
-        check("the mover is spent", a1["moved"] is True, str(a1["moved"]))
+        check("the two armies that left are spent, the remainder is fresh",
+              a1["spent"] == 0 and a3["spent"] == 2, f"a1={a1['spent']}, a3={a3['spent']}")
 
     # a two-tile move still cannot end on, or pass through, an enemy fight tile
     pos = normalised(base())
@@ -163,7 +169,9 @@ def main():
         check("the enemy town was taken (owner is the attacker)",
               a2["owner"] == "S" and a2["town"]["militia"] == 0,
               f"owner={a2['owner']}, militia={a2['town']['militia']}")
-        check("the assault cost the attacker its action", a1["moved"] is True, str(a1["moved"]))
+        check("the assault cost every army that fought (taken tile spent, source spent)",
+              a2["spent"] == a2["armies"] and a1["spent"] == a1["armies"],
+              f"a2 spent={a2['spent']}/{a2['armies']}, a1 spent={a1['spent']}/{a1['armies']}")
 
     pos = normalised(base())
     stack(pos, "A1", "S", 6)

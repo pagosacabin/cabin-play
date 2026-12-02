@@ -201,6 +201,7 @@ def initial_position(board: str = DEFAULT_BOARD) -> dict:
                 "capital": cap_side,
                 "armies": armies,
                 "moved": False,
+                "spent": 0,
                 "built": False,
                 "built_armies": 0,
                 "treasure": None,
@@ -214,6 +215,7 @@ def initial_position(board: str = DEFAULT_BOARD) -> dict:
                 "capital": None,
                 "armies": 0,
                 "moved": False,
+                "spent": 0,
                 "built": False,
                 "built_armies": 0,
                 "treasure": None,
@@ -226,6 +228,7 @@ def initial_position(board: str = DEFAULT_BOARD) -> dict:
                 "capital": None,
                 "armies": 0,
                 "moved": False,
+                "spent": 0,
                 "built": False,
                 "built_armies": 0,
                 "treasure": None,
@@ -238,6 +241,7 @@ def initial_position(board: str = DEFAULT_BOARD) -> dict:
                 "capital": None,
                 "armies": 0,
                 "moved": False,
+                "spent": 0,
                 "built": False,
                 "built_armies": 0,
                 "treasure": None,
@@ -336,6 +340,7 @@ def view_for(position: dict, side: str) -> dict:
                 "capital": tile["capital"] if keep == "capital" else None,
                 "armies": 0,
                 "moved": False,
+                "spent": 0,
                 "built": False,
                 "built_armies": 0,
                 "treasure": None,
@@ -424,9 +429,17 @@ def _normalise_tile(name: str, raw_tile: object) -> dict:
         if armies != 0:
             raise ValueError(f"Neutral militia town {name} cannot have armies")
 
+    # `spent` is the canonical per-tile count of armies that have already moved
+    # or fought this turn (0312). A legacy payload carries only the `moved`
+    # boolean, and a moved stack there was a fully spent one.
     moved = raw_tile.get("moved", False)
     if not isinstance(moved, bool):
         raise ValueError(f"Tile {name} moved flag must be a boolean")
+    spent = raw_tile.get("spent")
+    if spent is None:
+        spent = armies if moved else 0
+    if not _is_strict_int(spent) or spent < 0 or spent > armies:
+        raise ValueError(f"Tile {name} spent must be an int between 0 and armies")
     # `built_armies` is how many of the armies standing here were raised this
     # turn: the RULES make only those immobile, not the whole stack. `built` is
     # kept as the derived boolean so older payloads and the renderer still work.
@@ -461,7 +474,8 @@ def _normalise_tile(name: str, raw_tile: object) -> dict:
         "town": town,
         "capital": capital,
         "armies": armies,
-        "moved": moved,
+        "moved": spent > 0,  # derived: this tile has spent armies this turn
+        "spent": spent,
         "built": built_armies > 0,
         "built_armies": built_armies,
         "treasure": treasure,
@@ -503,7 +517,7 @@ def _tile_from_cell(name: str, cell: object) -> dict:
             tile["terrain"] = "town"
             tile["town"] = {"name": name, "militia": 0}
         if flag == "~":
-            tile["moved"] = True
+            tile["spent"] = armies  # "~" means the whole stack is spent
         return tile
     raise ValueError(f"Tile {name} has an unreadable cell value: {cell!r}")
 
@@ -692,8 +706,19 @@ def _is_attack_target(tile: dict, side: str | None) -> bool:
 
 
 def _movable_armies(tile: dict) -> int:
-    """Armies on this tile that may move: the stack minus any raised this turn."""
-    return max(0, tile["armies"] - tile.get("built_armies", 0))
+    """Armies on this tile that may move this turn (0312).
+
+    The stack minus the armies raised this turn (built) and minus the armies
+    already spent this turn (moved or fought). Splitting a stack therefore
+    spends only the armies that moved, never the whole tile.
+    """
+    return max(0, tile["armies"] - tile.get("built_armies", 0) - tile.get("spent", 0))
+
+
+def _set_spent(tile: dict, value: int) -> None:
+    """Set a tile's spent count, clamped to its armies, keeping `moved` in step."""
+    tile["spent"] = max(0, min(int(value), int(tile["armies"])))
+    tile["moved"] = tile["spent"] > 0
 
 
 def has_tech(position: dict, side: str, tech: str) -> bool:
@@ -823,7 +848,6 @@ def legal_moves(position: dict) -> list[str]:
         for name in board_names(grid)
         if grid[name]["owner"] == side
         and _movable_armies(grid[name]) > 0
-        and not grid[name]["moved"]
     ]
     movable_set = set(movable)
 
@@ -877,7 +901,7 @@ def is_legal(position: dict, move: object) -> bool:
     if dst_name not in dests:
         return False
     src = grid[src_name]
-    if src["owner"] != side or src["moved"] or count > _movable_armies(src):
+    if src["owner"] != side or count > _movable_armies(src):
         return False
     if sup_name is None:
         return True
@@ -890,7 +914,6 @@ def is_legal(position: dict, move: object) -> bool:
     sup = grid[sup_name]
     return (
         sup["owner"] == side
-        and not sup["moved"]
         and sup_count <= _movable_armies(sup)
     )
 
@@ -1044,6 +1067,7 @@ def apply_move(position: dict, move: str, rng: random.Random | None = None) -> d
         pos["gold"][side] += _compute_income(pos, side)
         for tile in grid.values():
             tile["moved"] = False
+            tile["spent"] = 0
             tile["built"] = False
             tile["built_armies"] = 0
         pos["captured_this_turn"] = []
@@ -1180,6 +1204,8 @@ def apply_move(position: dict, move: str, rng: random.Random | None = None) -> d
         # an assault that reduces the defenders without taking the tile would
         # otherwise leave built_armies > armies, which normalisation rejects.
         dst["built_armies"] = min(dst.get("built_armies", 0), dst["armies"])
+        # 0312: defenders that died cannot keep a spent count above what is left.
+        dst["spent"] = min(dst.get("spent", 0), dst["armies"])
 
         if captured:
             src["armies"] -= atk_armies
@@ -1191,7 +1217,7 @@ def apply_move(position: dict, move: str, rng: random.Random | None = None) -> d
             # A pincer's support stays put, so a support-only win leaves the tile
             # taken but unoccupied (0 armies) rather than moving the support in.
             dst["armies"] = atk_armies
-            dst["moved"] = True
+            _set_spent(dst, dst["armies"])  # the armies that took the tile are spent
             dst["built"] = False
             # Nothing on a captured tile was built by its new owner this turn,
             # so the counter must not carry the old owner's `built_armies`
@@ -1206,18 +1232,18 @@ def apply_move(position: dict, move: str, rng: random.Random | None = None) -> d
 
         # The assault is the stack's one action for the turn: moved whether it
         # wins and moves in, falls back, or is destroyed.
-        src["moved"] = True
+        _set_spent(src, src["armies"])
         if sup_name is not None:
-            grid[sup_name]["moved"] = True
+            _set_spent(grid[sup_name], grid[sup_name]["armies"])
         reveal_for(pos, side)
         return pos
 
     # Non-combat move into empty or friendly tile
     src["armies"] -= count
     src["built_armies"] = min(src.get("built_armies", 0), src["armies"])
-    if src["armies"] > 0:
-        src["moved"] = True
-    else:
+    # Only the armies that left are spent; the ones that stayed are still fresh.
+    _set_spent(src, src.get("spent", 0))
+    if src["armies"] == 0:
         src["moved"] = False
         src["built"] = False
 
@@ -1226,7 +1252,9 @@ def apply_move(position: dict, move: str, rng: random.Random | None = None) -> d
             pos["captured_this_turn"].append(dst_name)
     dst["owner"] = side
     dst["armies"] += count
-    dst["moved"] = True
+    # The arrivals are spent; the tile's earlier armies keep their own spent state,
+    # so merging cannot give an army a second move.
+    _set_spent(dst, dst.get("spent", 0) + count)
     _claim_treasure(pos, side, dst)
     win = winner(pos)
     if win is not None:
@@ -1355,12 +1383,15 @@ def _barbarians_attack(position: dict, src: str, dst: str, roller) -> None:
         def_tile["town"]["militia"] = defenders
     else:
         def_tile["armies"] = defenders
+    # 0312: a stack that takes losses cannot keep more spent armies than it has.
+    def_tile["spent"] = min(def_tile.get("spent", 0), def_tile["armies"])
 
     if defenders == 0 and atk > 0:
         # The barbarians take the tile.
         def_tile["owner"] = None
         def_tile["armies"] = 0
         def_tile["moved"] = False
+        def_tile["spent"] = 0
         def_tile["built_armies"] = 0
         if def_tile["town"] is not None:
             def_tile["town"]["militia"] = 0  # occupied: no income until retaken
@@ -1420,6 +1451,8 @@ def barbarian_turn(position: dict, roller=None) -> list[dict]:
         grid[dst]["camp"] = False
         grid[dst]["owner"] = None
         grid[dst]["armies"] = 0
+        grid[dst]["spent"] = 0
+        grid[dst]["moved"] = False
         arrived.add(dst)
         events.append({"from": src, "to": dst, "target": target})
     return events
@@ -1573,10 +1606,16 @@ def selftest() -> int:
     def test_moved_and_built_flags() -> None:
         pos = initial_position("v1.0")
         pos_m = apply_move(pos, "M B5 B4 2")
+        # 0312 count model: the two arrivals are spent, the army left behind is not.
+        assert pos_m["grid"]["B4"]["spent"] == 2
         assert pos_m["grid"]["B4"]["moved"] is True
-        assert pos_m["grid"]["B5"]["moved"] is True
+        assert pos_m["grid"]["B5"]["spent"] == 0
+        assert pos_m["grid"]["B5"]["moved"] is False
         assert not any(m.startswith("M B4 ") for m in legal_moves(pos_m))
-        assert not any(m.startswith("M B5 ") for m in legal_moves(pos_m))
+        # A split stack's remainder can still move (Stephen's playtest case),
+        # and only the remainder: the tile holds 1 fresh army.
+        assert "M B5 B4 1" in legal_moves(pos_m)
+        assert not any(m in legal_moves(pos_m) for m in ("M B5 B4 2", "M B5 B4 3"))
 
         pos_b = apply_move(pos, "B B5 1")
         assert pos_b["grid"]["B5"]["built"] is True
@@ -1675,7 +1714,10 @@ def selftest() -> int:
         assert pos_surv["grid"]["B3"]["owner"] is None
         assert pos_surv["grid"]["B3"]["town"]["militia"] == 1
         assert pos_surv["grid"]["B4"]["armies"] == 1  # lost 2 in the second round
+        # Every army that fought is spent, so the survivor cannot move again.
+        assert pos_surv["grid"]["B4"]["spent"] == 1
         assert pos_surv["grid"]["B4"]["moved"] is True
+        assert not any(m.startswith("M B4 ") for m in legal_moves(pos_surv))
 
         # Pincer win: main advances, support stays put and marked moved
         pos_p = copy.deepcopy(initial_position("v1.0"))
@@ -1708,7 +1750,11 @@ def selftest() -> int:
         assert wiped["grid"]["B3"]["armies"] == 12
         assert wiped["grid"]["B3"]["town"]["militia"] == 0
         assert wiped["grid"]["B4"]["armies"] == 0
-        assert wiped["grid"]["B4"]["moved"] is True
+        # A vacated tile has no armies left to spend; the taken tile's whole
+        # garrison is spent, which is what the count model needs to say.
+        assert wiped["grid"]["B4"]["spent"] == 0
+        assert wiped["grid"]["B3"]["spent"] == 12
+        assert not any(m.startswith("M B3 ") for m in legal_moves(wiped))
         assert wiped["captured_this_turn"] == ["B3"]
 
         # A hopeless assault is destroyed: the stack is gone and still marked moved.
@@ -1717,7 +1763,7 @@ def selftest() -> int:
         pos2["grid"]["B4"]["armies"] = 1
         dead = apply_move(pos2, "M B4 B3 1", rng=SeqRng([1, 6]))
         assert dead["grid"]["B4"]["armies"] == 0
-        assert dead["grid"]["B4"]["moved"] is True
+        assert dead["grid"]["B4"]["spent"] == 0  # vacated: nothing left to spend
         assert dead["grid"]["B3"]["town"]["militia"] == 2  # untouched: the attacker lost the round
         assert dead["grid"]["B3"]["owner"] is None
 

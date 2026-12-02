@@ -1193,7 +1193,8 @@
           <ul>
             <li>A stack moves one tile orthogonally, and any part of it may be left behind (splitting is allowed).</li>
             <li>Moving onto an empty or friendly tile claims it. A tile keeps its owner until somebody takes it: territory is sticky, even after your last army walks off.</li>
-            <li>A stack that has moved or fought cannot move again that turn.</li>
+            <li>Each army may move once per turn. A stack may split: move part of it and the armies left behind are still fresh, so they may move too. An army that has moved or fought is spent until the end of the turn.</li>
+            <li>Merging follows the same count. Moving fresh armies onto a stack spends only the arrivals; the armies that were already there keep their own spent state, so the merged stack may move its fresh count onward and no army moves twice.</li>
             <li><b>Logistics</b> (tech) lets a stack move two tiles along an unblocked path. That stack cannot attack that turn, and cannot move through a tile that would fight.</li>
           </ul>
 
@@ -1204,7 +1205,7 @@
             <li>defender total = defending armies + 1d6 (+1 on a hill) (+2 with a defense relic on the defended tile) (+1 with Fortification)</li>
           </ul>
           <p>The higher total wins the round; a tie goes to the defender. The loser loses 1 army plus 1 more for every 3 points of margin &mdash; margin 1&ndash;2: 1 army, 3&ndash;5: 2, 6&ndash;8: 3, and so on. The winner loses nothing, so a big stack routs a small one fast.</p>
-          <p>Rounds repeat until one side is wiped out or the attacker breaks off. A stack keeps fighting only while its remaining armies are strictly greater than the defenders'; otherwise it stops where it is, marked moved, with its losses. A tile falls only when its defenders reach 0; the surviving attackers then move in. The assault is the stack's one action for the turn either way.</p>
+          <p>Rounds repeat until one side is wiped out or the attacker breaks off. A stack keeps fighting only while its remaining armies are strictly greater than the defenders'; otherwise it stops where it is, its surviving armies spent, with its losses. A tile falls only when its defenders reach 0; the surviving attackers then move in. The assault is the stack's one action for the turn either way.</p>
           <h3>Combined assault</h3>
           <p>A friendly stack adjacent to the target may join: it adds its armies to every round, stays where it is, and takes losses after the main stack. Both stacks are spent for the turn.</p>
           <h3>Towns</h3>
@@ -1683,7 +1684,7 @@ function newState(layout) {
   for (var r = 1; r <= shape.rows; r++) {
     for (var c = 0; c < shape.cols; c++) {
       var id = tileId(c, r);
-      var t = { id: id, terrain: "plains", name: "", owner: null, armies: 0, immobile: 0, moved: false, acquiredPly: 0, capitalSide: null, militia: 0, treasure: null, camp: false, barbarians: 0 };
+      var t = { id: id, terrain: "plains", name: "", owner: null, armies: 0, immobile: 0, spent: 0, acquiredPly: 0, capitalSide: null, militia: 0, treasure: null, camp: false, barbarians: 0 };
       if (HILLS[id]) t.terrain = "hills";
       if (useLayout.towns[id]) { t.terrain = "town"; t.name = useLayout.towns[id].name; t.owner = "neutral"; t.militia = useLayout.towns[id].militia; t.armies = t.militia; }
       if (capByTile[id]) {
@@ -1789,11 +1790,17 @@ function setupReveal(state) {
   state.fog.ember = ids.slice();
 }
 
-// A stack that moved or fought this turn is spent: `moved` is the per-tile
-// spent marker (the engine's `moved: True`), and it zeroes what the stack can
-// do for the rest of the turn -- no highlights, no second move, no support.
-// endPly() clears it for the side whose turn is beginning.
-function movable(t) { return t.moved ? 0 : Math.max(0, t.armies - t.immobile); }
+// 0312: what a stack can still do is a COUNT, not a per-tile flag. `spent`
+// is how many armies on the tile have already moved or fought this turn, and
+// `immobile` is how many were raised this turn; `movable` is the stack minus
+// both. Splitting a stack therefore spends only the armies that moved, so the
+// remainder can still march -- and a merge spends only the arrivals, so the
+// armies that were already there keep their own spent state (no leapfrogging
+// a single army through merges for a second move). endPly() zeroes both
+// counters for the side whose turn is beginning.
+function movable(t) { return Math.max(0, t.armies - (t.immobile || 0) - (t.spent || 0)); }
+// Every army that fought is spent.
+function spendAll(t) { t.spent = t.armies; t.immobile = 0; }
 // A town's militia is its own garrison: while any is left it fights instead
 // of the owner's stack (v1.1 town growth, and the engine's rule).
 function defenseOf(t) {
@@ -2051,10 +2058,11 @@ function finishAssault(a, captured) {
     });
     a.parts.forEach(function (p) {
       if (p.left > 0) { S.tiles[p.id].immobile += p.left; p.left = 0; }
-      S.tiles[p.id].moved = true; // every stack that fought is spent
+      spendAll(S.tiles[p.id]); // every stack that fought is spent
     });
     var wasCamp = !!to.camp;
-    to.owner = a.side; to.armies = adv; to.immobile = adv; to.moved = true;
+    // The armies that took the tile have just moved, so they arrive spent.
+    to.owner = a.side; to.armies = adv; to.immobile = 0; to.spent = adv;
     to.acquiredPly = S.ply; to.militia = 0;
     to.barbarians = 0; to.camp = false; // a cleared camp is an ordinary plain
     if (wasCamp) logLine("barbarians", SIDE_NAME[a.side] + " clears a barbarian camp at " + a.to + " — it is an ordinary plain now.");
@@ -2071,7 +2079,7 @@ function finishAssault(a, captured) {
   a.parts.forEach(function (p) {
     if (p.left > 0) { S.tiles[p.id].immobile += p.left; p.left = 0; }
     var t = S.tiles[p.id];
-    t.moved = true;
+    spendAll(t);
     if (t.immobile > t.armies) t.immobile = t.armies;
     emptyTileOwnership(t);
   });
@@ -2120,11 +2128,14 @@ function doMove(side, fromId, toId, count, supportId) {
     // Plain move: empty, own, or a stronghold with no garrison.
     from.armies -= count;
     from.immobile = Math.min(from.immobile, from.armies);
-    from.moved = true; // whatever army is left at the source is spent
+    from.spent = Math.min(from.spent || 0, from.armies); // only the movers are spent
     emptyTileOwnership(from);
     var took = to.owner !== side;
-    to.owner = side; to.armies += count; to.immobile += count;
-    to.moved = true; // the arriving stack is spent (merged troops too)
+    to.owner = side; to.armies += count;
+    // The arrivals are spent; the tile's earlier armies keep their own count,
+    // so a merge cannot give an army a second move.
+    to.spent = Math.min(to.armies, (to.spent || 0) + count);
+    to.immobile = Math.min(to.immobile || 0, to.armies - to.spent);
     if (took) to.acquiredPly = S.ply;
     logLine("move", SIDE_NAME[side] + " moves " + count + " from " + fromId + " to " + label(toId) + (took ? " — claimed!" : "."));
     if (took) claimTreasure(side, toId);
@@ -2158,7 +2169,7 @@ function endPly() {
   // The incoming side's armies are all fresh.
   for (var id in S.tiles) {
     var t = S.tiles[id];
-    if (t.owner === S.turn) { t.immobile = 0; t.moved = false; }
+    if (t.owner === S.turn) { t.immobile = 0; t.spent = 0; }
   }
   revealFor(S.turn);
   flavorLine("turn", S.turn);
@@ -2709,7 +2720,8 @@ function renderSel() {
   var ownerTag = t.owner ? '<span class="tag ' + t.owner + '">' + SIDE_NAME[t.owner] + "</span>" : '<span class="tag">Unclaimed</span>';
   var html = '<div class="selhead"><span class="where">' + label(ui.sel) + "</span>" + ownerTag + "</div>" +
     "<p>" + terrainName + " · <b>" + t.armies + "</b> " + (t.armies === 1 ? "army" : "armies") + " here" +
-    (t.owner === side ? " · <b>" + movable(t) + "</b> ready to move" : "") + "</p>" +
+    (t.owner === side ? " · <b>" + movable(t) + "</b> ready to move" : "") +
+    (t.spent > 0 ? " · <span style=\"color:var(--ink-soft)\">" + t.spent + " spent</span>" : "") + "</p>" +
     (t.treasure ? "<p><b>" + treasureDesc(t) + "</b></p>" : "");
 
   if (isHumanTurn() && t.owner === side && movable(t) > 0) {
@@ -3040,7 +3052,7 @@ function statePayload(side) {
   var tiles = {};
   Object.keys(S.tiles).forEach(function (id) {
     var t = S.tiles[id];
-    tiles[id] = { terrain: t.terrain, name: t.name, owner: t.owner, armies: t.armies, militia: t.militia || 0, defenders: defenseOf(t), ready: movable(t), treasure: t.treasure ? { kind: t.treasure.kind, bonus: t.treasure.bonus } : null, camp: !!t.camp, barbarians: t.barbarians || 0 };
+    tiles[id] = { terrain: t.terrain, name: t.name, owner: t.owner, armies: t.armies, militia: t.militia || 0, immobile: t.immobile || 0, spent: t.spent || 0, defenders: defenseOf(t), ready: movable(t), treasure: t.treasure ? { kind: t.treasure.kind, bonus: t.treasure.bonus } : null, camp: !!t.camp, barbarians: t.barbarians || 0 };
   });
   return {
     game: "pocket-conquest",
@@ -3266,7 +3278,11 @@ function adoptState(remote) {
         }
         if (typeof rt.barbarians !== "undefined") S.tiles[id].barbarians = rt.barbarians | 0;
         if (typeof rt.camp !== "undefined") S.tiles[id].camp = !!rt.camp;
-        if (typeof rt.moved !== "undefined") S.tiles[id].moved = !!rt.moved;
+        if (typeof rt.immobile !== "undefined") S.tiles[id].immobile = rt.immobile | 0;
+        if (typeof rt.spent !== "undefined") S.tiles[id].spent = rt.spent | 0;
+        // A bridge older than 0312 sends only the boolean: a moved stack there
+        // was a fully spent one.
+        else if (typeof rt.moved !== "undefined") S.tiles[id].spent = rt.moved ? (rt.armies | 0) : 0;
       }
     });
     if (remote.gold) S.gold = { nord: remote.gold.nord | 0, ember: remote.gold.ember | 0 };
@@ -3283,7 +3299,7 @@ function adoptState(remote) {
     // endPly() does locally (0306). Without it a page tile spent before the
     // turn was sent would stay blocked after the bridge answered.
     for (var tid in S.tiles) {
-      if (S.tiles[tid].owner === S.turn) S.tiles[tid].moved = false;
+      if (S.tiles[tid].owner === S.turn) S.tiles[tid].spent = 0;
     }
     if (remote.fog && remote.fog.nord && remote.fog.ember) {
       S.fog = { nord: remote.fog.nord.slice(), ember: remote.fog.ember.slice() };
@@ -3298,12 +3314,12 @@ function encodeState() {
   var legacy = shape.cols === 6 && shape.rows === 5; // a v1.0 game keeps the old format
   var slim = legacy
     ? { v: 2, layout: S.layout ? cloneLayout(S.layout) : fixedLayout(V10_SHAPE), gold: S.gold, turn: S.turn, ply: S.ply, winner: S.winner, tiles: {}, treasure: {} }
-    : { v: 3, shape: { cols: shape.cols, rows: shape.rows }, layout: S.layout ? cloneLayout(S.layout) : fixedLayout(shape), gold: S.gold, turn: S.turn, ply: S.ply, winner: S.winner, tiles: {}, treasure: {}, fog: S.fog ? { nord: S.fog.nord.slice(), ember: S.fog.ember.slice() } : null };
+    : { v: 4, shape: { cols: shape.cols, rows: shape.rows }, layout: S.layout ? cloneLayout(S.layout) : fixedLayout(shape), gold: S.gold, turn: S.turn, ply: S.ply, winner: S.winner, tiles: {}, treasure: {}, fog: S.fog ? { nord: S.fog.nord.slice(), ember: S.fog.ember.slice() } : null };
   slim.spent = {};
   Object.keys(S.tiles).forEach(function (id) {
     var t = S.tiles[id];
     slim.tiles[id] = legacy ? [t.owner, t.armies, t.acquiredPly] : [t.owner, t.armies, t.acquiredPly, t.militia || 0, t.barbarians || 0, t.camp ? 1 : 0];
-    if (t.moved) slim.spent[id] = 1;
+    if (t.spent > 0) slim.spent[id] = t.spent; // 0312: counts, not a marker (v4)
     if (t.treasure) slim.treasure[id] = { kind: t.treasure.kind, bonus: t.treasure.bonus };
   });
   var json = JSON.stringify(slim);
@@ -3349,11 +3365,18 @@ function decodeState(code) {
     var tr = slim.treasure && slim.treasure[id];
     fresh.tiles[id].treasure = tr ? { kind: tr.kind, bonus: tr.bonus || null } : null;
   });
-  // The spent marker travels with the code (0306): a mid-turn position keeps
-  // its spent stacks spent. Older codes carry no `spent` map and decode fresh.
+  // The spent counts travel with the code (0306 marker, 0312 counts): a
+  // mid-turn position keeps exactly the armies that already moved spent.
+  // A v3 or older code carries the old 1-per-tile marker, where a moved tile
+  // meant a fully spent stack, so it decodes to spent = armies.
   if (slim.spent) {
     Object.keys(slim.spent).forEach(function (id) {
-      if (fresh.tiles[id]) fresh.tiles[id].moved = !!slim.spent[id];
+      var ft = fresh.tiles[id];
+      if (!ft) return;
+      var v = slim.spent[id];
+      if (!v) return;
+      if (slim.v >= 4) ft.spent = Math.max(0, Math.min(ft.armies, v | 0));
+      else ft.spent = ft.armies;
     });
   }
   // Fog came in with v1.1: a code that carries it restores the sender's exact

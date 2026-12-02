@@ -40,7 +40,13 @@ other tile you own 2 (a plain or a hill you have claimed).
   (splitting is allowed).
 - Moving onto an empty or friendly tile claims it. A tile keeps its owner until
   somebody takes it.
-- A stack that has moved or fought cannot move again that turn (marked `~`).
+- Each army may move once per turn. A stack may split: move part of it, and
+  the armies left behind are still fresh and may move too. An army that has
+  moved or fought is *spent* until the end of the turn (a stack with spent
+  armies is marked `~`).
+- Merging follows the same count: moving fresh armies onto a stack spends only
+  the arrivals, so the merged stack may move its fresh count onward and no army
+  ever moves twice.
 - **Logistics** (tech) lets a stack move two tiles along an unblocked path. A
   stack that moves two tiles may not attack that turn, and may not move through
   a tile that would fight.
@@ -60,8 +66,8 @@ army plus 1 more for every 3 points of margin (margin 1–2: 1 army, 3–5: 2, 6
 
 Rounds repeat until one side is wiped out or the attacker breaks off. A stack
 keeps fighting only while its remaining armies are strictly greater than the
-defenders'; otherwise it stops and stays where it is, marked moved, with its
-losses. A tile falls only when its defenders reach 0; the surviving attackers
+defenders'; otherwise it stops and stays where it is, its surviving armies
+spent, with its losses. A tile falls only when its defenders reach 0; the surviving attackers
 then move in.
 
 **Pincer (+).** A friendly stack adjacent to the target may join: it adds its

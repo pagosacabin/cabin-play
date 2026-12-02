@@ -273,9 +273,24 @@ def engine_position_from_page(raw, side, capitals=None):
 
         ready = cell.get("ready", armies)
         ready = _int(ready, "tile %s ready" % name, 0, armies) if armies else 0
-        immobile = armies - ready
-        moved = bool(armies > 0 and ready == 0)
-        built_armies = 0 if moved else immobile
+        # 0312: spent is a count of armies, per tile. A page that sends it (and
+        # `immobile`, the armies raised this turn) maps exactly; an older page
+        # that sends only `ready` keeps the old inference: ready 0 means the
+        # stack had moved, otherwise the immobile armies were the built ones.
+        if cell.get("spent") is None and cell.get("immobile") is None:
+            immobile = armies - ready
+            moved = bool(armies > 0 and ready == 0)
+            spent = armies if moved else 0
+            built_armies = 0 if moved else immobile
+        else:
+            immobile = _int(cell.get("immobile", 0), "tile %s immobile" % name, 0, armies) if armies else 0
+            spent = _int(cell.get("spent", 0), "tile %s spent" % name, 0, armies) if armies else 0
+            if immobile + spent > armies:
+                raise GameStateError(
+                    "tile %s has immobile %d + spent %d > armies %d" % (name, immobile, spent, armies)
+                )
+            built_armies = immobile
+            moved = spent > 0
 
         grid[name] = {
             "terrain": terrain,
@@ -284,6 +299,7 @@ def engine_position_from_page(raw, side, capitals=None):
             "capital": capital,
             "armies": armies,
             "moved": moved,
+            "spent": spent,
             "built": built_armies > 0,
             "built_armies": built_armies,
             "treasure": _treasure(cell.get("treasure"), name),
@@ -339,13 +355,16 @@ def page_state_from_engine(position):
         owner = tile["owner"]
         armies = tile["armies"]
         immobile = 0
+        spent = 0
         if terrain == "town" and owner is None and tile["town"] and tile["town"]["militia"] > 0:
             owner_page = "neutral"
             armies = tile["town"]["militia"]
         else:
             owner_page = ENGINE_OWNER_TO_PAGE.get(owner)
-            immobile = armies if tile["moved"] else tile.get("built_armies", 0)
-            immobile = max(0, min(immobile, armies))
+            # 0312: the two reasons an army cannot move travel separately --
+            # `immobile` (built this turn) and `spent` (moved or fought).
+            immobile = max(0, min(tile.get("built_armies", 0), armies))
+            spent = max(0, min(tile.get("spent", 0), armies - immobile))
         tiles[name] = {
             "id": name,
             "terrain": ENGINE_TERRAIN_TO_PAGE.get(terrain, terrain),
@@ -353,6 +372,7 @@ def page_state_from_engine(position):
             "owner": owner_page,
             "armies": armies,
             "immobile": immobile,
+            "spent": spent,
             "acquiredPly": ply if name in position.get("captured_this_turn", []) else 0,
             "treasure": dict(tile["treasure"]) if tile.get("treasure") else None,
             "camp": bool(tile.get("camp", False)),

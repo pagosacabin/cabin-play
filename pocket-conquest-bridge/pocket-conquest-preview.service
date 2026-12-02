@@ -1,0 +1,42 @@
+# 0309: the v1.1 preview bridge, alongside the live v1.0 bridge.
+# Mirrors pocket-conquest-bridge.service (same hardening, same key source via
+# run.sh -> ~/.hermes/.env) and differs only in the port, the deployed copy and
+# the mount prefixes it accepts.
+# 0328: added to the repo so both instances' state dirs are reviewable together;
+# the host copy in ~/.config/systemd/user/ is the deployed one.
+[Unit]
+Description=pocket-conquest-preview-bridge — v1.1 DeepSeek opponent endpoint for the Pocket Conquest preview
+Documentation=file:///home/astroboy/.local/share/pocket-conquest-preview/app/README.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/astroboy/.local/share/pocket-conquest-preview/app
+Environment=PC_BRIDGE_PORT=8768
+# The live mount and the preview mount: Serve keeps the prefix in the forwarded
+# path, so both forms must route. Longest prefix is stripped first.
+Environment=PC_BRIDGE_MOUNT_PREFIXES=/pocket-conquest-preview,/pocket-conquest
+ExecStart=/home/astroboy/.local/share/pocket-conquest-preview/app/run.sh
+Restart=on-failure
+RestartSec=3
+StandardError=journal
+# The key comes from ~/.hermes/.env via run.sh; it is not repeated here.
+
+# Hardening: identical to the live unit.
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+# 0328: its own writable state dir, so the preview never reads the live games
+# (and vice versa).
+StateDirectory=pocket-conquest-preview
+
+[Install]
+WantedBy=default.target

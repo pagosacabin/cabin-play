@@ -399,12 +399,39 @@ static bool parse_live_name(const char *nm, uint32_t *out)
     return true;
 }
 
+/* 0334: is this LIVE<digits>.BIN one frame?  1 = yes, 0 = wrong size (and unlinked when
+ * the card allows it), -1 = cannot tell.  The -1 case matters: a stat that fails is not
+ * proof the file is bad (Copilot review, finding 3), so nothing is deleted on it -- the
+ * caller treats it as a storage fault instead.  A file that is not exactly FB_BYTES is a
+ * leftover from a failing write (0278), never a photo: it is not counted, not ordered, and
+ * not shown, and its number is not allowed to become the next index. */
+static int live_file_is_frame(const char *name)
+{
+    char full[320];   /* LIVE_DIR + a 255-byte dirent name + "/" + NUL */
+    snprintf(full, sizeof(full), LIVE_DIR "/%s", name);
+    struct stat st;
+    if (stat(full, &st) != 0 || !S_ISREG(st.st_mode)) return -1;
+    if (st.st_size == (off_t)FB_BYTES) return 1;
+    int rc = unlink(full);
+    app_logf("live       : %s is not a frame (%lld B, want %u) -> %s\n",
+             name, (long long)st.st_size, (unsigned)FB_BYTES,
+             rc == 0 ? "removed" : "left in place (the card refused the unlink)");
+    if (rc != 0 && errno != ENOENT) s_storage_fault = true;
+    return 0;
+}
+
 static void live_scan(void)
 {
     DIR *d = opendir(LIVE_DIR);
     s_lib_count = 0;
     s_lib_max = 0;
-    if (!d) return;
+    if (!d) {
+        /* 0334 (Copilot review, finding 1): a mounted card whose directory will not open
+         * is failing, not empty.  Calling it empty would put the "no photos" notice up
+         * and, with a zero count, the slideshow gate would never retry. */
+        if (s_mounted) s_storage_fault = true;
+        return;
+    }
     struct dirent *e;
     uint32_t maxidx = 0, n = 0;
     while ((e = readdir(d)) != NULL) {
@@ -421,18 +448,9 @@ static void live_scan(void)
          * order, and remove it when the card lets us, so the hole cannot be listed
          * again at the next boot.  The next index stays max+1 over the files that ARE
          * frames (0277's finding 8), so a cleaned hole cannot overwrite a file. */
-        char full[320];   /* LIVE_DIR + a 255-byte dirent name + "/" + NUL */
-        snprintf(full, sizeof(full), LIVE_DIR "/%s", e->d_name);
-        struct stat st;
-        bool sized = (stat(full, &st) == 0) && S_ISREG(st.st_mode);
-        if (!sized || st.st_size != (off_t)FB_BYTES) {
-            int rc = unlink(full);
-            app_logf("live       : %s is not a frame (%lld B, want %u) -> %s\n",
-                     e->d_name, sized ? (long long)st.st_size : -1LL, (unsigned)FB_BYTES,
-                     rc == 0 ? "removed" : "left in place (the card refused the unlink)");
-            if (rc != 0 && errno != ENOENT) s_storage_fault = true;
-            continue;
-        }
+        int usable = live_file_is_frame(e->d_name);
+        if (usable < 0) { s_storage_fault = true; continue; }   /* cannot tell: no delete */
+        if (usable == 0) continue;                              /* not a frame: excluded */
         if (idx + 1 > maxidx) maxidx = idx + 1;
         n++;
     }
@@ -568,7 +586,10 @@ static uint16_t  s_order_cap, s_order_n, s_order_pos;
 static bool order_build(void)
 {
     DIR *d = opendir(LIVE_DIR);
-    if (!d) return false;
+    if (!d) {
+        if (s_mounted) s_storage_fault = true;   /* 0334: failing, not empty */
+        return false;
+    }
     /* the order holds indices, so the cap has to follow the highest index, not the
      * file count -- and indices above 65535 would not fit; those are refused below */
     uint16_t cap = (uint16_t)(s_lib_max ? s_lib_max : 1);   /* s_lib_max <= 65535 by the store guard */
@@ -584,8 +605,12 @@ static bool order_build(void)
     struct dirent *e;
     while ((e = readdir(d)) != NULL && s_order_n < s_order_cap) {
         uint32_t idx;
-        if (parse_live_name(e->d_name, &idx) && idx < 65535u)
-            s_order[s_order_n++] = (uint16_t)idx;   /* 65535 entries is the ceiling */
+        if (!parse_live_name(e->d_name, &idx) || idx >= 65535u) continue;
+        /* 0334 (Copilot review, finding 2): the order is built from the same rule the
+         * scan counts by, so a non-frame that the card refused to unlink cannot re-enter
+         * the shuffle and be read as a truncated photo. */
+        if (live_file_is_frame(e->d_name) != 1) continue;
+        s_order[s_order_n++] = (uint16_t)idx;   /* 65535 entries is the ceiling */
     }
     closedir(d);
     for (int i = (int)s_order_n - 1; i > 0; i--) {          /* Fisher-Yates */
@@ -1265,6 +1290,12 @@ void live_start(esp_lcd_panel_handle_t panel)
         splash_released("SD error on the panel");   /* the logo must give way to the error */
         app_logf("sd         : no card at boot -- error on panel, retrying every %d s\n",
                  SD_RETRY_MS / 1000);
+    } else if (s_lib_count == 0 && s_storage_fault) {
+        /* 0334: the card mounted but its library could not be read (opendir/stat
+         * failure).  "No photos" would be a lie about a card that is failing. */
+        show_storage_notice("library unreadable at boot");
+        splash_released("storage notice on the panel");
+        app_logf("sd         : card mounted but the library could not be read -- storage notice\n");
     } else if (s_lib_count == 0) {
         /* 0282: the card mounted, so 0277's "cannot contact the card" would be a lie,
          * and holding the splash is indistinguishable from a hang.  Say the true
@@ -1431,7 +1462,12 @@ void live_start(esp_lcd_panel_handle_t panel)
                 s_mounted = true;
                 live_scan();
                 order_build();
-                if (s_lib_count == 0) {
+                if (s_lib_count == 0 && s_storage_fault) {
+                    /* 0334: the card came back but its library cannot be read -- the
+                     * storage notice, not "no photos". */
+                    show_storage_notice("library unreadable");
+                    app_logf("sd         : card came back but the library could not be read -- storage notice\n");
+                } else if (s_lib_count == 0) {
                     /* 0282: the card is readable now, but there is nothing to show --
                      * the same third state as at boot, said the same way. */
                     show_notice(NOTICE_NO_PHOTOS, NOTICE_NO_PHOTOS_W, NOTICE_NO_PHOTOS_H,

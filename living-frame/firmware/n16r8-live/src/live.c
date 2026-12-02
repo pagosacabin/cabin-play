@@ -587,7 +587,10 @@ static bool order_build(void)
 {
     DIR *d = opendir(LIVE_DIR);
     if (!d) {
-        if (s_mounted) s_storage_fault = true;   /* 0334: failing, not empty */
+        /* 0334 (Copilot review pass 2, finding 1): a failed open of a mounted card's
+         * directory is a fault AND a dead cycle -- without s_order_dead the caller
+         * returns without ever putting the storage notice up. */
+        if (s_mounted) { s_storage_fault = true; s_order_dead = true; }
         return false;
     }
     /* the order holds indices, so the cap has to follow the highest index, not the
@@ -609,7 +612,9 @@ static bool order_build(void)
         /* 0334 (Copilot review, finding 2): the order is built from the same rule the
          * scan counts by, so a non-frame that the card refused to unlink cannot re-enter
          * the shuffle and be read as a truncated photo. */
-        if (live_file_is_frame(e->d_name) != 1) continue;
+        int usable = live_file_is_frame(e->d_name);
+        if (usable < 0) { s_storage_fault = true; continue; }   /* pass 2, finding 2 */
+        if (usable != 1) continue;
         s_order[s_order_n++] = (uint16_t)idx;   /* 65535 entries is the ceiling */
     }
     closedir(d);
@@ -1312,6 +1317,7 @@ void live_start(esp_lcd_panel_handle_t panel)
      * first card photo is published, so the first slide must not wait out a dwell. */
     int64_t last_show = esp_timer_get_time() - (int64_t)DWELL_MS * 1000;
     int64_t last_mount_try = esp_timer_get_time();
+    int64_t last_scan_try = esp_timer_get_time();   /* 0334: retry a failed library read */
     uint32_t mount_tries = 0;              /* 0277: for rate-limiting the retry log */
     uint32_t show_idx = 0;
     int last_level = 1;
@@ -1479,6 +1485,23 @@ void live_start(esp_lcd_panel_handle_t panel)
                     app_logf("sd         : card came back, library %u frames\n",
                              (unsigned)s_lib_count);
                 }
+            }
+        }
+
+        /* 0334 (Copilot review pass 2, finding 3): a mounted card whose scan failed has
+         * zero usable frames, so the slideshow gate above never runs and 0277's remount
+         * retry cannot help -- the card never went away.  Re-list the directory on the
+         * same 3 s beat so recovery is detected without a power cycle. */
+        if (s_storage_fault && s_mounted && s_lib_count == 0 &&
+            now - last_scan_try > (int64_t)STORAGE_RETRY_MS * 1000) {
+            last_scan_try = now;
+            live_scan();
+            order_build();
+            if (s_lib_count) {
+                clear_storage_notice();
+                last_show = esp_timer_get_time() - (int64_t)DWELL_MS * 1000;
+                app_logf("storage    : the library reads again -- %u frames\n",
+                         (unsigned)s_lib_count);
             }
         }
 

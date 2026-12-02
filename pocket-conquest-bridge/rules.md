@@ -138,7 +138,8 @@ keep a token per tech beside your gold.
   income to anyone until a player stack destroys the occupying barbarians. Then
   the town is normal again with 0 militia and regrows. An occupied town has 0
   militia and never holds a stack, so the only thing defending it is the
-  barbarian stack itself.
+  barbarian stack itself. If militia and barbarians are ever both present on one
+  town, an attacker must clear both groups to take it.
 - Attacking an occupied town with a stack means fighting the barbarians that
   hold it, and you take the town only if you destroy them. If your stack breaks
   off, the barbarians keep the town.

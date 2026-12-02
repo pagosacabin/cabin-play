@@ -3334,6 +3334,7 @@ function aiNoobTurn(side, foe) {
    ADV_LOGISTICS_TWO     use a two-tile Logistics march to close distance
    Every target/look is gated by isRevealed: no lever may use hidden information. */
 var ADV_BUILD_TOWN_BONUS = 2;
+var ADV_ATTACK_TOWN_BONUS = 2;   // a winnable town/capital outranks a weaker plain
 var ADV_PARITY_ATTACK = true;
 var ADV_DEFEND = true;
 var ADV_TREASURE = true;
@@ -3373,7 +3374,9 @@ function aiAdvancedTurn(side, foe) {
         if (tt.terrain !== "capital" && tt.terrain !== "town") return false;
         return neighbors(tid).some(function (n) {
           var nt = S.tiles[n];
-          return nt && nt.owner && nt.owner !== side && nt.armies > 0;
+          // Only a revealed enemy stack is a known threat (adjacency reveals it,
+          // but the gate is explicit: fog honesty is a rule, not a coincidence).
+          return nt && isRevealed(side, n) && nt.owner && nt.owner !== side && nt.armies > 0;
         });
       });
       for (var ti = 0; ti < threats.length; ti++) {
@@ -3381,7 +3384,9 @@ function aiAdvancedTurn(side, foe) {
         if (th === id) continue;
         if (ns.indexOf(th) >= 0) { doMove(side, id, th, myCount, null); return; }
         var step = neighbors(th).filter(function (n) {
-          return ns.indexOf(n) >= 0 && !isAttackTarget(S.tiles[n], side);
+          var nt = S.tiles[n];
+          // A face-down neighbour is unknown: it may be interposed through.
+          return ns.indexOf(n) >= 0 && !(isAttackTarget(nt, side) && isRevealed(side, n));
         });
         if (step.length) { doMove(side, id, step[0], myCount, null); return; }
       }
@@ -3398,7 +3403,12 @@ function aiAdvancedTurn(side, foe) {
       });
       var def = defenseOf(nt);
       var wins = ADV_PARITY_ATTACK && help > 0 ? (myCount + help >= def) : (myCount + help > def);
-      if (wins && (!target || def < defenseOf(S.tiles[target]))) { target = n; supportId = helpId; }
+      function targetScore(tid) {
+        var tt = S.tiles[tid];
+        var bonus = (tt.terrain === "town" || tt.terrain === "capital") ? ADV_ATTACK_TOWN_BONUS : 0;
+        return defenseOf(tt) - bonus;
+      }
+      if (wins && (!target || targetScore(n) < targetScore(target))) { target = n; supportId = helpId; }
     });
     if (target) { doMove(side, id, target, myCount, supportId); return; }
 
@@ -3420,8 +3430,9 @@ function aiAdvancedTurn(side, foe) {
       Object.keys(dests).forEach(function (n) {
         if (dests[n] !== 2) return;
         var nt = S.tiles[n];
-        if (!nt || isAttackTarget(nt, side)) return;
-        var d = manhattan(n, goal) + (nt.owner === side ? 0 : 0);
+        // Same fog rule: never skip a destination because of a hidden defender.
+        if (!nt || (isAttackTarget(nt, side) && isRevealed(side, n))) return;
+        var d = manhattan(n, goal);
         if (d < bestD) { bestD = d; best2 = n; }
       });
       if (best2 && bestD < manhattan(id, goal)) { doMove(side, id, best2, myCount, null); return; }

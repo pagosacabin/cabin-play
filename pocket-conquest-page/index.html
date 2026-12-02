@@ -3605,7 +3605,14 @@ function aiAdvancedTurn(side, foe, forcedArchetype) {
       var t = S.tiles[id];
       if (t.terrain !== "town" || t.owner === side) continue;
       if (!isRevealed(side, id)) continue;
-      var need = defenseOf(t);                  // what stands there NOW
+      // What stands there NOW. The window is deliberately not inflated by a
+      // speculative militia growth: on the spec's own scripted position (capital
+      // two tiles from a militia-1 town, one movable army after the opening build,
+      // 10 gold) a stricter window never opens and the town is not taken by turn 3.
+      // The assault itself is gated on `total > defense` in the strike pass below,
+      // so the exception can never attack at parity -- it spends, marches, and
+      // attacks only on a real win.
+      var need = defenseOf(t);
       if (need < 1) need = 1;
       var reach = 9, force = 0;
       for (var sid in S.tiles) {

@@ -20,8 +20,9 @@ neighbours (no diagonals).
   and its militia defends it before any stack does.
 - **Plains** — everything else: 2 gold.
 
-A new game starts with both capitals held by their own side with 3 armies each
-and 10 gold a side. Nordhold moves first.
+A new game starts with both capitals held by their own side and 10 gold a side.
+Nordhold always moves first; Emberhold starts with 4 armies to Nordhold's 3 as
+the second player's compensation. (A v1.0 6×5 game keeps the old 3/3 setup.)
 
 ## Income and building
 

@@ -32,9 +32,11 @@ BOARDS = {
             "E3": ("Millbrook", 1),
         },
         # One capital in rows 1-2, one in rows 6-7, Manhattan >= 5, never on a hill.
+        # 0322: Nordhold (S) always moves first, so Ember (R) is the second player
+        # and starts with 4 armies to Nordhold's 3 as the tempo compensation.
         "capitals": {
             "B2": ("S", 3),
-            "F6": ("R", 3),
+            "F6": ("R", 4),
         },
     },
     "v1.0": {

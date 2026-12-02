@@ -46,13 +46,16 @@ def test_board_shape():
     assert hills == {"B1", "C2", "D4", "F1", "A5", "D6", "G3"}, sorted(hills)
     assert towns == {"Northford": 1, "Crossroads": 2, "Southmere": 1, "Millbrook": 1}, towns
     assert len(caps) == 2 and {v[0] for v in caps.values()} == {"S", "R"}, caps
+    # 0322: Nordhold (S) moves first in every mode, so Ember (R) — always the
+    # second player — starts with one extra army at its capital (4 to 3).
+    by_side = {side: armies for (side, armies) in caps.values()}
+    assert by_side == {"S": 3, "R": 4}, caps
     rows = sorted(int(n[1]) for n in caps)
     assert rows[0] in (1, 2) and rows[1] in (6, 7), rows
     (a, b) = sorted(caps)
     dist = abs(pc.COLS.index(a[0]) - pc.COLS.index(b[0])) + abs(int(a[1]) - int(b[1]))
     assert dist >= 5, dist
-    assert all(v[1] == 3 for v in caps.values()), caps
-    return f"49 tiles, capitals {sorted(caps)} (manhattan {dist}), 7 hills, 4 towns {sorted(towns)}"
+    return f"49 tiles, capitals {sorted(caps)} {caps} (manhattan {dist}), 7 hills, 4 towns {sorted(towns)}"
 
 
 def page_payload(pos):

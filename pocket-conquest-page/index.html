@@ -1342,7 +1342,7 @@
             <li><b>Towns</b> &mdash; Northford (militia 1), Crossroads (militia 2), Southmere (militia 1), Millbrook (militia 1). A town pays 4 gold to its owner, and its militia defends before any stack does.</li>
             <li><b>Plains</b> &mdash; everything else: 2 gold.</li>
           </ul>
-          <p>A new game gives each side its own capital with 3 armies and 10 gold. Nordhold moves first.</p>
+          <p>A new game gives Nordhold 3 armies at its capital and Emberhold 4, with 10 gold a side. Nordhold moves first; Emberhold starts with 4 armies to Nordhold's 3 as the second player's compensation.</p>
 
           <h2>Income and building</h2>
           <ul>
@@ -1876,7 +1876,12 @@ function newState(layout) {
       if (capByTile[id]) {
         var sideForCap = capByTile[id];
         t.terrain = "capital"; t.name = CAPITAL_NAMES[sideForCap] || (sideForCap === "nord" ? "Nordhold" : "Emberhold");
-        t.owner = sideForCap; t.armies = 3; t.acquiredPly = 0; t.capitalSide = sideForCap;
+        t.owner = sideForCap;
+        // 0322: in v1.1 Nordhold (nord) always moves first, so Ember starts with
+        // 4 armies at its capital to Nordhold's 3 — the second player's tempo
+        // compensation. A v1.0 6x5 game keeps the old 3/3 setup.
+        t.armies = (shape.cols === 7 && sideForCap === "ember") ? 4 : 3;
+        t.acquiredPly = 0; t.capitalSide = sideForCap;
       }
       tiles[id] = t;
     }
@@ -3515,7 +3520,7 @@ function statePayload(side, opts) {
     fog: S.fog ? { nord: S.fog.nord.slice(), ember: S.fog.ember.slice() } : null,
     board: tiles,
     legal: legalSummary(side, mask),
-    rules: "Army costs 5 gold, built at your capital or a town you own. Stacks move 1 tile orthogonally per turn (2 with the Logistics tech; a stack that moves 2 tiles cannot attack). Combat is an assault fought in rounds: attacker rolls combined armies + 1d6 (+1 with the Smithing tech) vs defender armies + 1d6 (+1 defender on hills, +1 with the Fortification tech); higher total wins the round, ties to the defender; the loser loses 1 army plus 1 more per 3 points of margin, the winner loses none; rounds repeat until the defenders hit 0 or the attacker breaks off (an assault from a plan presses on while it outnumbers the defenders, then breaks off); a support stack joins the assault and is spent for the turn; a tile falls only at 0 defenders. Tech tree (flat, no prerequisites, at most one research per turn at any point in your turn before you end it — after moving or building is fine — cost paid at once): smithing 10g (+1 your assault rounds), fortification 10g (+1 your defense rounds), logistics 15g (move 2 tiles), banking 15g (each town you own pays 5 instead of 4). Tech bonuses add to relic bonuses. Treasures: 3-4 plain tiles carry a treasure (2-3 in a v1.0 6x5 game), at least 2 spaces from any capital or town, as a field {kind: gold|armies|relic, bonus: attack|defense|null}; moving onto one claims it — gold pays +10 gold, armies adds 3 armies to the claiming stack, and both then clear the field; a relic keeps its field, its owner is the holder, and it gives +2 — an attack relic to assault rolls launched from that tile, a defense relic to rolls defending that tile. Income at end of your turn: capital 5, town 4, other tile 2; with Banking each town you own pays 5 instead of 4. Fog of war (v1.1): towns, treasures and barbarian camps start face-down and capitals, hills and plains are visible; a tile flips and stays revealed when a stack of yours stands on it or moves adjacent to it, and both capitals' neighbours start revealed. The board you are given shows '?' on tiles you have not revealed, and you must not plan on their contents. Barbarians (v1.1): three hidden camps hold 2 barbarian armies each; after each player's turn every revealed barbarian stack steps 1 tile toward the nearest player stack or town (ties to the lower tile name) and attacks it as the attacker under the assault rules if it lands there; barbarians never enter a capital; a camp whose stack is destroyed becomes an ordinary plain; barbarians that beat a town's militia occupy it and it pays no income until a stack destroys them. An occupied town has 0 militia and does not regrow until the barbarians are destroyed; if militia and barbarians are ever both present, an attacker must clear both groups to take the town. Win by occupying the enemy capital (" + capitalOf(other(side)) + "). Reply with JSON: {research:[tech], builds:[{tile,count}], moves:[{from,to,count,support?}]}."  };
+    rules: "Nordhold moves first; in v1.1 Emberhold starts with 4 armies to Nordhold's 3 as the second player's compensation. Army costs 5 gold, built at your capital or a town you own. Stacks move 1 tile orthogonally per turn (2 with the Logistics tech; a stack that moves 2 tiles cannot attack). Combat is an assault fought in rounds: attacker rolls combined armies + 1d6 (+1 with the Smithing tech) vs defender armies + 1d6 (+1 defender on hills, +1 with the Fortification tech); higher total wins the round, ties to the defender; the loser loses 1 army plus 1 more per 3 points of margin, the winner loses none; rounds repeat until the defenders hit 0 or the attacker breaks off (an assault from a plan presses on while it outnumbers the defenders, then breaks off); a support stack joins the assault and is spent for the turn; a tile falls only at 0 defenders. Tech tree (flat, no prerequisites, at most one research per turn at any point in your turn before you end it — after moving or building is fine — cost paid at once): smithing 10g (+1 your assault rounds), fortification 10g (+1 your defense rounds), logistics 15g (move 2 tiles), banking 15g (each town you own pays 5 instead of 4). Tech bonuses add to relic bonuses. Treasures: 3-4 plain tiles carry a treasure (2-3 in a v1.0 6x5 game), at least 2 spaces from any capital or town, as a field {kind: gold|armies|relic, bonus: attack|defense|null}; moving onto one claims it — gold pays +10 gold, armies adds 3 armies to the claiming stack, and both then clear the field; a relic keeps its field, its owner is the holder, and it gives +2 — an attack relic to assault rolls launched from that tile, a defense relic to rolls defending that tile. Income at end of your turn: capital 5, town 4, other tile 2; with Banking each town you own pays 5 instead of 4. Fog of war (v1.1): towns, treasures and barbarian camps start face-down and capitals, hills and plains are visible; a tile flips and stays revealed when a stack of yours stands on it or moves adjacent to it, and both capitals' neighbours start revealed. The board you are given shows '?' on tiles you have not revealed, and you must not plan on their contents. Barbarians (v1.1): three hidden camps hold 2 barbarian armies each; after each player's turn every revealed barbarian stack steps 1 tile toward the nearest player stack or town (ties to the lower tile name) and attacks it as the attacker under the assault rules if it lands there; barbarians never enter a capital; a camp whose stack is destroyed becomes an ordinary plain; barbarians that beat a town's militia occupy it and it pays no income until a stack destroys them. An occupied town has 0 militia and does not regrow until the barbarians are destroyed; if militia and barbarians are ever both present, an attacker must clear both groups to take the town. Win by occupying the enemy capital (" + capitalOf(other(side)) + "). Reply with JSON: {research:[tech], builds:[{tile,count}], moves:[{from,to,count,support?}]}."  };
 }
 function applyPlan(side, plan) {
   var applied = 0;
@@ -3881,7 +3886,7 @@ function resetGame() {
   if (fallEl) fallEl.classList.add("hidden");
   S = newState();
   ui.sel = null; ui.pendingAttack = null; ui.assault = null; ui.supportPicked = []; ui.busy = false; ui.locked = false; ui.junoGameId = null;
-  logLine("note", "New game. Nordhold and the Ember Court each start with 3 armies and 10 gold. Nordhold moves first.");
+  logLine("note", "New game. Nordhold starts with 3 armies, the Ember Court with 4, and 10 gold each. Nordhold moves first; Emberhold's extra army is the second player's compensation.");
   $("friendOut").value = "";
   $("friendStatus").textContent = "";
   setJunoStatus("");
@@ -4176,7 +4181,7 @@ window.addEventListener("keydown", unlockAudio, true);
 window.addEventListener("touchstart", unlockAudio, { capture: true, passive: true });
 
 S = newState();
-logLine("note", "New game. Nordhold and the Ember Court each start with 3 armies and 10 gold. Nordhold moves first.");
+logLine("note", "New game. Nordhold starts with 3 armies, the Ember Court with 4, and 10 gold each. Nordhold moves first; Emberhold's extra army is the second player's compensation.");
 render();
 /* ============ The Juno-mode bridge URL (single constant) ============
    This is the ONE place a deployed copy of the page is pointed at a bridge.

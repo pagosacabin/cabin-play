@@ -1262,7 +1262,7 @@
         <div id="mode-agent" class="panel modepane hidden">
           <h3>Agent</h3>
           <p><b>Not the Juno game.</b> This is for a custom endpoint you run yourself &mdash; its address lives in <a href="#/settings">Settings</a>.</p>
-          <p>On Ember's turn the page POSTs the full game state, both gold totals, and the legal builds/moves. The endpoint answers with a turn plan. If the address is empty, unreachable, times out (30s), or returns nothing legal, the built-in computer plays the turn instead.</p>
+          <p>On Ember's turn the page POSTs Ember's view of the game state — with fog applied, so a face-down tile carries only its terrain, never its hidden contents or enemy armies — plus both gold totals and the legal builds/moves. The endpoint answers with a turn plan. If the address is empty, unreachable, times out (30s), or returns nothing legal, the built-in computer plays the turn instead.</p>
         </div>
 
         <div id="mode-juno" class="panel modepane hidden">
@@ -1298,7 +1298,7 @@
           <h3>Custom agent</h3>
           <label class="flabel" for="agentUrl">Agent endpoint URL</label>
           <input type="url" id="agentUrl" placeholder="https://&hellip;/pocket-move" autocomplete="off" />
-          <p><b>Not the Juno game.</b> This box is only for a custom agent endpoint you run yourself. On Ember's turn the page POSTs the full game state, both gold totals, and the legal builds/moves.</p>
+          <p><b>Not the Juno game.</b> This box is only for a custom agent endpoint you run yourself. On Ember's turn the page POSTs Ember's view of the game state with fog applied (a face-down tile carries only its terrain — no hidden contents, no enemy army numbers), both gold totals, and the legal builds/moves.</p>
           <details class="rules">
             <summary>Turn plan format</summary>
             <pre>{ "builds": [ { "tile": "E1", "count": 2 } ],
@@ -1725,6 +1725,30 @@ function moveDestinations(id, side) {
       if (dst === id || out[dst]) return;
       var dt = S.tiles[dst];
       if (defenseOf(dt) > 0 && dt.owner !== side) return; // no attack after two tiles
+      out[dst] = 2;
+    });
+  });
+  return out;
+}
+// 0319 fog honesty: reach as one side sees it. A face-down tile is unknown, so
+// it never blocks a two-tile path and never reads as a fight; a plan that walks
+// into a hidden defender is resolved by the engine, exactly as it is for a human.
+function viewDefense(side, id) {
+  var t = S.tiles[id];
+  if (!t || t.owner === side) return 0;
+  if (!isRevealed(side, id)) return 0;
+  return defenseOf(t);
+}
+function moveDestinationsView(id, side) {
+  var out = {};
+  var ns = neighbors(id);
+  ns.forEach(function (n) { out[n] = 1; });
+  if (!side || !hasTech(side, "logistics")) return out;
+  ns.forEach(function (mid) {
+    if (viewDefense(side, mid) > 0) return;
+    neighbors(mid).forEach(function (dst) {
+      if (dst === id || out[dst]) return;
+      if (viewDefense(side, dst) > 0) return;
       out[dst] = 2;
     });
   });
@@ -3169,7 +3193,10 @@ function aiTakeTurn() {
     var best = null, bestScore = Infinity;
     ns.forEach(function (n) {
       var nt = S.tiles[n];
-      if (isAttackTarget(nt, side)) return; // don't suicide into defenders
+      // 0319 fog honesty: only a REVEALED defender may be avoided. A face-down
+      // neighbour is unknown, so the bot may blunder in and doMove resolves the
+      // assault honestly, exactly as it would for a human who guessed wrong.
+      if (isAttackTarget(nt, side) && isRevealed(side, n)) return;
       var score = manhattan(n, goal) * 10 + (nt.owner === side ? 3 : 0) + Math.random() * 2;
       if (score < bestScore) { bestScore = score; best = n; }
     });
@@ -3190,7 +3217,7 @@ async function runComputerTurn() {
 }
 
 /* ============ Agent endpoint opponent ============ */
-function legalSummary(side) {
+function legalSummary(side, view) {
   var builds = buildSites(side).map(function (id) {
     return { tile: id, max: Math.floor(S.gold[side] / ARMY_COST) };
   });
@@ -3198,9 +3225,11 @@ function legalSummary(side) {
   Object.keys(S.tiles).forEach(function (id) {
     var t = S.tiles[id];
     if (t.owner !== side || movable(t) <= 0) return;
-    var dests = moveDestinations(id, side);
+    var dests = view ? moveDestinationsView(id, side) : moveDestinations(id, side);
     Object.keys(dests).forEach(function (n) {
-      moves.push({ from: id, to: n, distance: dests[n], maxArmies: movable(t), attack: isAttackTarget(S.tiles[n], side) });
+      // 0319: in view mode only a revealed tile may advertise a fight.
+      var attack = view ? (isRevealed(side, n) && isAttackTarget(S.tiles[n], side)) : isAttackTarget(S.tiles[n], side);
+      moves.push({ from: id, to: n, distance: dests[n], maxArmies: movable(t), attack: attack });
     });
   });
   var research = TECH_ORDER.filter(function (tech) { return canResearch(side, tech); }).map(function (tech) {
@@ -3208,11 +3237,24 @@ function legalSummary(side) {
   });
   return { builds: builds, moves: moves, research: research };
 }
-function statePayload(side) {
+// 0319 fog honesty: `mask` builds the tile as ONE SIDE sees it -- what the map
+// draws for that side. A tile the side has not revealed keeps its face-up facts
+// (terrain and name) but carries no hidden contents (treasure, camp, barbarians)
+// and no enemy stack or army numbers; every tile the side owns, and every
+// revealed tile, travels complete. Without `mask` this is byte-for-byte the
+// payload the Juno bridge has always received: the bridge is the referee, needs
+// the true state to adjudicate, and masks server-side (proof_bridge_fog).
+function viewTile(side, id, t) {
+  var full = { terrain: t.terrain, name: t.name, owner: t.owner, armies: t.armies, militia: t.militia || 0, immobile: t.immobile || 0, spent: t.spent || 0, defenders: defenseOf(t), ready: movable(t), treasure: t.treasure ? { kind: t.treasure.kind, bonus: t.treasure.bonus } : null, camp: !!t.camp, barbarians: t.barbarians || 0 };
+  if (t.owner === side || isRevealed(side, id)) return full;
+  return { terrain: t.terrain, name: t.name, owner: null, armies: 0, militia: 0, immobile: 0, spent: 0, defenders: 0, ready: 0, treasure: null, camp: false, barbarians: 0, unrevealed: true };
+}
+function statePayload(side, opts) {
+  var mask = !!(opts && opts.mask);
   var tiles = {};
   Object.keys(S.tiles).forEach(function (id) {
     var t = S.tiles[id];
-    tiles[id] = { terrain: t.terrain, name: t.name, owner: t.owner, armies: t.armies, militia: t.militia || 0, immobile: t.immobile || 0, spent: t.spent || 0, defenders: defenseOf(t), ready: movable(t), treasure: t.treasure ? { kind: t.treasure.kind, bonus: t.treasure.bonus } : null, camp: !!t.camp, barbarians: t.barbarians || 0 };
+    tiles[id] = mask ? viewTile(side, id, t) : { terrain: t.terrain, name: t.name, owner: t.owner, armies: t.armies, militia: t.militia || 0, immobile: t.immobile || 0, spent: t.spent || 0, defenders: defenseOf(t), ready: movable(t), treasure: t.treasure ? { kind: t.treasure.kind, bonus: t.treasure.bonus } : null, camp: !!t.camp, barbarians: t.barbarians || 0 };
   });
   return {
     game: "pocket-conquest",
@@ -3223,7 +3265,7 @@ function statePayload(side) {
     techs: { nord: techsOf("nord"), ember: techsOf("ember") },
     fog: S.fog ? { nord: S.fog.nord.slice(), ember: S.fog.ember.slice() } : null,
     board: tiles,
-    legal: legalSummary(side),
+    legal: legalSummary(side, mask),
     rules: "Army costs 5 gold, built at your capital or a town you own. Stacks move 1 tile orthogonally per turn (2 with the Logistics tech; a stack that moves 2 tiles cannot attack). Combat is an assault fought in rounds: attacker rolls combined armies + 1d6 (+1 with the Smithing tech) vs defender armies + 1d6 (+1 defender on hills, +1 with the Fortification tech); higher total wins the round, ties to the defender; the loser loses 1 army plus 1 more per 3 points of margin, the winner loses none; rounds repeat until the defenders hit 0 or the attacker breaks off (an assault from a plan presses on while it outnumbers the defenders, then breaks off); a support stack joins the assault and is spent for the turn; a tile falls only at 0 defenders. Tech tree (flat, no prerequisites, at most one research per turn at any point in your turn before you end it — after moving or building is fine — cost paid at once): smithing 10g (+1 your assault rounds), fortification 10g (+1 your defense rounds), logistics 15g (move 2 tiles), banking 15g (each town you own pays 5 instead of 4). Tech bonuses add to relic bonuses. Treasures: 3-4 plain tiles carry a treasure (2-3 in a v1.0 6x5 game), at least 2 spaces from any capital or town, as a field {kind: gold|armies|relic, bonus: attack|defense|null}; moving onto one claims it — gold pays +10 gold, armies adds 3 armies to the claiming stack, and both then clear the field; a relic keeps its field, its owner is the holder, and it gives +2 — an attack relic to assault rolls launched from that tile, a defense relic to rolls defending that tile. Income at end of your turn: capital 5, town 4, other tile 2; with Banking each town you own pays 5 instead of 4. Fog of war (v1.1): towns, treasures and barbarian camps start face-down and capitals, hills and plains are visible; a tile flips and stays revealed when a stack of yours stands on it or moves adjacent to it, and both capitals' neighbours start revealed. The board you are given shows '?' on tiles you have not revealed, and you must not plan on their contents. Barbarians (v1.1): three hidden camps hold 2 barbarian armies each; after each player's turn every revealed barbarian stack steps 1 tile toward the nearest player stack or town (ties to the lower tile name) and attacks it as the attacker under the assault rules if it lands there; barbarians never enter a capital; a camp whose stack is destroyed becomes an ordinary plain; barbarians that beat a town's militia occupy it and it pays no income until a stack destroys them. Win by occupying the enemy capital (" + capitalOf(other(side)) + "). Reply with JSON: {research:[tech], builds:[{tile,count}], moves:[{from,to,count,support?}]}."
   };
 }
@@ -3263,7 +3305,8 @@ async function runAgentTurn() {
       var res = await fetchWithTimeout(url, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(statePayload("ember"))
+        // 0319: the direct endpoint gets Ember's fog view, not the true state.
+        body: JSON.stringify(statePayload("ember", { mask: true }))
       }, 30000);
       if (!res.ok) throw new Error("HTTP " + res.status);
       var plan = await res.json();

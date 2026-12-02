@@ -30,7 +30,10 @@ tiles are rejected, and the whole board must be present. A rejected state is a
 
 from __future__ import annotations
 
+import json
+import os
 import secrets
+import sys
 import threading
 import time
 
@@ -400,13 +403,122 @@ def page_state_from_engine(position):
 
 
 class GameStore:
-    """Bounded, in-memory game table: it only has to live as long as the service."""
+    """Bounded game table, optionally persisted so a restart keeps live games.
 
-    def __init__(self, max_games=MAX_GAMES, ttl=GAME_TTL_SECONDS):
+    `state_path` is a per-instance JSON file (no secrets: game states and the
+    per-game capital maps only). With no path the store is purely in memory, as
+    it was before 0328. Every mutation is written atomically (temp file in the
+    same directory, fsync, os.replace) and the file is 0600.
+    """
+
+    STATE_VERSION = 1
+
+    def __init__(self, max_games=MAX_GAMES, ttl=GAME_TTL_SECONDS, state_path=None):
         self.max_games = max_games
         self.ttl = ttl
         self.lock = threading.Lock()
         self.games = {}
+        self.state_path = state_path or None
+        self._load()
+
+    # -- persistence -----------------------------------------------------
+    def _log(self, message):
+        sys.stderr.write("gamestore: %s\n" % message)
+        sys.stderr.flush()
+
+    def _sweep_temp(self):
+        """Remove temp files a killed writer left behind (atomic writes only ever
+        leave debris, never a torn table, because the live file is replaced last)."""
+        if not self.state_path:
+            return
+        directory = os.path.dirname(self.state_path) or "."
+        prefix = os.path.basename(self.state_path) + ".tmp-"
+        try:
+            names = os.listdir(directory)
+        except OSError:
+            return
+        for name in names:
+            if not name.startswith(prefix):
+                continue
+            try:
+                os.unlink(os.path.join(directory, name))
+            except OSError:
+                pass
+
+    def _load(self):
+        """Load the saved table. Missing -> empty; corrupt -> aside, then empty."""
+        if not self.state_path:
+            return
+        self._sweep_temp()
+        try:
+            with open(self.state_path, "r", encoding="utf-8") as fh:
+                doc = json.load(fh)
+        except FileNotFoundError:
+            return
+        except (OSError, ValueError) as exc:
+            aside = "%s.corrupt-%d" % (self.state_path, int(time.time()))
+            try:
+                os.replace(self.state_path, aside)
+                self._log("state file unreadable (%r); preserved as %s, starting empty"
+                          % (exc, aside))
+            except OSError as move_exc:
+                self._log("state file unreadable (%r) and could not be moved aside (%r); "
+                          "starting empty without touching it" % (exc, move_exc))
+            return
+        games = doc.get("games") if isinstance(doc, dict) else None
+        if not isinstance(games, dict):
+            aside = "%s.corrupt-%d" % (self.state_path, int(time.time()))
+            try:
+                os.replace(self.state_path, aside)
+                self._log("state file has no games map; preserved as %s, starting empty" % aside)
+            except OSError:
+                pass
+            return
+        now = time.time()
+        loaded = 0
+        with self.lock:
+            for gid, entry in games.items():
+                if not valid_game_id(gid) or not isinstance(entry, dict):
+                    continue
+                position = entry.get("position")
+                capitals = entry.get("capitals")
+                if not isinstance(position, dict):
+                    continue
+                if capitals is not None and not isinstance(capitals, dict):
+                    capitals = None
+                self.games[gid] = {
+                    "position": position,
+                    "capitals": dict(capitals) if capitals else None,
+                    "touched": float(entry.get("touched") or now),
+                    "moves": int(entry.get("moves") or 0),
+                }
+                loaded += 1
+            self._prune_locked(now)
+        self._log("loaded %d game(s) from %s" % (loaded, self.state_path))
+
+    def _save_locked(self):
+        """Write the whole table atomically. Never raises: a live game still works
+        in memory if the disk refuses, and the failure is logged as a fault."""
+        if not self.state_path:
+            return
+        doc = {"version": self.STATE_VERSION, "saved": time.time(), "games": self.games}
+        tmp = "%s.tmp-%d" % (self.state_path, os.getpid())
+        try:
+            directory = os.path.dirname(self.state_path)
+            if directory:
+                os.makedirs(directory, mode=0o700, exist_ok=True)
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                json.dump(doc, fh)
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp, self.state_path)
+        except OSError as exc:
+            self._log("could not write %s: %r" % (self.state_path, exc))
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
 
     def _prune_locked(self, now):
         stale = [gid for gid, entry in self.games.items() if now - entry["touched"] > self.ttl]
@@ -429,6 +541,7 @@ class GameStore:
                 "touched": now,
                 "moves": 0,
             }
+            self._save_locked()
             return gid
 
     def adopt(self, gid, position):
@@ -446,6 +559,7 @@ class GameStore:
             if gid in self.games:
                 return False
             self.games[gid] = {"position": position, "capitals": None, "touched": now, "moves": 0}
+            self._save_locked()
             return True
 
     def get_capitals(self, gid):
@@ -479,6 +593,7 @@ class GameStore:
             entry["position"] = position
             entry["touched"] = now
             entry["moves"] += 1
+            self._save_locked()
             return True
 
     def count(self):

@@ -25,6 +25,11 @@ PrivateTmp=yes
 PrivateDevices=yes
 ProtectSystem=strict
 ProtectHome=read-only
+# 0328: per-instance writable state dir for the persisted game table. systemd
+# creates ~/.local/state/pocket-conquest-bridge, exports it as STATE_DIRECTORY
+# (server.py writes games.json there) and adds it to the writable paths, which is
+# the only filesystem write this unit gets -- ProtectHome=read-only stays.
+StateDirectory=pocket-conquest-bridge
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes

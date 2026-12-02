@@ -226,7 +226,7 @@ with sync_playwright() as pw:
           isinstance(raw.get("fogSnap"), dict) and len(raw["fogSnap"].get("nord", [])) > 0,
           str(raw.get("fogSnap") is not None))
     p4 = boot(browser.new_page(), PAGE + "#/intro")
-    decoded = p4.evaluate("""c => { S = decodeState(c); return { fogOn: S.fogOn, hasFog: !!S.fog,
+    decoded = p4.evaluate("""c => { S = decodeState(c, { adopt: true }); return { fogOn: S.fogOn, hasFog: !!S.fog,
         snap: S.fogSnap ? S.fogSnap.nord.length : null, downs: null }; }""", off_code)
     check("E a fog-off code decodes fog-off on a fresh page",
           decoded["fogOn"] is False and decoded["hasFog"] is False and decoded["snap"], json.dumps(decoded))
@@ -237,6 +237,21 @@ with sync_playwright() as pw:
                  pref: localStorage.getItem('pc-fog'), blurb: document.querySelector('#fogBlurb').textContent }; }""")
     check("E a loaded fog-off game moves the control to Off (and the preference with it)",
           ctl["pressed"] == "true" and ctl["pref"] == "off" and "off" in ctl["blurb"].lower(), json.dumps(ctl))
+    # review finding 2: validating a save (hasSavedGame) must NOT adopt its switch
+    p6 = boot(browser.new_page(), PAGE + "#/intro", fog="on")
+    p6.evaluate("c => { decodeState(c); }", off_code)
+    kept = p6.evaluate("() => localStorage.getItem('pc-fog')")
+    check("E a validation-only decode leaves the preference alone", kept == "on", str(kept))
+    # review finding 1: before a game the control must follow the preference it just set
+    p6.evaluate("() => { ui.started = false; setFog(false); }")
+    pre = p6.evaluate("""() => ({ off: document.querySelector('.fogbtn[data-fog="off"]').getAttribute('aria-pressed'),
+        on: document.querySelector('.fogbtn[data-fog="on"]').getAttribute('aria-pressed') })""")
+    p6.evaluate("() => { ui.mode = 'computer'; resetGame(); ui.started = true; showScreen('game'); }")
+    started = p6.evaluate("() => ({ fogOn: S.fogOn, downs: document.querySelectorAll('.tile.fog').length })")
+    check("E a pre-game toggle shows the setting it will start with", pre["off"] == "true" and pre["on"] == "false",
+          json.dumps(pre))
+    check("E ... and the game it starts really is fog-off", started["fogOn"] is False and started["downs"] == 0,
+          json.dumps(started))
 
     # a genuine pre-0331 code: produced by the base page's own encodeState()
     old_code = code_base

@@ -2768,14 +2768,15 @@ function renderFogControl() {
   // preference is on, and an "On" that disagrees with the face-up board is a
   // lie. Before a game (and on the 6x5 board, which has no fog) it shows the
   // preference a new game will take.
-  var live = !!(S && S.tiles && boardShape().cols === 7);
-  var on = live ? (S.fogOn !== false) : fogOnPref();
+  var inGame = !!(S && S.tiles && ui.started);
+  var seven = inGame && boardShape().cols === 7;
+  var on = seven ? (S.fogOn !== false) : fogOnPref();
   Array.prototype.forEach.call(document.querySelectorAll(".fogbtn"), function (b) {
     b.setAttribute("aria-pressed", b.getAttribute("data-fog") === (on ? "on" : "off") ? "true" : "false");
   });
   var blurb = $("fogBlurb");
   if (blurb) {
-    blurb.textContent = !live
+    blurb.textContent = !inGame
       ? (on ? "Fog of war is on for a new 7\u00d77 game." : "Fog of war is off: a new 7\u00d77 game starts face-up.")
       : (boardShape().cols !== 7
           ? "This 6\u00d75 game is always the open board \u2014 the switch has no effect on it."
@@ -2852,7 +2853,9 @@ function resumeSavedGame() {
   var raw = storageGet(SAVE_KEY);
   if (!raw) return false;
   var st;
-  try { st = decodeState(raw); } catch (e) { return false; }
+  // adopt: this is a real load, so the saved game's fog switch becomes the
+  // device's setting -- hasSavedGame() validates without adopting.
+  try { st = decodeState(raw, { adopt: true }); } catch (e) { return false; }
   if (st.winner) { storageRemove(SAVE_KEY); return false; }
   S = st;
   ui.sel = null; ui.pendingAttack = null; ui.assault = null; ui.supportPicked = [];
@@ -4118,7 +4121,7 @@ function encodeState() {
   var b64 = btoa(unescape(encodeURIComponent(json))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
   return (legacy ? "PC1." : "PC3.") + b64;
 }
-function decodeState(code) {
+function decodeState(code, opts) {
   code = code.trim();
   if (code.indexOf("PC1.") !== 0 && code.indexOf("PC2.") !== 0 && code.indexOf("PC3.") !== 0) throw new Error("That doesn't look like a Pocket Conquest code (it should start with PC1. or PC3.).");
   var b64 = code.slice(4).replace(/-/g, "+").replace(/_/g, "/");
@@ -4195,7 +4198,7 @@ function decodeState(code) {
   // 0331 review pass: a loaded game's switch becomes this device's setting too,
   // so the Settings control, the board and the next new game all agree instead
   // of the control reporting a preference the game in front of you contradicts.
-  if (shape.cols === 7) storageSet(FOG_KEY, fresh.fogOn ? "on" : "off");
+  if (shape.cols === 7 && opts && opts.adopt) storageSet(FOG_KEY, fresh.fogOn ? "on" : "off");
   // 0326: a code written by an Advanced game carries its archetype; codes from
   // before it (and all Normal/Noob games) carry nothing and start undrawn.
   fresh.arch = (slim.arch && ARCH_NAMES[slim.arch]) ? slim.arch : null;
@@ -4287,7 +4290,7 @@ $("friendLoadBtn").addEventListener("click", function () {
   var code = $("friendIn").value;
   if (!code.trim()) { $("friendStatus").textContent = "Paste a code first."; $("friendStatus").className = "statusline err"; return; }
   try {
-    S = decodeState(code);
+    S = decodeState(code, { adopt: true });
     ui.sel = null; ui.pendingAttack = null; ui.assault = null; ui.locked = false; ui.busy = false;
     $("friendStatus").textContent = "Loaded. " + SIDE_NAME[S.turn] + " to move — that's you on this phone.";
     $("friendStatus").className = "statusline ok";
@@ -4483,7 +4486,7 @@ function bootScreens() {
   }
   if (code) {
     try {
-      S = decodeState(code);
+      S = decodeState(code, { adopt: true });
       ui.mode = "friend";
       $("friendStatus").textContent = "Share link loaded. " + SIDE_NAME[S.turn] + " to move, on this phone.";
       $("friendStatus").className = "statusline ok";

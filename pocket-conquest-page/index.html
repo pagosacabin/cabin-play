@@ -3566,7 +3566,7 @@ var ARCH_NAMES = { economist: "Economist", explorer: "Explorer", conqueror: "Con
 var ARCH_ORDER = ["economist", "explorer", "conqueror", "balanced"];
 var ARCH = {
   balanced:  { town: 0, reveal: 4, treasure: 0, funnel: 12, aggression: 1, garrison: false, research: ["banking", "logistics", "smithing", "fortification"], buildOrder: "one" },
-  economist: { town: 2, reveal: 4, treasure: 0, funnel: 12, aggression: 1, garrison: true,  research: ["banking", "fortification", "logistics", "smithing"], buildOrder: "one" },
+  economist: { town: 16, reveal: 4, earlyReveal: 18, treasure: 0, funnel: 12, aggression: 1, garrison: true,  research: ["banking", "fortification", "logistics", "smithing"], buildOrder: "one" },
   explorer:  { town: 0, reveal: 6, treasure: 3, funnel: 12, aggression: 1, garrison: false, research: ["logistics", "banking", "smithing", "fortification"], buildOrder: "one" },
   conqueror: { town: 0, reveal: 3, treasure: 0, funnel: 14, aggression: 1, garrison: false, research: ["smithing", "logistics", "banking", "fortification"], buildOrder: "one" }
 };
@@ -3581,6 +3581,83 @@ function advancedArchetype() {
 function aiAdvancedTurn(side, foe, forcedArchetype) {
   var arch = forcedArchetype || advancedArchetype();
   var W = ARCH[arch] || ARCH.balanced;
+
+  // ---- 0332: research discipline + the town-strike exception --------------
+  // The identity tech is the first tech in this archetype's order that it does
+  // not own. If it is one turn of income away, hold the gold for it: buildOne
+  // still happens (an army on the board comes first) but the rest of the gold is
+  // kept, and no cheaper later tech may be bought in the meantime. A wider
+  // shortfall is today's behaviour -- spend, research whatever is affordable in
+  // order; there is no multi-turn hoarding.
+  function techPriority() {
+    for (var pi = 0; pi < W.research.length; pi++) {
+      if (!hasTech(side, W.research[pi])) return W.research[pi];
+    }
+    return null;
+  }
+  // Stephen's own opening: a revealed town a stack can reach this turn or next,
+  // where the assault wins even after the town grows one more militia, outranks
+  // the saved tech. Fog-honest (revealed towns only) and time-boxed to the open
+  // strike window; a distant or losing town does not fire it.
+  function strikeCandidate() {
+    var bestId = null, bestReach = 9;
+    for (var id in S.tiles) {
+      var t = S.tiles[id];
+      if (t.terrain !== "town" || t.owner === side) continue;
+      if (!isRevealed(side, id)) continue;
+      var need = defenseOf(t) + 1;              // one more turn of militia growth
+      if (need < 1) need = 1;
+      var reach = 9, force = 0;
+      for (var sid in S.tiles) {
+        var st = S.tiles[sid];
+        if (st.owner !== side) continue;
+        var d = manhattan(sid, id);
+        var m = movable(st);
+        if (d === 1 && m > force) force = m;
+        if (d === 2 && m + 2 > force) force = m + 2;   // a turn of building on the way
+        if (d < reach) reach = d;
+      }
+      if (reach > 2 || force < need) continue;
+      if (reach < bestReach) { bestReach = reach; bestId = id; }
+    }
+    return bestId;
+  }
+  var prio = techPriority();
+  var prioCost = prio ? TECHS[prio].cost : 0;
+  var prioIncome = incomeFor(side);
+  var prioShort = prio ? Math.max(0, prioCost - S.gold[side]) : 0;
+  // Decided at the RESEARCH step (after buildOne), below: `noLeapfrog` blocks a
+  // cheaper later tech while the priority is one turn of income away;
+  // `saveForPrio` also holds the buildRest gold (but not during a strike).
+  var noLeapfrog = false;
+  var saveForPrio = false;
+  // Gold to hold NOW so that next turn's income completes the purchase.
+  var prioReserve = Math.max(0, prioCost - prioIncome);
+  // The town-strike exception is independent of the bank: a revealed town a
+  // stack can reach this turn or next, winnable even after one more militia
+  // growth, outranks the saved tech -- spend, march, take it, and the tech is
+  // bought on the first affordable turn after the strike.
+  var strikeNow = (W.town > 0 && !!prio && !S.winner) ? strikeCandidate() : null;
+  // 0332: the town contest. A revealed, unclaimed town the side can actually
+  // take -- its militia no more than the biggest stack plus one turn of growth
+  // on the way -- is worth a detour; a militia wall is not (a long, ungated
+  // distance-to-town attraction lost every paired run: it fed stacks to militia
+  // they could not beat). Time-boxed to the early game, where a money engine is
+  // supposed to be racing for income rather than marching on the capital.
+  var townTargets = [];
+  if (W.town > 0 && !S.winner && S.ply <= 10) {
+    var biggest = 0;
+    Object.keys(S.tiles).forEach(function (id) {
+      if (S.tiles[id].owner === side) biggest = Math.max(biggest, movable(S.tiles[id]));
+    });
+    if (biggest > 0) Object.keys(S.tiles).forEach(function (id) {
+      var tt = S.tiles[id];
+      if (tt.terrain !== "town" || tt.owner === side) return;
+      if (!isRevealed(side, id)) return;
+      if (defenseOf(tt) > biggest + 1) return;      // one turn of growth on the way
+      townTargets.push(id);
+    });
+  }
 
   // ---- phase 1a: opening -- build before researching -----------------------
   // An army on the board is worth more than a tech in the bank, so the gold
@@ -3609,20 +3686,111 @@ function aiAdvancedTurn(side, foe, forcedArchetype) {
     return n;
   }
   function researchOne() {
+    // 0332: while the priority tech is one turn of income away, a cheaper later
+    // tech must not leapfrog it (the old loop bought the first AFFORDABLE entry,
+    // so 10g Smithing beat a 15g Banking that was one turn away). The town-strike
+    // exception frees the GOLD for armies; it does not license a leapfrog tech.
+    if (noLeapfrog) {
+      if (canResearch(side, prio)) { doResearch(side, prio); return true; }
+      return false;
+    }
     for (var ri = 0; ri < W.research.length; ri++) {
       if (S.winner) break;
       if (canResearch(side, W.research[ri])) { doResearch(side, W.research[ri]); return true; }
     }
     return false;
   }
+  // 0332: the same spend as buildRest, but never dipping below `reserve` gold --
+  // used only while the priority tech is one turn of income away.
+  function buildRestKeeping(reserve) {
+    var n = 0, g = 0;
+    while (S.gold[side] >= ARMY_COST && S.gold[side] - ARMY_COST >= reserve && g++ < 20 && !S.winner) {
+      if (!buildOne()) break;
+      n++;
+    }
+    return n;
+  }
   if (W.buildOrder === "research") { researchOne(); buildRest(); }
-  else if (W.buildOrder === "one") { if (S.gold[side] >= ARMY_COST && !S.winner) buildOne(); researchOne(); buildRest(); }
+  else if (W.buildOrder === "one") {
+    // The identity tech never waits behind a build when it is already affordable:
+    // buildOne's 5 gold is exactly what made the 15g Banking miss (17 -> 12 ->
+    // first affordable was a 10g Fortification). Buy it, then build.
+    if (prio && canResearch(side, prio)) {
+      doResearch(side, prio);
+      prio = techPriority();
+      prioCost = prio ? TECHS[prio].cost : 0;
+      prioIncome = incomeFor(side);
+      prioReserve = Math.max(0, prioCost - prioIncome);
+    }
+    // buildOne always happens: an army on the board still comes first (the task's
+    // own wording). Holding the REST of the gold is what buys the tech next turn.
+    if (S.gold[side] >= ARMY_COST && !S.winner) buildOne();
+    // the research-step arithmetic: after the build, what is the shortfall?
+    prioShort = prio ? Math.max(0, prioCost - S.gold[side]) : 0;
+    noLeapfrog = !!prio && !S.winner && prioShort > 0 && prioShort <= prioIncome;
+    saveForPrio = noLeapfrog && !strikeNow;
+    researchOne();
+    if (saveForPrio) buildRestKeeping(prioReserve); else buildRest();
+  }
   else buildRest();
 
   // ---- phase 2/3: move every stack ---------------------------------------
   var stacks = Object.keys(S.tiles).filter(function (id) {
     return S.tiles[id].owner === side && movable(S.tiles[id]) > 0;
   }).sort(function (a, b) { return S.tiles[b].armies - S.tiles[a].armies; });
+
+  // ---- 0332 strike pass: take the town the exception fired for -------------
+  // Deterministic, and only while a strike window is open: our stacks converge
+  // on the town, attack the moment the assault wins, and otherwise hold the siege
+  // line instead of wandering off (which is what a generic weighted step does
+  // when the stack is one army short of the militia).
+  var strikeTouched = {};
+  if (strikeNow) {
+    var mine = Object.keys(S.tiles).filter(function (id) {
+      return S.tiles[id].owner === side && movable(S.tiles[id]) > 0;
+    }).sort(function (a, b) { return manhattan(a, strikeNow) - manhattan(b, strikeNow); });
+    var sDef = defenseOf(S.tiles[strikeNow]);
+    var adj = mine.filter(function (id) { return manhattan(id, strikeNow) === 1; });
+    var winStack = null;
+    adj.forEach(function (id) {
+      var extra = 0;
+      neighbors(strikeNow).forEach(function (n) {
+        if (n !== id && S.tiles[n].owner === side) extra = Math.max(extra, movable(S.tiles[n]));
+      });
+      if (movable(S.tiles[id]) + extra > sDef) winStack = id;
+    });
+    if (winStack) {
+      doMove(side, winStack, strikeNow, movable(S.tiles[winStack]), null);
+      strikeTouched[winStack] = true; strikeTouched[strikeNow] = true;
+      strikeNow = null;
+    } else if (adj.length) {
+      // hold: bring the nearest reserve onto the siege line
+      var hold = adj[0];
+      for (var mi = 0; mi < mine.length; mi++) {
+        var mid = mine[mi];
+        if (mid === hold || manhattan(mid, strikeNow) > 2) continue;
+        if (manhattan(mid, hold) === 1) {
+          doMove(side, mid, hold, movable(S.tiles[mid]), null);
+          strikeTouched[mid] = true; strikeTouched[hold] = true;
+          break;
+        }
+      }
+    } else if (mine.length) {
+      var sFrom = mine[0], sStep = null, sBest = manhattan(sFrom, strikeNow);
+      neighbors(sFrom).forEach(function (n) {
+        var nt = S.tiles[n];
+        if (isAttackTarget(nt, side) && isRevealed(side, n)) return;
+        var d = manhattan(n, strikeNow);
+        if (d < sBest) { sBest = d; sStep = n; }
+      });
+      if (sStep) {
+        doMove(side, sFrom, sStep, movable(S.tiles[sFrom]), null);
+        strikeTouched[sFrom] = true; strikeTouched[sStep] = true;
+      }
+    }
+  }
+  // the stacks the strike pass handled do not get a second, generic move
+  stacks = stacks.filter(function (id) { return !strikeTouched[id]; });
 
   stacks.forEach(function (id) {
     if (S.winner) return;
@@ -3710,12 +3878,12 @@ function aiAdvancedTurn(side, foe, forcedArchetype) {
     // e) the weighted step: funnel pressure, town-seeking, revealing, treasure.
     //    This is the phase where 0326 changes the most: the old funnel only
     //    closed on the enemy capital, so a town off that line was never claimed.
-    var stay = stepScore(id, side, foe, W);
+    var stay = stepScore(id, side, foe, W, strikeNow, townTargets);
     var best = null, bestScore = stay;
     ns.forEach(function (n) {
       var nt = S.tiles[n];
       if (isAttackTarget(nt, side) && isRevealed(side, n)) return;
-      var score = stepScore(n, side, foe, W);
+      var score = stepScore(n, side, foe, W, strikeNow, townTargets);
       if (score > bestScore) { bestScore = score; best = n; }
     });
 
@@ -3756,18 +3924,36 @@ function garrisonCount(t, side, myCount, W) {
 // funnel term is archetype weight; every read of a tile's contents is gated by
 // isRevealed, so an unrevealed tile contributes only the geometry of not having
 // seen it yet (its own existence is known -- it is drawn face-down).
-function stepScore(n, side, foe, W) {
+function stepScore(n, side, foe, W, strikeTile, townTargets) {
   var t = S.tiles[n];
   if (!t) return -1e9;
   var s = -W.funnel * manhattan(n, capitalOf(foe));
+  // 0332: while a strike window is open, the striking town outranks the funnel.
+  if (strikeTile) s -= W.funnel * manhattan(n, strikeTile) / 2;
   // revealing: stepping here and the ring around it lifts the fog
   var unseen = isRevealed(side, n) ? 0 : 1;
   neighbors(n).forEach(function (m) { if (S.tiles[m] && !isRevealed(side, m)) unseen++; });
-  s += W.reveal * unseen;
+  // 0332: a money engine scouts for income -- while it has no town in sight the
+  // Economist looks a tile further than its base reveal weight.
+  var revealW = (W.earlyReveal && S.ply <= 10) ? W.earlyReveal : W.reveal;
+  s += revealW * unseen;
   // Everything below reads the tile's CONTENTS, so the reveal gate is the first
   // test in every branch -- a hidden tile contributes its geometry and nothing
   // else, not even an evaluation of what is on it.
   var seen = isRevealed(side, n);
+  // 0332: the town contest. Only winnable, revealed, unclaimed towns inside the
+  // early-game window are in the list (see aiAdvancedTurn), so this pulls a stack
+  // onto the nearest one instead of feeding it to a militia wall.
+  if (seen && townTargets && townTargets.length) {
+    var pull = 0;
+    townTargets.forEach(function (tid) {
+      var d = manhattan(n, tid);
+      if (d > 4) return;
+      var b = W.town * (5 - d);
+      if (b > pull) pull = b;
+    });
+    s += pull;
+  }
   if (seen) {
     // a revealed, empty town is free income -- the 0326 town-seeking that the
     // funnel-only movement never did

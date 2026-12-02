@@ -1,8 +1,15 @@
-# Pocket Conquest — rules v1.1
+# Pocket Conquest — rules
 
-*Version 1.1 — 7×7 field, town growth, treasures, a tech tree, fog of war and
+*The 7×7 ruleset — 7×7 field, town growth, treasures, a tech tree, fog of war and
 barbarians. Paper-playable: everything below works with dice, tokens and simple
-arithmetic. The bridge reports `version 1.1` and the page shows v1.1.*
+arithmetic. The bridge reports `version 1.1` for this ruleset.*
+
+**Product version: 0.8.** The game ships as Pocket Conquest 0.8 — the tenths are a
+product scale, not a ruleset scale. `v1.0` (6×5) and `v1.1` (7×7) are ruleset
+names, kept because share codes, saves and the bridge's `version` field carry
+them. 0.9 when the Advanced archetypes, the mode badge and the turn-cap decision
+land; 1.0 after Bethany's playtest of the final build and a round of real games
+needing no structural fixes.
 
 ## The board
 
@@ -22,7 +29,7 @@ neighbours (no diagonals).
 
 A new game starts with both capitals held by their own side and 10 gold a side.
 Nordhold always moves first; Emberhold starts with 4 armies to Nordhold's 3 as
-the second player's compensation. (A v1.0 6×5 game keeps the old 3/3 setup.)
+the second player's compensation. (A 6×5 game keeps the old 3/3 setup.)
 
 ## Income and building
 
@@ -81,7 +88,7 @@ owning the town with 0 militia, and it regrows under town growth.
 
 ## Treasures
 
-3-4 plain tiles carry a treasure (2-3 in a v1.0 6x5 game), at least two tiles
+3-4 plain tiles carry a treasure (2–3 in the 6×5 game), at least two tiles
 from every capital and town, and only one kind of hidden content per tile.
 
 - **Gold cache** — the first stack to move onto the tile gains 10 gold; the

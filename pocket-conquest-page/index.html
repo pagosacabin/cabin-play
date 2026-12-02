@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="color-scheme" content="light dark" />
     <link rel="icon" href="data:," />
-    <title>Pocket Conquest v1.1</title>
+    <title>Pocket Conquest 0.8</title>
     <style>
       /* 0299 board-game flavour: parchment paper, ink, and a wooden
          table. Everything is drawn in CSS and inline SVG — the page stays a
@@ -1248,7 +1248,7 @@
 
             <div class="splash-foot">
               <button type="button" class="mute" id="muteBtn" aria-pressed="false">Sound on</button>
-              <span>v1.1 &middot; dice, tokens, arithmetic</span>
+              <span>dice, tokens, arithmetic</span>
             </div>
           </div>
         </div>
@@ -1357,11 +1357,11 @@
       <section class="screen hidden" id="screen-docs">
         <div class="screenhead">
           <h1>How to play</h1>
-          <p class="sub">Pocket Conquest v1.1 &mdash; the whole rulebook. Everything here works with dice, tokens and simple arithmetic, so the same game plays on paper.</p>
+          <p class="sub">Pocket Conquest 0.8 &mdash; the whole rulebook. Everything here works with dice, tokens and simple arithmetic, so the same game plays on paper.</p>
         </div>
         <div class="panel docs">
           <h2>The board</h2>
-          <p>A 7&times;7 grid, columns A&ndash;G and rows 1&ndash;7, 49 tiles. Every tile is orthogonal to its neighbours &mdash; no diagonals. A v1.0 share code still loads its 6&times;5 board unchanged.</p>
+          <p>A 7&times;7 grid, columns A&ndash;G and rows 1&ndash;7, 49 tiles. Every tile is orthogonal to its neighbours &mdash; no diagonals. A 6&times;5 share code still loads its board unchanged.</p>
           <ul>
             <li><b>Capitals</b> &mdash; Frosthold (Nordhold's seat) and Emberhold (the Ember Court's). One starts in rows 1&ndash;2, the other in rows 6&ndash;7, at least five Manhattan steps apart and never on a hill. A capital pays 5 gold, and holding the enemy capital wins the game at once.</li>
             <li><b>Hills</b> &mdash; seven fixed hills (B1, C2, D4, F1, A5, D6, G3 on the fixed board). They are passable; a defender on a hill adds +1 to every assault round.</li>
@@ -1400,7 +1400,7 @@
           <p>A town with militia fights with its militia, not with the owner's stack. A neutral town is defended by its militia alone; taking it leaves you owning the town with 0 militia, and it regrows under town growth.</p>
 
           <h2>Treasures and relics</h2>
-          <p>3-4 plain tiles carry a treasure (2-3 in a v1.0 6x5 game), at least two tiles from every capital and town, and only one kind of hidden content per tile. Move onto a treasure tile to claim it.</p>
+          <p>3-4 plain tiles carry a treasure (2&ndash;3 in the 6&times;5 game), at least two tiles from every capital and town, and only one kind of hidden content per tile. Move onto a treasure tile to claim it.</p>
           <ul>
             <li><b>Gold cache</b> &mdash; the first stack to move onto the tile gains 10 gold; the cache is then gone and the tile is an ordinary owned plain.</li>
             <li><b>Reinforcements</b> &mdash; the first stack to move onto the tile gains 3 armies; then gone.</li>
@@ -1458,7 +1458,7 @@
       <section class="screen hidden" id="screen-game">
         <div class="screenhead">
           <h1>Pocket Conquest<span class="crest" aria-hidden="true">&#9819;</span></h1>
-          <p class="verline" id="verLine"><b>v1.1</b> &mdash; 7&times;7 field &middot; four towns with militia growth &middot; 3-4 plain tiles carry a treasure &middot; a 4-tech tree &middot; fog of war and barbarian camps</p>
+          <p class="verline" id="verLine"><b>7&times;7 game</b> &mdash; four towns with militia growth &middot; 3-4 plain tiles carry a treasure &middot; a 4-tech tree &middot; fog of war and barbarian camps</p>
           <!-- 0325: which game this is, on the play screen itself. Filled by
                renderModeBadge(); empty until a game exists, and hidden then. -->
           <p class="modebadge" id="modeBadge" aria-live="polite"></p>
@@ -3679,7 +3679,7 @@ function statePayload(side, opts) {
     fog: S.fog ? { nord: S.fog.nord.slice(), ember: S.fog.ember.slice() } : null,
     board: tiles,
     legal: legalSummary(side, mask),
-    rules: "Nordhold moves first; in v1.1 Emberhold starts with 4 armies to Nordhold's 3 as the second player's compensation. Army costs 5 gold, built at your capital or a town you own. Stacks move 1 tile orthogonally per turn (2 with the Logistics tech; a stack that moves 2 tiles cannot attack). Combat is an assault fought in rounds: attacker rolls combined armies + 1d6 (+1 with the Smithing tech) vs defender armies + 1d6 (+1 defender on hills, +1 with the Fortification tech); higher total wins the round, ties to the defender; the loser loses 1 army plus 1 more per 3 points of margin, the winner loses none; rounds repeat until the defenders hit 0 or the attacker breaks off (an assault from a plan presses on while it outnumbers the defenders, then breaks off); a support stack joins the assault and is spent for the turn; a tile falls only at 0 defenders. Tech tree (flat, no prerequisites, at most one research per turn at any point in your turn before you end it — after moving or building is fine — cost paid at once): smithing 10g (+1 your assault rounds), fortification 10g (+1 your defense rounds), logistics 15g (move 2 tiles), banking 15g (each town you own pays 5 instead of 4). Tech bonuses add to relic bonuses. Treasures: 3-4 plain tiles carry a treasure (2-3 in a v1.0 6x5 game), at least 2 spaces from any capital or town, as a field {kind: gold|armies|relic, bonus: attack|defense|null}; moving onto one claims it — gold pays +10 gold, armies adds 3 armies to the claiming stack, and both then clear the field; a relic keeps its field, its owner is the holder, and it gives +2 — an attack relic to assault rolls launched from that tile, a defense relic to rolls defending that tile. Income at end of your turn: capital 5, town 4, other tile 2; with Banking each town you own pays 5 instead of 4. Fog of war (v1.1): towns, treasures and barbarian camps start face-down and capitals, hills and plains are visible; a tile flips and stays revealed when a stack of yours stands on it or moves adjacent to it, and both capitals' neighbours start revealed. The board you are given shows '?' on tiles you have not revealed, and you must not plan on their contents. Barbarians (v1.1): three hidden camps hold 2 barbarian armies each; after each player's turn every revealed barbarian stack steps 1 tile toward the nearest player stack or town (ties to the lower tile name) and attacks it as the attacker under the assault rules if it lands there; barbarians never enter a capital; a camp whose stack is destroyed becomes an ordinary plain; barbarians that beat a town's militia occupy it and it pays no income until a stack destroys them. An occupied town has 0 militia and does not regrow until the barbarians are destroyed; if militia and barbarians are ever both present, an attacker must clear both groups to take the town. Win by occupying the enemy capital (" + capitalOf(other(side)) + "). Reply with JSON: {research:[tech], builds:[{tile,count}], moves:[{from,to,count,support?}]}."  };
+    rules: "Nordhold moves first; in the 7x7 game Emberhold starts with 4 armies to Nordhold's 3 as the second player's compensation. Army costs 5 gold, built at your capital or a town you own. Stacks move 1 tile orthogonally per turn (2 with the Logistics tech; a stack that moves 2 tiles cannot attack). Combat is an assault fought in rounds: attacker rolls combined armies + 1d6 (+1 with the Smithing tech) vs defender armies + 1d6 (+1 defender on hills, +1 with the Fortification tech); higher total wins the round, ties to the defender; the loser loses 1 army plus 1 more per 3 points of margin, the winner loses none; rounds repeat until the defenders hit 0 or the attacker breaks off (an assault from a plan presses on while it outnumbers the defenders, then breaks off); a support stack joins the assault and is spent for the turn; a tile falls only at 0 defenders. Tech tree (flat, no prerequisites, at most one research per turn at any point in your turn before you end it — after moving or building is fine — cost paid at once): smithing 10g (+1 your assault rounds), fortification 10g (+1 your defense rounds), logistics 15g (move 2 tiles), banking 15g (each town you own pays 5 instead of 4). Tech bonuses add to relic bonuses. Treasures: 3-4 plain tiles carry a treasure (2-3 in the 6x5 game), at least 2 spaces from any capital or town, as a field {kind: gold|armies|relic, bonus: attack|defense|null}; moving onto one claims it — gold pays +10 gold, armies adds 3 armies to the claiming stack, and both then clear the field; a relic keeps its field, its owner is the holder, and it gives +2 — an attack relic to assault rolls launched from that tile, a defense relic to rolls defending that tile. Income at end of your turn: capital 5, town 4, other tile 2; with Banking each town you own pays 5 instead of 4. Fog of war (v1.1): towns, treasures and barbarian camps start face-down and capitals, hills and plains are visible; a tile flips and stays revealed when a stack of yours stands on it or moves adjacent to it, and both capitals' neighbours start revealed. The board you are given shows '?' on tiles you have not revealed, and you must not plan on their contents. Barbarians (v1.1): three hidden camps hold 2 barbarian armies each; after each player's turn every revealed barbarian stack steps 1 tile toward the nearest player stack or town (ties to the lower tile name) and attacks it as the attacker under the assault rules if it lands there; barbarians never enter a capital; a camp whose stack is destroyed becomes an ordinary plain; barbarians that beat a town's militia occupy it and it pays no income until a stack destroys them. An occupied town has 0 militia and does not regrow until the barbarians are destroyed; if militia and barbarians are ever both present, an attacker must clear both groups to take the town. Win by occupying the enemy capital (" + capitalOf(other(side)) + "). Reply with JSON: {research:[tech], builds:[{tile,count}], moves:[{from,to,count,support?}]}."  };
 }
 function applyPlan(side, plan) {
   var applied = 0;
@@ -4012,7 +4012,7 @@ function decodeState(code) {
   fresh.turn = slim.turn === "ember" ? "ember" : "nord";
   fresh.ply = slim.ply | 0 || 1;
   fresh.winner = slim.winner || null;
-  fresh.log = [{ ply: fresh.ply, side: fresh.turn, kind: "note", text: "Game loaded from a share code (" + VERSION + ", " + shape.cols + "x" + shape.rows + "). " + SIDE_NAME[fresh.turn] + " to move." }];
+  fresh.log = [{ ply: fresh.ply, side: fresh.turn, kind: "note", text: "Game loaded from a share code (" + shape.cols + "x" + shape.rows + " board). " + SIDE_NAME[fresh.turn] + " to move." }];
   return fresh;
 }
 

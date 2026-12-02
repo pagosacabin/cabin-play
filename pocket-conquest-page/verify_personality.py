@@ -166,6 +166,12 @@ def tap(page, sel):
     page.wait_for_timeout(140)
 
 
+def settle_splash(page):
+    """0315: the title screen now plays a splash beat on first entry; measure
+    the menu only once the beat has settled (or been skipped)."""
+    page.wait_for_timeout(3200)
+
+
 def clear_storage(page):
     page.evaluate("() => { try { localStorage.clear(); } catch (e) {} }")
 
@@ -182,6 +188,7 @@ with sync_playwright() as p:
     clear_storage(page)
     page.reload()
     page.wait_for_timeout(700)
+    settle_splash(page)
 
     print(f"== 0308 personality-pass proof on {TARGET}")
 
@@ -253,13 +260,13 @@ with sync_playwright() as p:
     tap(page, "#introDocsBtn")
     check("How to Play routes to the rulebook", page.evaluate("() => location.hash") == "#/docs",
           page.evaluate("() => location.hash"))
-    tap(page, "#docsBackBtn"); tap(page, "#menuIntroBtn")
+    tap(page, "#docsBackBtn")
     check("back from the rulebook reaches the title screen",
           page.evaluate("() => location.hash") in ("#/intro", ""), page.evaluate("() => location.hash"))
     tap(page, "#introSettingsBtn")
     check("Settings routes to the settings screen", page.evaluate("() => location.hash") == "#/settings",
           page.evaluate("() => location.hash"))
-    tap(page, "#settingsBackBtn"); tap(page, "#menuIntroBtn")
+    tap(page, "#settingsBackBtn")
     tap(page, "#introPlayBtn")
     check("New Game routes straight to the Play setup", page.evaluate("() => location.hash") == "#/play",
           page.evaluate("() => location.hash"))

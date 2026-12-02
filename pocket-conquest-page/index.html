@@ -1068,6 +1068,115 @@
         .side.nord .crest { color: #8fb6e2; }
         .side.nord::after { border-color: rgba(150, 190, 230, .28); }
       }
+
+      /* ==================================================================
+         0315 — the splash beat and the painted home flow.
+
+         Stephen's terminology, used everywhere here: the SPLASH is the
+         momentary opening beat (the full painted picture, no buttons); the
+         MENU is the title screen at #/intro with the buttons on it; the flat
+         #/menu card screen is retired and #/menu redirects to the menu.
+         ================================================================== */
+
+      /* ---- the opening beat: picture in, hold, menu in over it ---- */
+      #screen-intro .splash.seq .splash-art-img,
+      #screen-intro .splash.seq .splash-art::after {
+        animation: splash-art-in 900ms ease-out both;
+      }
+      #screen-intro .splash.seq .splash-ui > * { opacity: 0; }
+      #screen-intro .splash.seq.seq-ui .splash-ui > * {
+        animation: splash-ui-in 850ms cubic-bezier(.22, .61, .36, 1) both;
+      }
+      #screen-intro .splash.seq.seq-ui .splash-ui > *:nth-child(1) { animation-delay: 0ms; }
+      #screen-intro .splash.seq.seq-ui .splash-ui > *:nth-child(2) { animation-delay: 90ms; }
+      #screen-intro .splash.seq.seq-ui .splash-ui > *:nth-child(3) { animation-delay: 160ms; }
+      #screen-intro .splash.seq.seq-ui .splash-ui > *:nth-child(4) { animation-delay: 230ms; }
+      #screen-intro .splash.seq.seq-ui .splash-ui > *:nth-child(5) { animation-delay: 300ms; }
+      #screen-intro .splash.seq.seq-ui .splash-ui > *:nth-child(6) { animation-delay: 370ms; }
+      #screen-intro .splash.seq.seq-ui .splash-ui > *:nth-child(7) { animation-delay: 440ms; }
+      /* While the beat plays the interface is inert, so a tap to skip can
+         never also press an invisible button; the finished state restores it. */
+      #screen-intro .splash.seq:not(.seq-done) .splash-ui { pointer-events: none; }
+      #screen-intro .splash.seq.seq-done .splash-art-img,
+      #screen-intro .splash.seq.seq-done .splash-art::after,
+      #screen-intro .splash.seq.seq-done .splash-ui > * {
+        animation: none; opacity: 1;
+      }
+      @keyframes splash-art-in { from { opacity: 0; } to { opacity: 1; } }
+      @keyframes splash-ui-in {
+        from { opacity: 0; transform: translateY(6px); }
+        to { opacity: 1; transform: none; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #screen-intro .splash.seq .splash-art-img,
+        #screen-intro .splash.seq .splash-art::after,
+        #screen-intro .splash.seq.seq-ui .splash-ui > * {
+          animation: none !important; opacity: 1 !important; transform: none !important;
+        }
+      }
+
+      /* ---- the home flow wears the painting ---- */
+      #screen-play, #screen-settings, #screen-docs {
+        position: relative; margin: 10px 0 0; padding: 14px 12px 16px;
+        border: 1px solid rgba(200, 164, 90, .42); border-radius: 14px;
+        background-color: #17110b;
+        background-image:
+          linear-gradient(180deg, rgba(9, 7, 5, .80) 0%, rgba(9, 7, 5, .88) 42%, rgba(9, 7, 5, .93) 100%),
+          var(--art-board_backdrop);
+        background-size: cover, cover;
+        background-position: 50% 100%, 50% 50%;
+        background-repeat: no-repeat;
+        box-shadow: 0 12px 30px rgba(20, 12, 4, .38), inset 0 0 0 1px rgba(255, 234, 190, .10);
+      }
+      #screen-play::after, #screen-settings::after, #screen-docs::after {
+        content: ""; position: absolute; inset: 6px; pointer-events: none;
+        border: 1px solid rgba(200, 164, 90, .26); border-radius: 10px;
+      }
+      #screen-play > *, #screen-settings > *, #screen-docs > * { position: relative; z-index: 1; }
+      /* The heading rides on the painting, so it takes the splash's ink; the
+         cards below keep their paper stock and its dark ink. */
+      #screen-play .screenhead h1, #screen-settings .screenhead h1, #screen-docs .screenhead h1 {
+        color: var(--sigil-ink); text-shadow: 0 2px 0 rgba(0, 0, 0, .6), 0 0 18px rgba(0, 0, 0, .7);
+        font-family: "Marcellus", Georgia, serif; font-weight: 400; letter-spacing: .06em;
+      }
+      #screen-play .screenhead .sub, #screen-settings .screenhead .sub, #screen-docs .screenhead .sub {
+        color: rgba(246, 236, 216, .93); text-shadow: 0 1px 3px rgba(0, 0, 0, .85);
+      }
+      /* Cards in the paper material, with the gilt keyline the menu carries. */
+      #screen-play .panel, #screen-settings .panel, #screen-docs .docs {
+        background-color: var(--panel, #f8eed7);
+        background-image:
+          linear-gradient(color-mix(in srgb, var(--panel, #f8eed7) 92%, transparent),
+                          color-mix(in srgb, var(--panel-2, #ecdbb6) 95%, transparent)),
+          var(--art-splash_alt);
+        background-size: cover, cover;
+        background-position: 50% 42%, 50% 42%;
+        background-repeat: no-repeat;
+        border: 1px solid rgba(200, 164, 90, .55);
+        box-shadow: var(--card-shadow), 0 6px 16px rgba(0, 0, 0, .30);
+      }
+      #screen-play .opp-card, #screen-settings .btn, #screen-docs .btn { border-color: rgba(200, 164, 90, .55); }
+      /* Text that sits straight on the painted shell (not on a paper card)
+         takes the splash's ink: --ink-soft is paper ink and reads 2.8:1 here. */
+      #screen-play .lid-foot, #screen-settings .lid-foot, #screen-docs .lid-foot,
+      #screen-play .legend, #screen-settings .legend, #screen-docs .legend,
+      #screen-play .statusline, #screen-settings .statusline {
+        color: rgba(246, 236, 216, .95); text-shadow: 0 1px 3px rgba(0, 0, 0, .9);
+      }
+      #screen-play .legend b, #screen-settings .legend b { color: #fdf6e6; }
+      #screen-play .opp-card b { color: var(--ink); }
+      /* Dark scheme: the paper stock is dark, so the shell's scrim lifts a
+         little and the gilt keyline carries the frame instead of a shadow. */
+      @media (prefers-color-scheme: dark) {
+        #screen-play, #screen-settings, #screen-docs {
+          background-image:
+            linear-gradient(180deg, rgba(6, 5, 4, .86) 0%, rgba(6, 5, 4, .92) 42%, rgba(6, 5, 4, .95) 100%),
+            var(--art-board_backdrop);
+        }
+      }
+      @media (max-width: 430px) {
+        #screen-play, #screen-settings, #screen-docs { padding: 12px 9px 14px; border-radius: 12px; }
+      }
     </style>
   </head>
   <body>
@@ -1119,22 +1228,8 @@
         </div>
       </section>
 
-      <!-- ================= Menu ================= -->
-      <section class="screen hidden" id="screen-menu">
-        <div class="screenhead">
-          <h1>Menu</h1>
-          <p class="sub">Pocket Conquest v1.1 &mdash; take the field, turn the dials, or read the rulebook.</p>
-        </div>
-        <div class="menu-grid">
-          <button class="menu-card" id="menuPlayBtn"><b>Play</b><span>Choose an opponent and take the field.</span></button>
-          <button class="menu-card" id="menuSettingsBtn"><b>Settings</b><span>The Juno game URL and your own agent endpoint.</span></button>
-          <button class="menu-card" id="menuDocsBtn"><b>Docs</b><span>How to play &mdash; the whole rulebook.</span></button>
-        </div>
-        <div class="row backrow">
-          <button class="btn" id="menuIntroBtn">Back to title</button>
-          <button class="btn hidden" id="menuResumeBtn">Resume game</button>
-        </div>
-      </section>
+      <!-- 0315: the flat #/menu card screen retired. The menu IS the title
+           screen above; #/menu redirects to it (routeOf / showScreen). -->
 
       <!-- ================= Play: choose an opponent ================= -->
       <section class="screen hidden" id="screen-play">
@@ -3570,9 +3665,14 @@ $("friendCopyBtn").addEventListener("click", function () {
    before, so hiding a screen cannot lose it: a Juno game awaiting a reply, a
    friend game with a loaded code, and the settings fields all survive a trip
    to the menu, settings or docs and back. */
-var ROUTES = ["intro", "menu", "play", "settings", "docs", "game"];
+/* 0315: the flat #/menu screen is retired. The MENU is the title screen
+   (#/intro); "#/menu" stays a working link that lands there, so old URLs and
+   any in-page reference keep resolving. */
+var ROUTES = ["intro", "play", "settings", "docs", "game"];
+var LEGACY_ROUTE = { menu: "intro" };
 function routeOf() {
   var h = (location.hash || "").replace(/^#\/?/, "").split("?")[0];
+  if (LEGACY_ROUTE[h]) return LEGACY_ROUTE[h];
   return ROUTES.indexOf(h) >= 0 ? h : "intro";
 }
 function markModePanes() {
@@ -3589,7 +3689,6 @@ function syncChrome(name) {
   // promise to resume it is withdrawn).
   var started = (!!ui.started && !(S && S.winner)) || hasSavedGame();
   $("introContinueBtn").classList.toggle("hidden", !started);
-  $("menuResumeBtn").classList.toggle("hidden", !started);
   var cards = document.querySelectorAll(".opp-card");
   for (var i = 0; i < cards.length; i++) {
     cards[i].setAttribute("aria-pressed", cards[i].getAttribute("data-mode") === ui.mode ? "true" : "false");
@@ -3597,15 +3696,76 @@ function syncChrome(name) {
   var sel = $("modeSel");
   if (sel) sel.value = ui.mode;
 }
+/* 0315 — the splash beat. The full painted picture fades in and holds; then
+   the title, tagline and menu buttons fade in over it. It plays once per
+   session (this page load), on the first arrival at the menu; coming back to
+   the menu shows the finished state directly. Any pointer/key input during
+   the beat skips straight to the finished state, and prefers-reduced-motion
+   skips the fades entirely. The beat is decorative: it never gates the game,
+   and a deep link straight to a screen never sees it. */
+var splashPlayed = false;
+var splashTimers = [];
+var splashSequencing = false;
+
+function splashReduced() {
+  try { return window.matchMedia("(prefers-reduced-motion: reduce)").matches; } catch (e) { return false; }
+}
+function splashClearTimers() {
+  for (var i = 0; i < splashTimers.length; i++) clearTimeout(splashTimers[i]);
+  splashTimers = [];
+}
+function splashStopListening() {
+  splashSequencing = false;
+  window.removeEventListener("pointerdown", splashSkip, true);
+  window.removeEventListener("keydown", splashSkip, true);
+  window.removeEventListener("touchstart", splashSkip, true);
+}
+function splashFinish() {
+  var el = $("splash");
+  if (!el) return;
+  splashClearTimers();
+  splashStopListening();
+  el.classList.remove("seq-ui");
+  el.classList.add("seq", "seq-done");
+  splashPlayed = true;
+}
+function splashSkip() {
+  if (!splashSequencing) return;
+  splashFinish();
+}
+function runSplashSequence() {
+  var el = $("splash");
+  if (!el) return;
+  splashClearTimers();
+  el.classList.remove("seq", "seq-ui", "seq-done");
+  if (splashReduced()) { splashPlayed = true; return; }
+  el.classList.add("seq");
+  splashSequencing = true;
+  window.addEventListener("pointerdown", splashSkip, true);
+  window.addEventListener("keydown", splashSkip, true);
+  window.addEventListener("touchstart", splashSkip, true);
+  splashTimers.push(setTimeout(function () { el.classList.add("seq-ui"); }, 1600));
+  splashTimers.push(setTimeout(function () {
+    el.classList.add("seq-done");
+    splashStopListening();
+    splashPlayed = true;
+  }, 2900));
+}
 function showScreen(name) {
   for (var i = 0; i < ROUTES.length; i++) {
     var el = $("screen-" + ROUTES[i]);
     if (el) el.classList.toggle("hidden", ROUTES[i] !== name);
   }
+  /* A legacy "#/menu" link is rewritten to the menu it now means. */
+  if (location.hash === "#/menu") {
+    try { history.replaceState(null, "", location.pathname + location.search + "#/intro"); }
+    catch (e) { /* a file:// page may refuse; the route still resolves to intro */ }
+  }
   if (name === "game") {
     ui.started = true;
     render();
   }
+  if (name === "intro" && !splashPlayed) runSplashSequence();
   syncChrome(name);
 }
 function nav(name) {
@@ -3634,10 +3794,9 @@ function pickMode(mode) {
 (function bindScreens() {
   var pairs = [
     ["introPlayBtn", "play"], ["introSettingsBtn", "settings"], ["introDocsBtn", "docs"],
-    ["menuPlayBtn", "play"], ["menuSettingsBtn", "settings"], ["menuDocsBtn", "docs"],
-    ["menuResumeBtn", "game"], ["menuIntroBtn", "intro"],
-    ["playBackBtn", "menu"], ["settingsBackBtn", "menu"], ["docsBackBtn", "menu"],
-    ["gameMenuBtn", "menu"]
+    /* 0315: every back/home control lands on the menu (the title screen). */
+    ["playBackBtn", "intro"], ["settingsBackBtn", "intro"], ["docsBackBtn", "intro"],
+    ["gameMenuBtn", "intro"]
   ];
   for (var i = 0; i < pairs.length; i++) {
     (function (btn, dest) {

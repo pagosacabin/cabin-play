@@ -50,6 +50,7 @@ Three states, three different messages.  The first two are 0277's; the third is 
 | no card, or unreadable | "SD card not found / Check the card, then power cycle" -- held; the card is retried every 10 s |
 | readable, 0 photos | "No photos on card / Add photos, then power cycle" -- held; storing a photo ends it |
 | readable, photos | splash, then the first photo, then the slideshow |
+| mounted, but a write or a read fails mid-run (0334) | "Storage failure / Check the SD card" -- held; cleared by the first successful store or load, and the slideshow keeps retrying every 3 s so a re-seated card recovers without a power cycle |
 
 "A readable card with no photos" is deliberately *not* the SD error: the card is fine,
 the library is empty, and the two want different things done about them.
@@ -68,3 +69,25 @@ full scale, and re-renders `src/notice_sd.h` to 97.7 % of its bytes from the tex
 `env:n16r8-photo-empty` is a **bench instrument, never shipped**: it makes a readable
 card report an empty library (`-DEMPTY_LIBRARY_SIM`), so the middle state can be
 exercised without pulling the card or changing a byte on it.
+
+## A card that mounts and then fails (0334)
+
+0278's freeze was a card that mounted, then returned short writes and short reads: the
+frame kept the last photo on the glass and said nothing.  0334 gives that state its own
+notice (`Storage failure / Check the SD card`, generated the same way as the others with
+`--headline "Storage failure" --subline "Check the SD card"`), held until the card
+answers, and keeps retrying at 3 s so the recovery needs no power cycle.  A store that
+fails on a full card or a full library is *not* this state -- those keep their existing
+behaviour and no notice.
+
+It also stops the library lying about what it holds: `live_scan()` counts only files that
+are exactly one framebuffer (`FB_BYTES`), so a zero-length or short `LIVE<nnnn>.BIN` left
+behind by a dying card is excluded from the count and the slideshow order and is unlinked
+when the card allows it.  The next index is still max+1 over the files that are frames, so
+a cleaned hole cannot overwrite a higher-numbered photo.
+
+`env:n16r8-photo-storage-fault` is the matching **bench instrument, never shipped**: it
+fails every store on the short-write path (`-DSTORAGE_FAULT_SIM`) without writing to or
+deleting from the card, so the notice, its hold and its clear-on-recovery can be exercised
+on a healthy card.  The zero-length case is exercised by planting an empty
+`LIVE0001.BIN` on the card instead: the scan must skip and remove it.

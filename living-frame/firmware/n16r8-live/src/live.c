@@ -28,6 +28,7 @@
 #include <stdlib.h>
 #include <unistd.h>
 #include <dirent.h>
+#include <errno.h>
 #include "esp_random.h"      /* 0259: shuffle the slideshow order */
 #include <sys/stat.h>
 #include "prompt_strip.h"    /* 0254: pre-rendered keep/discard prompt */
@@ -37,6 +38,7 @@
 #include "notice_deleting.h" /* 0257: shown while a photo is removed */
 #include "notice_sd.h"       /* 0277: shown when the card cannot be contacted */
 #include "notice_no_photos.h" /* 0282: shown when the card is readable but holds no photos */
+#include "notice_storage.h"   /* 0334: shown when the card fails a write or a read mid-run */
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -89,6 +91,9 @@ extern void write_report(void);
 #define MIN_PRESS_MS        60
 /* 0277: how often to try the card again while it is missing */
 #define SD_RETRY_MS      10000
+/* 0334: a card that is mounted but failing writes/reads is retried faster than the
+ * slideshow dwell, so re-seating it recovers without a power cycle. */
+#define STORAGE_RETRY_MS  3000
 /* 0282: a notice that is not a transient message -- it stays until the state it
  * describes ends (the card appears, or a photo lands), i.e. effectively forever. */
 #define NOTICE_HOLD_MS   86400000
@@ -128,10 +133,29 @@ static int s_restore_tries;                /* 0260: bounded retry of a failed re
 static volatile bool s_photo_on_panel;
 static bool s_hold_is_photo;   /* 0254: hold the slideshow while a notice shows */
 static volatile bool     s_notice_restore;  /* 0256: put the previous photo back when it expires */
+/* 0334: the card is mounted but a write or a read failed mid-run.  The storage
+ * notice rides on it, and the first successful load or store clears both. */
+static volatile bool     s_storage_fault;
+static bool              s_storage_notice;  /* 0334: the storage notice is on the panel */
+static bool              s_order_dead;      /* 0334: every file in the order failed to load */
 static volatile int32_t  s_cur = -1;        /* 0257: index of the photograph on the panel */
 static uint8_t  s_rx_hash[32];
 static sdmmc_card_t *s_card;
 static bool s_mounted;
+
+/* 0334: the fault is over -- clear the flag and let the slideshow move again.  The
+ * notice on the panel is replaced by whatever paints next: the photo that just
+ * loaded, or the "no photos" notice if the card turned out to hold nothing. */
+static void clear_storage_notice(void)
+{
+    s_storage_fault = false;
+    if (s_storage_notice) {
+        s_storage_notice = false;
+        s_notice_until = 0;
+        s_notice_restore = false;
+        app_logf("storage    : storage notice cleared -- the card answered again\n");
+    }
+}
 
 static void sha_hex(const uint8_t *d, size_t n, char out[65])
 {
@@ -390,6 +414,25 @@ static void live_scan(void)
          * the highest usable index is 65534.  store, scan and order all agree on
          * that bound -- counting a 65535 index would describe 65536 files. */
         if (idx >= 65535u) continue;
+        /* 0334: a file that is not exactly one frame is not a frame.  A failing card
+         * can leave a zero-length (or short) LIVE<nnnn>.BIN behind -- 0278 saw one --
+         * and counting it let the library advertise photos that cannot be displayed
+         * and spent a slideshow slot on every pass.  Exclude it from the count and the
+         * order, and remove it when the card lets us, so the hole cannot be listed
+         * again at the next boot.  The next index stays max+1 over the files that ARE
+         * frames (0277's finding 8), so a cleaned hole cannot overwrite a file. */
+        char full[320];   /* LIVE_DIR + a 255-byte dirent name + "/" + NUL */
+        snprintf(full, sizeof(full), LIVE_DIR "/%s", e->d_name);
+        struct stat st;
+        bool sized = (stat(full, &st) == 0) && S_ISREG(st.st_mode);
+        if (!sized || st.st_size != (off_t)FB_BYTES) {
+            int rc = unlink(full);
+            app_logf("live       : %s is not a frame (%lld B, want %u) -> %s\n",
+                     e->d_name, sized ? (long long)st.st_size : -1LL, (unsigned)FB_BYTES,
+                     rc == 0 ? "removed" : "left in place (the card refused the unlink)");
+            if (rc != 0 && errno != ENOENT) s_storage_fault = true;
+            continue;
+        }
         if (idx + 1 > maxidx) maxidx = idx + 1;
         n++;
     }
@@ -435,17 +478,35 @@ static bool live_store(const uint8_t *frame, char *path_out, size_t path_len)
         return false;
     }
     snprintf(path_out, path_len, LIVE_DIR "/LIVE%04u.BIN", (unsigned)s_lib_max);
+#ifdef STORAGE_FAULT_SIM
+    /* 0334 BENCH INSTRUMENT -- only in an env that defines STORAGE_FAULT_SIM.  Fails
+     * the store exactly the way a dying card does (the short-write path below) without
+     * writing or deleting anything, so the storage-notice path can be exercised on the
+     * bench without a card that is willing to fail.  The shipped env never sets it. */
+    app_logf("bench      : STORAGE_FAULT_SIM: refusing to write %s\n", path_out);
+    s_storage_fault = true;
+    return false;
+#endif
     FILE *f = fopen(path_out, "wb");
-    if (!f) { app_logf("live       : cannot open %s\n", path_out); return false; }
+    if (!f) {
+        /* 0334: the card is mounted, so a file that cannot be created is a storage
+         * failure, not a full card and not a directory problem -- say so on the panel. */
+        app_logf("live       : cannot open %s (errno %d) -- storage fault\n", path_out, errno);
+        s_storage_fault = true;
+        return false;
+    }
     size_t wr = fwrite(frame, 1, FB_BYTES, f);
     bool flushed = (fflush(f) == 0);
     bool closed = (fclose(f) == 0);
     if (wr != FB_BYTES || !flushed || !closed) {
         app_logf("live       : write failed wr=%u flush=%d close=%d -> unlinking\n",
                  (unsigned)wr, (int)flushed, (int)closed);
+        s_storage_fault = true;     /* 0334: mid-run write failure = storage notice */
         unlink(path_out);
         return false;
     }
+    /* 0334: a store that landed is the strongest possible "the card is back". */
+    s_storage_fault = false;
     s_lib_max++;
     s_lib_count++;
     return true;
@@ -461,15 +522,36 @@ static bool live_load(uint32_t i, bool *retry)
     char path[64];
     snprintf(path, sizeof(path), LIVE_DIR "/LIVE%04u.BIN", (unsigned)i);
     FILE *f = fopen(path, "rb");
-    if (!f) return false;
+    if (!f) {
+        /* 0334: a mounted card that will not open a file is a storage failure; a file
+         * that is simply gone is a skip (the order may name a photo deleted elsewhere).
+         * Only the first is worth putting on the panel. */
+        if (errno != ENOENT) {
+            app_logf("live       : cannot open %s (errno %d) -- storage fault\n", path, errno);
+            s_storage_fault = true;
+        }
+        return false;
+    }
     uint8_t *dst = s_buf[s_w];               /* never the buffer on screen */
     size_t rd = fread(dst, 1, FB_BYTES, f);
-    fclose(f);
-    if (rd != FB_BYTES) return false;
+    bool closed = (fclose(f) == 0);
+    if (rd != FB_BYTES) {
+        /* 0334: a listed LIVE file that reads short is a card that is failing reads. */
+        app_logf("live       : %s read %u of %u B -- storage fault\n",
+                 path, (unsigned)rd, (unsigned)FB_BYTES);
+        s_storage_fault = true;
+        return false;
+    }
+    if (!closed) {
+        app_logf("live       : %s close failed -- storage fault\n", path);
+        s_storage_fault = true;
+    }
     /* 0260: applied at a frame boundary; if the swap could not be published the
      * frame is not on the panel, so this is not a successful load. */
     if (publish(dst, "photo")) {
         s_photo_on_panel = true;
+        /* 0334: a frame reached the glass, so the card is working again. */
+        clear_storage_notice();
         return true;
     }
     if (retry) *retry = true;
@@ -564,6 +646,11 @@ static bool show_next_shuffled(void)
         s_order_pos++;
         app_logf("live       : skip %u (no such file)\n", (unsigned)idx);
     }
+    /* 0334: every file in the order failed to load.  The caller puts the storage
+     * notice up (a mounted card that cannot show a single listed file is failing,
+     * whether it fails reads or has lost the files). */
+    s_order_dead = true;
+    app_logf("live       : no file in the cycle could be shown -- storage notice\n");
     return false;
 }
 
@@ -823,6 +910,18 @@ static void show_notice(const uint8_t *asset, int w, int h, const char *why,
              restore_after ? ", previous photo returns after" : "");
 }
 
+/* 0334: the card is mounted but it is not answering -- put a storage notice on the
+ * panel instead of leaving the last photo there with no explanation (the 0278 freeze).
+ * It is a held notice, and the first successful load or store clears it; the slideshow
+ * keeps retrying at STORAGE_RETRY_MS underneath, so re-seating a good card recovers with
+ * no power cycle.  `why` goes to the log only. */
+static void show_storage_notice(const char *why)
+{
+    show_notice(NOTICE_STORAGE, NOTICE_STORAGE_W, NOTICE_STORAGE_H, why, false,
+                NOTICE_HOLD_MS);
+    s_storage_notice = true;
+}
+
 /* 0254: wait for the answer.  Returns true to keep.  A press consumed here is
  * never seen by the shoot path -- the caller re-arms the button afterwards. */
 static bool ask_keep(uint8_t *fb, bool *out_timed_out)
@@ -1071,6 +1170,10 @@ static int finish_frame(void)
 
     if (!stored) {
         app_logf("live       : STORE FAILED - shown but not kept, no ack sent\n");
+        /* 0334: name the failure on the panel.  A full card or a full library is not
+         * a storage fault (the flag is only set by a real write/read error), so those
+         * keep the old behaviour; a card that will not take the write says so. */
+        if (s_storage_fault) show_storage_notice("store failed");
         /* 0257 (Copilot review finding 1): the panel is showing a photograph that
          * is not in the library.  Leaving s_cur on the previous index would let a
          * hold open the delete confirm for -- and delete -- the previous file. */
@@ -1088,6 +1191,7 @@ static int finish_frame(void)
      * slideshow must be free to move on from it. */
     s_notice_until = 0;
     s_notice_restore = false;
+    clear_storage_notice();     /* 0334: the frame landed, so the card is answering */
     s_need_report = true;
     return 1;
 }
@@ -1292,10 +1396,25 @@ void live_start(esp_lcd_panel_handle_t panel)
             else if (outcome == 0) { last_show = esp_timer_get_time() - (int64_t)DWELL_MS * 1000; }
         }
 
-        if (!s_shooting && s_lib_count && esp_timer_get_time() > s_notice_until &&
-            esp_timer_get_time() - last_show > (int64_t)DWELL_MS * 1000) {
+        /* 0334: while the card is faulting the storage notice is held (a 24 h hold,
+         * like the SD and no-photos notices), so this gate has to look past
+         * s_notice_until -- otherwise the retry that clears the fault could never run
+         * and the frame would sit on the notice until a power cycle.  The retry is
+         * also faster than a slideshow dwell, so a re-seated card recovers in seconds. */
+        int64_t dwell = s_storage_fault ? STORAGE_RETRY_MS : DWELL_MS;
+        if (!s_shooting && s_lib_count &&
+            (esp_timer_get_time() > s_notice_until || s_storage_fault) &&
+            esp_timer_get_time() - last_show > dwell * 1000) {
             last_show = esp_timer_get_time();
-            show_next_shuffled();          /* 0259: shuffled, one of each per cycle */
+            bool shown = show_next_shuffled();   /* 0259: shuffled, one of each per cycle */
+            if (!shown && s_order_dead) {
+                /* 0334: every listed file failed to load -- that is a storage fault,
+                 * and saying so is the whole point of this task. */
+                s_order_dead = false;
+                s_storage_fault = true;
+                show_storage_notice("no file could be read");
+            }
+            s_order_dead = false;
         }
 
         /* 0277: while there is no card, try again now and then.  The task only asks

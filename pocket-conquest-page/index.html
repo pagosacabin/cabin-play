@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="color-scheme" content="light dark" />
     <link rel="icon" href="data:," />
-    <title>Pocket Conquest 0.8</title>
+    <title>Pocket Conquest</title>
     <style>
       /* 0299 board-game flavour: parchment paper, ink, and a wooden
          table. Everything is drawn in CSS and inline SVG — the page stays a
@@ -1590,6 +1590,9 @@ var VERSION = "v1.1";          // the RULES version that travels to the bridge
 // is unrelated: it is what the bridge reads, not what a player sees.)
 var PRODUCT_VERSION = "0.8";
 function applyProductVersion() {
+  // The static <title> carries no version on purpose: the constant above is the
+  // only version literal in the file, so the title, the menu mark and the How to
+  // Play header cannot drift apart (Copilot 0330 NIT).
   document.title = "Pocket Conquest " + PRODUCT_VERSION;
   var els = document.querySelectorAll("[data-product-version]");
   for (var i = 0; i < els.length; i++) els[i].textContent = PRODUCT_VERSION;

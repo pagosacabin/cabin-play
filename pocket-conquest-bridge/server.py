@@ -117,7 +117,25 @@ MOUNT_PREFIXES = tuple(sorted(
 ))
 GAME_MOVE_BUDGET = 20.0      # the page's own client allows 30 s for this call
 MAX_LEGAL_FOR_PROMPT = 240   # bound the prompt (and so the model spend) by input size
-GAMES = gs.GameStore()
+def _state_file():
+    """Where this instance keeps its games across restarts (0328).
+
+    PC_BRIDGE_STATE_FILE wins; otherwise the systemd StateDirectory (systemd
+    exports STATE_DIRECTORY when the unit sets StateDirectory=), otherwise
+    ~/.local/state/pocket-conquest-bridge. The live and preview units name
+    different StateDirectory values, so neither can read the other's games.
+    """
+    explicit = os.environ.get("PC_BRIDGE_STATE_FILE", "").strip()
+    if explicit:
+        return explicit
+    directory = os.environ.get("STATE_DIRECTORY", "").strip().split(":")[0]
+    if not directory:
+        directory = os.path.join(os.path.expanduser("~"), ".local", "state",
+                                 "pocket-conquest-bridge")
+    return os.path.join(directory, "games.json")
+
+
+GAMES = gs.GameStore(state_path=_state_file())
 
 
 def _ply(position):
@@ -648,6 +666,15 @@ class Handler(BaseHTTPRequestHandler):
                     extra += " usage=%s" % json.dumps(usage)
                 log("POST", path, 200, "model", started, extra)
                 return
+        except gs.StoreWriteError as exc:
+            # Fail closed (Copilot 0328 pass 1): the move is not applied and the
+            # caller is told to retry -- never a 200 for a game that exists only
+            # in memory.
+            self.close_connection = True
+            self._send(503, {"error": "the game could not be saved"},
+                       origin, {"Retry-After": "1"}, drain=True)
+            log("POST", path, 503, "store", started, " detail=%s" % str(exc)[:160])
+            return
         except BadRequest as exc:
             # Close and drain: with HTTP/1.1 keep-alive a pipelined request left
             # in the socket would otherwise be parsed as this one's continuation.

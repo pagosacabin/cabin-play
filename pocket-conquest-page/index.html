@@ -998,19 +998,21 @@
 
       /* ---- Menus and the rulebook: painted paper, scrim panels behind text ---- */
       .lid, .menu-card, .opp-card {
-        /* A solid panel colour first: if the custom properties or color-mix are
-           ever unavailable, the panel is still opaque under the text. */
-        background-color: var(--panel);
+        /* Literal fallbacks, not bare var() references: a theme that failed to
+           define --panel would resolve var(--panel) to nothing and the panel
+           would go transparent under the painting. The panel stays opaque. */
+        background-color: var(--panel, #f8eed7);
         background-image:
-          linear-gradient(color-mix(in srgb, var(--panel) 90%, transparent), color-mix(in srgb, var(--panel-2) 93%, transparent)),
+          linear-gradient(color-mix(in srgb, var(--panel, #f8eed7) 90%, transparent),
+                          color-mix(in srgb, var(--panel-2, #ecdbb6) 93%, transparent)),
           var(--art-splash_alt);
         background-size: cover, cover;
         background-position: 50% 40%, 50% 42%;
         background-repeat: no-repeat;
       }
       .docs {
-        background-color: var(--panel);
-        background: color-mix(in srgb, var(--panel) 94%, transparent);
+        background-color: var(--panel, #f8eed7);
+        background: color-mix(in srgb, var(--panel, #f8eed7) 94%, transparent);
         border: 1px solid var(--rule); border-radius: 12px;
         padding: 12px 14px 16px;
         box-shadow: var(--card-shadow);

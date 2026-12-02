@@ -249,6 +249,13 @@
       }
       .tile.fog .glyph, .tile.fog .tname, .tile.fog .armies, .tile.fog .militia, .tile.fog .ready { display: none; }
       .tile.fog .fogmark { font-size: 1.1rem; font-weight: 800; color: #b8a888; margin-top: 14px; opacity: .8; }
+      /* 0335: a Cartography-mapped tile is known terrain, not scouted ground:
+         drawn muted with a dashed edge, and it carries no live counts. */
+      .tile.mapped { opacity: .82; }
+      .tile.mapped::after {
+        content: ""; position: absolute; inset: 3px; pointer-events: none;
+        border: 1px dashed rgba(232, 220, 192, .55); border-radius: 4px;
+      }
       .tile .barb {
         position: absolute; bottom: 3px; left: 3px; padding: 0 4px; border-radius: 4px;
         display: inline-flex; align-items: center; gap: 3px;
@@ -1445,7 +1452,7 @@
           </ul>
 
           <h2>The tech tree</h2>
-          <p>Four flat techs, no prerequisites. At most one research per turn, at any point during your own turn before you end it &mdash; after moving or building is fine. The cost is paid at once, and both sides may research.</p>
+          <p>Five flat techs, no prerequisites. At most one research per turn, at any point during your own turn before you end it &mdash; after moving or building is fine. The cost is paid at once, and both sides may research. Cartography is only on the table while fog of war is on.</p>
           <table>
             <thead><tr><th>Tech</th><th>Cost</th><th>Effect</th></tr></thead>
             <tbody>
@@ -1453,14 +1460,15 @@
               <tr><td>Fortification</td><td>10 gold</td><td>+1 on every assault round your stacks defend.</td></tr>
               <tr><td>Logistics</td><td>15 gold</td><td>Your stacks may move 2 tiles (but then may not attack).</td></tr>
               <tr><td>Banking</td><td>15 gold</td><td>Each town you own pays 5 instead of 4.</td></tr>
+              <tr><td>Cartography</td><td>10 gold</td><td>Reveals the enemy capital and every fixed feature &mdash; towns, camps and treasures &mdash; for the rest of the game. Enemy armies stay hidden: a map, not spies.</td></tr>
             </tbody>
           </table>
           <p>Tech bonuses add to relic bonuses: a held attack relic and Smithing is +3 on that tile. <span class="paper">On paper, keep a token per tech beside your gold.</span></p>
 
           <h2>Fog of war</h2>
           <ul>
-            <li><b>Face-down at start:</b> every town, every treasure (and the tile that holds it) and every barbarian camp. <b>Face-up from the start:</b> capitals, hills and plains.</li>
-            <li><b>Setup reveal:</b> every capital and every tile adjacent to it is revealed to both sides before the first turn, so neither side starts blind.</li>
+            <li><b>Face-down at start:</b> every town, every treasure (and the tile that holds it), every barbarian camp &mdash; and the enemy capital. <b>Face-up from the start:</b> your own capital and its neighbours, hills and plains.</li>
+            <li><b>Capital fog:</b> neither side starts knowing where the other's capital is. Your own capital and the tiles around it are revealed to you; the enemy capital stays face-down until one of your stacks comes adjacent to it, exactly like any other hidden tile. <b>Cartography</b> (10 gold) buys that knowledge &mdash; the enemy capital and every town, camp and treasure on the map &mdash; but never the enemy armies.</li>
             <li><b>Reveal rule:</b> when one of your stacks stands on a tile or moves adjacent to it, flip that tile face-up. It stays revealed for the rest of the game. <span class="paper">On paper: turn the token over and leave it turned.</span></li>
             <li>Hidden contents are never shown to the other side until revealed &mdash; you may see that a tile is face-down, never what is under it. Moving a stack onto a face-down tile flips it as you arrive (and may start an assault).</li>
             <li><b>Switching fog off:</b> the switch is in <a href="#/settings">Settings</a>. With fog off the whole field is face-up from the first turn for both sides &mdash; towns, camps and treasures included &mdash; and the computer sees exactly what you see. Switching it during a game applies at once. The 6&times;5 game has no fog to switch.</li>
@@ -1496,7 +1504,7 @@
       <section class="screen hidden" id="screen-game">
         <div class="screenhead">
           <h1>Pocket Conquest<span class="crest" aria-hidden="true">&#9819;</span></h1>
-          <p class="verline" id="verLine"><b>7&times;7 game</b> &mdash; four towns with militia growth &middot; 3-4 plain tiles carry a treasure &middot; a 4-tech tree &middot; fog of war and barbarian camps</p>
+          <p class="verline" id="verLine"><b>7&times;7 game</b> &mdash; four towns with militia growth &middot; 3-4 plain tiles carry a treasure &middot; a 5-tech tree &middot; fog of war and barbarian camps</p>
           <!-- 0325: which game this is, on the play screen itself. Filled by
                renderModeBadge(); empty until a game exists, and hidden then. -->
           <p class="modebadge" id="modeBadge" aria-live="polite"></p>
@@ -1771,9 +1779,13 @@ var TECHS = {
   smithing:      { cost: 10, name: "Smithing",      blurb: "+1 attack in assaults" },
   fortification: { cost: 10, name: "Fortification", blurb: "+1 defense when defending" },
   logistics:     { cost: 15, name: "Logistics",     blurb: "move 2 tiles (no attack after)" },
-  banking:       { cost: 15, name: "Banking",       blurb: "each town you own pays 5 instead of 4" }
+  banking:       { cost: 15, name: "Banking",       blurb: "each town you own pays 5 instead of 4" },
+  // 0335: capital fog + Cartography. The map is a fixed-feature reveal, never a
+  // spy: the foe capital and every town/camp/treasure tile become known for the
+  // rest of the game, but no enemy stack or army number is exposed.
+  cartography:   { cost: 10, name: "Cartography",   blurb: "reveal the foe capital and all fixed terrain (towns, camps, treasures)" }
 };
-var TECH_ORDER = ["smithing", "fortification", "logistics", "banking"];
+var TECH_ORDER = ["smithing", "fortification", "logistics", "banking", "cartography"];
 
 function tileId(col, row) { return COLS[col] + row; }
 function parseId(id) { return { col: COLS.indexOf(id.charAt(0)), row: parseInt(id.slice(1), 10) }; }
@@ -1978,6 +1990,10 @@ function newState(layout) {
     turn: "nord",
     ply: 1,
     techs: { nord: [], ember: [] },
+    // 0335: Cartography's fixed-feature map. Separate from `fog` on purpose: a
+    // mapped tile is KNOWN (terrain, name, treasure, camp) but not SCOUTED, so no
+    // army number, militia or barbarian count is exposed by it.
+    map: { nord: [], ember: [] },
     researchedPly: { nord: 0, ember: 0 },
     winner: null,
     fog: null,
@@ -2060,19 +2076,65 @@ function revealFor(side) {
     });
   }
 }
-// Setup: both capitals and their neighbours are face-up for both sides, so
-// neither player starts blind (rules.md, Fog of war).
+// 0335: capital fog. The setup reveal used to hand BOTH capitals and their rings
+// to BOTH sides, so neither side ever had to find the foe's seat. Now each side
+// starts knowing only its own capital and that capital's ring; the foe capital is
+// an ordinary face-down tile until adjacency (a stack of that side) reveals it.
 function setupReveal(state) {
-  var ring = {};
+  var sh = state.layout.shape || { cols: 7, rows: 7 };
+  function ring(cap) {
+    var p = parseId(cap), out = [cap];
+    [[1, 0], [-1, 0], [0, 1], [0, -1]].forEach(function (dc) {
+      var c = p.col + dc[0], r = p.row + dc[1];
+      if (c >= 0 && c < sh.cols && r >= 1 && r <= sh.rows) out.push(tileId(c, r));
+    });
+    return out.filter(function (id) { return !!state.tiles[id]; });
+  }
   ["nord", "ember"].forEach(function (side) {
     var cap = state.layout.capitals[side];
-    if (!cap) return;
-    [cap].concat(neighbors(cap)).forEach(function (id) { if (state.tiles[id]) ring[id] = 1; });
+    state.fog[side] = cap ? ring(cap).sort() : [];
   });
-  var ids = Object.keys(state.tiles).filter(function (id) { return ring[id]; }).sort();
-  state.fog.nord = ids.slice();
-  state.fog.ember = ids.slice();
 }
+
+// 0335: is the capital-fog rule in play? It is the 7x7 game with fog ON. A 6x5
+// game has no fog, and a fog-off game is the open board: both keep the old
+// "capitals are face-up" behaviour exactly.
+function capsFogInPlay() {
+  return !!(S && S.fog && S.fogOn !== false && boardShape().cols === 7);
+}
+// The foe capital as THIS side knows it: its tile id once the side's fog set
+// contains it, otherwise null. Every bot read of the foe capital goes through
+// this gate, so an unrevealed capital is not usable knowledge.
+function foeCapitalKnown(side) {
+  var id = capitalOf(other(side));
+  if (!capsFogInPlay()) return id;
+  // The capital is a FIXED feature: scouting it or a Cartography map of it both
+  // make its location usable knowledge (its garrison stays hidden either way).
+  return isKnown(side, id) ? id : null;
+}
+// Cartography: the buyer learns the foe capital and every FIXED feature
+// (towns, camps, treasure tiles). Enemy stacks and their numbers stay fogged --
+// a map, not spies.
+function revealFixedFor(side) {
+  if (!S || !S.fog || !S.fog[side]) return;
+  S.map = S.map || { nord: [], ember: [] };
+  var add = {};
+  var foeCap = capitalOf(other(side));
+  if (foeCap) add[foeCap] = 1;
+  Object.keys(S.tiles).forEach(function (id) {
+    var t = S.tiles[id];
+    if (t.terrain === "town" || t.camp || t.treasure) add[id] = 1;
+  });
+  var set = S.map[side] = (S.map[side] || []).slice();
+  Object.keys(add).forEach(function (id) { if (set.indexOf(id) < 0) set.push(id); });
+  set.sort();
+}
+// 0335: a tile this side has a map of (Cartography) but has not scouted.
+function isMapped(side, id) {
+  return !!(S && S.map && S.map[side] && S.map[side].indexOf(id) >= 0);
+}
+// A tile that may be DRAWN (terrain and fixed features) -- scouted or mapped.
+function isKnown(side, id) { return isRevealed(side, id) || isMapped(side, id); }
 
 // 0312: what a stack can still do is a COUNT, not a per-tile flag. `spent`
 // is how many armies on the tile have already moved or fought this turn, and
@@ -2175,6 +2237,9 @@ function techsOf(side) {
 function canResearch(side, tech) {
   if (!S || S.winner || S.turn !== side) return false;
   if (!TECHS[tech] || hasTech(side, tech)) return false;
+  // 0335: Cartography is a capital-fog tech. With fog off the capitals are
+  // face-up, so there is no map to buy and the card is not offered.
+  if (tech === "cartography" && !capsFogInPlay()) return false;
   if (S.researchedPly[side] === S.ply) return false;
   return S.gold[side] >= TECHS[tech].cost;
 }
@@ -2190,6 +2255,10 @@ function doResearch(side, tech) {
   S.gold[side] -= cost;
   S.techs[side].push(tech);
   S.researchedPly[side] = S.ply;
+  // 0335: the map's effect is immediate and permanent -- the reveal sets are
+  // what every reader already consults, so the bought knowledge survives every
+  // later revealFor pass (which keeps the union).
+  if (tech === "cartography") revealFixedFor(side);
   logLine("tech", SIDE_NAME[side] + " researches " + TECHS[tech].name + " (−" + cost + " gold) — " + TECHS[tech].blurb + ".");
   flavorLine("tech", side);
   return true;
@@ -2985,7 +3054,7 @@ function renderVerLine() {
   var sh = boardShape();
   el.innerHTML = (sh.cols === 6 && sh.rows === 5)
     ? '<b>6&times;5 game</b> &mdash; the original board: three towns, an open field, no fog of war'
-    : '<b>7&times;7 game</b> &mdash; four towns with militia growth &middot; 3-4 plain tiles carry a treasure &middot; a 4-tech tree &middot; fog of war and barbarian camps';
+    : '<b>7&times;7 game</b> &mdash; four towns with militia growth &middot; 3-4 plain tiles carry a treasure &middot; a 5-tech tree &middot; fog of war and barbarian camps';
 }
 
 function renderScore() {
@@ -3027,10 +3096,15 @@ function renderTech() {
   });
   var side = humanSide();
   var human = isHumanTurn() && !ui.assault;
+  // 0335: a tech is offered only when its rule is live in this game. Cartography
+  // exists only under capital fog; with fog off the capitals are already face-up.
+  var offered = TECH_ORDER.filter(function (tech) {
+    return tech !== "cartography" || capsFogInPlay();
+  });
   if (human) {
     // Only still-researchable techs become buttons; an owned tech is never a
     // button, and every button carries its gold cost.
-    var open = TECH_ORDER.filter(function (tech) { return !hasTech(side, tech); });
+    var open = offered.filter(function (tech) { return !hasTech(side, tech); });
     // Why research is blocked right now. "" (the function's own sentinel, see
     // researchBlockedReason) means the only remaining obstacle is gold.
     var why = researchBlockedReason(side) || "";
@@ -3050,9 +3124,12 @@ function renderTech() {
       var cheapest = Math.min.apply(null, open.map(function (t) { return TECHS[t].cost; }));
       why = (S.gold[side] < cheapest) ? "not enough gold" : "";
     }
+    // 0335: the map's effect text sits beside the card, not in a tooltip only.
+    var capLine = (open.indexOf("cartography") >= 0)
+      ? '<span class="why">Cartography \u2014 reveal the foe capital and all fixed terrain.</span>' : "";
     html += '<div class="tresearch"><span class="tlabel"><span class="tmark" aria-hidden="true">\u2726</span>Research ' +
       SIDE_NAME[side] + '</span>' +
-      (btns || '<span class="why">all ' + TECH_ORDER.length + ' techs researched</span>') +
+      (btns || '<span class="why">all ' + offered.length + ' techs researched</span>') + capLine +
       (why ? '<span class="why">' + why + '</span>'
         : (open.length ? '<span class="why">any time in your turn</span>' : '')) + '</div>';
   }
@@ -3097,12 +3174,16 @@ function renderBoard() {
       var id = tileId(c, r), t = S.tiles[id];
       // Fog: a tile this side has not revealed shows only its coordinate. Its
       // contents (town, camp, treasure, enemy stack) are never drawn, so the
-      // page cannot leak what the state says is hidden.
-      if (!isRevealed(humanSide(), id)) {
+      // page cannot leak what the state says is hidden. 0335: a Cartography-
+      // mapped tile is drawn for its FIXED features only -- terrain, name and
+      // treasure presence -- never an army, militia or barbarian count.
+      var seen = isRevealed(humanSide(), id);
+      if (!seen && !isMapped(humanSide(), id)) {
         html += '<button type="button" class="tile fog" data-tile="' + id + '" aria-label="' + id + ' — unrevealed"><span class="coord">' + id + '</span><span class="fogmark">?</span></button>';
         continue;
       }
       var cls = "tile";
+      if (!seen) cls += " mapped";
       // 0299: name plains explicitly so its illustrated texture has a hook.
       if (t.terrain === "plains") cls += " plains";
       if (t.terrain === "hills") cls += " hills";
@@ -3123,18 +3204,18 @@ function renderBoard() {
       if (S.winner && t.capitalSide && t.owner === S.winner &&
           ui.fallKey === (S.winner + "|" + S.ply) &&
           $("fallOverlay") && !$("fallOverlay").classList.contains("hidden")) cls += " fallflare";
-      var ready = human && t.owner === S.turn && movable(t) > 0 ? '<span class="ready"></span>' : "";
+      var ready = human && seen && t.owner === S.turn && movable(t) > 0 ? '<span class="ready"></span>' : "";
       // A town always shows its militia: it is the town's own garrison and the
       // number the growth rule moves. The army badge is only drawn when it says
       // something different (a stack held at the town).
-      var militia = (t.terrain === "town" && t.militia > 0)
+      var militia = (seen && t.terrain === "town" && t.militia > 0)
         ? '<span class="militia" title="town militia: it defends before the stack">⚔' + t.militia + "</span>" : "";
-      var armies = (t.armies > 0 && !(t.terrain === "town" && t.militia === t.armies))
+      var armies = (seen && t.armies > 0 && !(t.terrain === "town" && t.militia === t.armies))
         ? '<span class="armies ' + t.owner + (militia ? " stacked" : "") + '">' + t.armies + "</span>" : "";
-      var barb = t.barbarians > 0
+      var barb = (seen && t.barbarians > 0)
         ? '<span class="barb' + (t.camp ? " camp" : "") + '" title="barbarians: they attack after your turn">' +
           BARB_ICON + '<span class="blwrap">b' + t.barbarians + (t.camp ? '<span class="bl"> camp</span>' : "") + "</span></span>" : "";
-      var aria = label(id) + (t.treasure ? " — " + treasureDesc(t) : "") + (t.barbarians > 0 ? " — " + t.barbarians + " barbarians" : "");
+      var aria = label(id) + (t.treasure ? " — " + treasureDesc(t) : "") + (seen && t.barbarians > 0 ? " — " + t.barbarians + " barbarians" : "") + (seen ? "" : " — mapped, unscouted");
       html += '<button type="button" class="' + cls + '" data-tile="' + id + '" aria-label="' + aria + '">' +
         '<span class="coord">' + id + "</span>" + glyph + sigil +
         '<span class="tname">' + (t.name || treasureLabel(t)) + "</span>" + ready + armies + militia + barb + "</button>";
@@ -3430,16 +3511,25 @@ function aiTakeTurn(side, level, archetype) {
 // regression baseline, and no change may reach this function.
 function aiNormalTurn(side, foe) {
   // Research first (still one per turn, now legal any time in the turn): prefer
-  // the tech that pays.
-  ["banking", "logistics", "smithing", "fortification"].forEach(function (tech) {
+  // the tech that pays. 0335: Cartography joins the list, but canResearch keeps
+  // it un-offered with fog off, so the fog-off turn is unchanged.
+  ["banking", "logistics", "smithing", "fortification", "cartography"].forEach(function (tech) {
     if (!S.winner && canResearch(side, tech) && S.tiles) doResearch(side, tech);
   });
-  // Build: spend down at the stronghold closest to the enemy capital.
+  // 0335: the foe capital only steers this bot once it is known. `goal` is null
+  // while the capital is still face-down; the bot then explores instead.
+  var goal = foeCapitalKnown(side);
+  // Build: spend down at the stronghold closest to the enemy capital (or closest
+  // to the frontier while the capital is unknown).
   var guard = 0;
   while (S.gold[side] >= ARMY_COST && guard++ < 20 && !S.winner) {
     var sites = buildSites(side);
     if (!sites.length) break;
-    sites.sort(function (a, b) { return manhattan(a, capitalOf(foe)) - manhattan(b, capitalOf(foe)); });
+    sites.sort(function (a, b) {
+      if (goal) return manhattan(a, goal) - manhattan(b, goal);
+      var da = nearestUnseen(side, a), db = nearestUnseen(side, b);
+      return (da - db) || (a < b ? -1 : a > b ? 1 : 0);
+    });
     if (!doBuild(side, sites[0], 1)) break;
   }
   // Move: strongest stacks first.
@@ -3466,8 +3556,15 @@ function aiNormalTurn(side, foe) {
       }
     });
     if (target) { doMove(side, id, target, myCount, supportId); return; }
+    // 0335: no known capital -> explore the fog (nearest face-down tile, and
+    // prefer the step that lifts more of it). The fog-off path never gets here
+    // because foeCapitalKnown returns the capital then.
+    if (!goal) {
+      var ex = exploreStep(side, id, ns);
+      if (ex) doMove(side, id, ex, myCount, null);
+      return;
+    }
     // Otherwise funnel toward the enemy capital, preferring unclaimed/enemy-free tiles.
-    var goal = capitalOf(foe);
     var best = null, bestScore = Infinity;
     ns.forEach(function (n) {
       var nt = S.tiles[n];
@@ -3482,6 +3579,34 @@ function aiNormalTurn(side, foe) {
       doMove(side, id, best, myCount, null);
     }
   });
+}
+
+// 0335: distance from `id` to the nearest tile this side has not revealed (99 if
+// there is nothing left to find). Used only while the foe capital is unknown.
+function nearestUnseen(side, id) {
+  var best = 99;
+  Object.keys(S.tiles).forEach(function (tid) {
+    if (isRevealed(side, tid)) return;
+    var d = manhattan(id, tid);
+    if (d < best) best = d;
+  });
+  return best;
+}
+// 0335: one exploring step -- outward over the map, preferring the move that
+// lifts the most fog. Never steps onto a revealed defender (the fight rule is
+// unchanged); a hidden tile may be blundered into, honestly.
+function exploreStep(side, id, ns) {
+  var best = null, bestScore = -1e9;
+  ns.forEach(function (n) {
+    var t = S.tiles[n];
+    if (!t) return;
+    if (isAttackTarget(t, side) && isRevealed(side, n)) return;
+    var unseen = isRevealed(side, n) ? 0 : 1;
+    neighbors(n).forEach(function (m) { if (S.tiles[m] && !isRevealed(side, m)) unseen++; });
+    var score = -nearestUnseen(side, n) * 10 + unseen * 4 + Math.random() * 2;
+    if (score > bestScore) { bestScore = score; best = n; }
+  });
+  return best;
 }
 
 /* ---- 0320 Noob: same information, weaker decisions ----------------------
@@ -3532,15 +3657,19 @@ function aiNoobTurn(side, foe) {
         return;
       }
     }
-    var goal = capitalOf(foe);
+    // 0335: same knowledge gate as Normal -- no capital goal until it is known.
+    var goal = foeCapitalKnown(side);
     var best = null, bestScore = Infinity;
     ns.forEach(function (n) {
       var nt = S.tiles[n];
       if (isAttackTarget(nt, side) && isRevealed(side, n)) return;
-      var score = manhattan(n, goal) * 10 + (nt.owner === side ? 3 : 0) + Math.random() * 2;
+      var score = goal ? manhattan(n, goal) * 10 : nearestUnseen(side, n) * 10;
+      score += (nt.owner === side ? 3 : 0) + Math.random() * 2;
       if (score < bestScore) { bestScore = score; best = n; }
     });
-    if (best && manhattan(best, goal) < manhattan(id, goal) || (best && S.tiles[best].owner !== side && manhattan(best, goal) <= manhattan(id, goal))) {
+    if (goal && (best && manhattan(best, goal) < manhattan(id, goal) || (best && S.tiles[best].owner !== side && manhattan(best, goal) <= manhattan(id, goal)))) {
+      doMove(side, id, best, myCount, null);
+    } else if (!goal && best) {
       doMove(side, id, best, myCount, null);
     }
   });
@@ -3565,10 +3694,10 @@ var ADV_LOGISTICS_TWO = true;
 var ARCH_NAMES = { economist: "Economist", explorer: "Explorer", conqueror: "Conqueror", balanced: "Balanced" };
 var ARCH_ORDER = ["economist", "explorer", "conqueror", "balanced"];
 var ARCH = {
-  balanced:  { town: 0, reveal: 4, treasure: 0, funnel: 12, aggression: 1, garrison: false, research: ["banking", "logistics", "smithing", "fortification"], buildOrder: "one" },
-  economist: { town: 16, reveal: 4, earlyReveal: 18, treasure: 0, funnel: 12, aggression: 1, garrison: true,  research: ["banking", "fortification", "logistics", "smithing"], buildOrder: "one" },
-  explorer:  { town: 0, reveal: 6, treasure: 3, funnel: 12, aggression: 1, garrison: false, research: ["logistics", "banking", "smithing", "fortification"], buildOrder: "one" },
-  conqueror: { town: 0, reveal: 3, treasure: 0, funnel: 14, aggression: 1, garrison: false, research: ["smithing", "logistics", "banking", "fortification"], buildOrder: "one" }
+  balanced:  { town: 0, reveal: 4, treasure: 0, funnel: 12, aggression: 1, garrison: false, research: ["banking", "cartography", "logistics", "smithing", "fortification"], buildOrder: "one" },
+  economist: { town: 16, reveal: 4, earlyReveal: 18, treasure: 0, funnel: 12, aggression: 1, garrison: true,  research: ["banking", "cartography", "fortification", "logistics", "smithing"], buildOrder: "one" },
+  explorer:  { town: 0, reveal: 6, treasure: 3, funnel: 12, aggression: 1, garrison: false, research: ["logistics", "cartography", "banking", "smithing", "fortification"], buildOrder: "one" },
+  conqueror: { town: 0, reveal: 3, treasure: 0, funnel: 14, aggression: 1, garrison: false, research: ["smithing", "cartography", "logistics", "banking", "fortification"], buildOrder: "one" }
 };
 function drawArchetype() { return ARCH_ORDER[Math.floor(Math.random() * ARCH_ORDER.length)]; }
 // The draw belongs to the game, not the page: it is stored on S (and therefore
@@ -3809,7 +3938,9 @@ function aiAdvancedTurn(side, foe, forcedArchetype) {
     if (!t || t.owner !== side || movable(t) <= 0) return;
     var myCount = movable(t);
     var ns = neighbors(id);
-    var goal = capitalOf(foe);
+    // 0335: null while the foe capital is still face-down; the funnel and the
+    // two-tile march below are then skipped and the weighted step explores.
+    var goal = foeCapitalKnown(side);
 
     // a) defend a threatened stronghold (its capital or a town it owns).
     if (ADV_DEFEND) {
@@ -3872,7 +4003,7 @@ function aiAdvancedTurn(side, foe, forcedArchetype) {
     }
 
     // d) a two-tile Logistics march that closes the distance (no attack that move).
-    if (ADV_LOGISTICS_TWO && hasTech(side, "logistics")) {
+    if (ADV_LOGISTICS_TWO && goal && hasTech(side, "logistics")) {
       var dests = moveDestinationsView(id, side);
       var best2 = null, bestD = manhattan(id, goal);
       Object.keys(dests).forEach(function (n) {
@@ -3918,7 +4049,10 @@ function aiAdvancedTurn(side, foe, forcedArchetype) {
 // (an owned town is an income engine, so the archetype can weight it).
 function buildScore(side, id, foe, W) {
   var t = S.tiles[id];
-  var s = manhattan(id, capitalOf(foe));
+  var goal = foeCapitalKnown(side);
+  // 0335: while the foe capital is face-down, the frontier (nearest unrevealed
+  // tile) replaces it as the "front"; nothing hidden is read.
+  var s = goal ? manhattan(id, goal) : nearestUnseen(side, id);
   if (t.terrain === "town" && t.owner === side) s -= W.town / 2;
   if (t.terrain === "capital") s -= 1;
   return s;
@@ -3938,7 +4072,11 @@ function garrisonCount(t, side, myCount, W) {
 function stepScore(n, side, foe, W, strikeTile, townTargets) {
   var t = S.tiles[n];
   if (!t) return -1e9;
-  var s = -W.funnel * manhattan(n, capitalOf(foe));
+  // 0335: the funnel only exists once the foe capital is known; until then the
+  // reveal weight below is the whole outward pressure, so a bot explores rather
+  // than beelining at a tile it has never seen.
+  var goal = foeCapitalKnown(side);
+  var s = goal ? -W.funnel * manhattan(n, goal) : -2 * nearestUnseen(side, n);
   // 0332: while a strike window is open, the striking town outranks the funnel.
   if (strikeTile) s -= W.funnel * manhattan(n, strikeTile) / 2;
   // revealing: stepping here and the ring around it lifts the fog
@@ -4018,6 +4156,11 @@ function legalSummary(side, view) {
 function viewTile(side, id, t) {
   var full = { terrain: t.terrain, name: t.name, owner: t.owner, armies: t.armies, militia: t.militia || 0, immobile: t.immobile || 0, spent: t.spent || 0, defenders: defenseOf(t), ready: movable(t), treasure: t.treasure ? { kind: t.treasure.kind, bonus: t.treasure.bonus } : null, camp: !!t.camp, barbarians: t.barbarians || 0 };
   if (t.owner === side || isRevealed(side, id)) return full;
+  // 0335: a Cartography map shows the FIXED feature and nothing that moves --
+  // no stack, no militia, no barbarian count. A map, not spies.
+  if (isMapped(side, id)) {
+    return { terrain: t.terrain, name: t.name, owner: t.terrain === "capital" ? t.owner : null, armies: 0, militia: 0, immobile: 0, spent: 0, defenders: 0, ready: 0, treasure: t.treasure ? { kind: t.treasure.kind, bonus: t.treasure.bonus } : null, camp: !!t.camp, barbarians: 0, mapped: true };
+  }
   return { terrain: t.terrain, name: t.name, owner: null, armies: 0, militia: 0, immobile: 0, spent: 0, defenders: 0, ready: 0, treasure: null, camp: false, barbarians: 0, unrevealed: true };
 }
 function statePayload(side, opts) {
@@ -4313,6 +4456,18 @@ function encodeState() {
     if (S.fogOn === false && S.fogSnap && S.fogSnap.nord && S.fogSnap.ember) {
       slim.fogSnap = { nord: S.fogSnap.nord.slice(), ember: S.fogSnap.ember.slice() };
     }
+    // 0335: the Cartography map travels as an OPTIONAL field (an older page
+    // simply ignores it), so a mid-game share keeps the map its buyer paid for.
+    if (S.map && ((S.map.nord || []).length || (S.map.ember || []).length)) {
+      slim.map = { nord: (S.map.nord || []).slice(), ember: (S.map.ember || []).slice() };
+    }
+    // 0335 correction: the task assumed research already travelled in share
+    // codes; it did not (the tech list was never encoded), which would hand a
+    // reloaded game a Cartography MAP with no tech behind it. The list is now an
+    // optional field, so a map and its tech always arrive together.
+    if ((S.techs.nord || []).length || (S.techs.ember || []).length) {
+      slim.techs = { nord: techsOf("nord"), ember: techsOf("ember") };
+    }
   }
   var json = JSON.stringify(slim);
   var b64 = btoa(unescape(encodeURIComponent(json))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
@@ -4384,6 +4539,24 @@ function decodeState(code, opts) {
   // fog-off by construction, because that board has no fog to switch.
   if (typeof slim.fogOn === "boolean") fresh.fogOn = slim.fogOn && !!fresh.fog;
   else fresh.fogOn = !!fresh.fog;
+  // 0335: research travels (optional field). A pre-0335 code carries none, so
+  // it decodes with the empty tech lists it always did.
+  if (slim.techs && Array.isArray(slim.techs.nord) && Array.isArray(slim.techs.ember)) {
+    fresh.techs = {
+      nord: slim.techs.nord.filter(function (t) { return !!TECHS[t]; }),
+      ember: slim.techs.ember.filter(function (t) { return !!TECHS[t]; })
+    };
+  }
+  // 0335: restore the buyer's Cartography map when the code carries one. Absent
+  // (every pre-0335 code) leaves both sides unmapped -- and since those codes
+  // were written with both capitals in the reveal sets, capitals stay face-up
+  // there exactly as they were.
+  if (slim.map) {
+    fresh.map = {
+      nord: (slim.map.nord || []).filter(function (id) { return !!fresh.tiles[id]; }),
+      ember: (slim.map.ember || []).filter(function (id) { return !!fresh.tiles[id]; })
+    };
+  }
   if (fresh.fogOn) {
     fresh.fogSnap = null;
   } else {

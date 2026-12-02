@@ -2811,6 +2811,7 @@ function render() {
   // First: if a capital just fell, raise the announcement before the board is
   // drawn, so the captured capital carries its flare in this same pass.
   announceFall();
+  renderVerLine();
   renderScore();
   renderModeBadge();
   renderTech();
@@ -2825,6 +2826,19 @@ function render() {
     ui.locked ? "Waiting…" :
     "End turn — " + SIDE_NAME[S.turn];
   saveGame();
+}
+
+// 0327: the header under the title names the board actually in play. The 6x5
+// board is the original field, loaded from an older share code; the 7x7 board is
+// the one with town growth, the tech tree, fog of war and barbarians. A fixed
+// label here would call a resumed 6x5 game a 7x7 one.
+function renderVerLine() {
+  var el = $("verLine");
+  if (!el) return;
+  var sh = boardShape();
+  el.innerHTML = (sh.cols === 6 && sh.rows === 5)
+    ? '<b>6&times;5 game</b> &mdash; the original board: three towns, an open field, no fog of war'
+    : '<b>7&times;7 game</b> &mdash; four towns with militia growth &middot; 3-4 plain tiles carry a treasure &middot; a 4-tech tree &middot; fog of war and barbarian camps';
 }
 
 function renderScore() {

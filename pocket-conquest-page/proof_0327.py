@@ -261,9 +261,14 @@ with sync_playwright() as pw:
     # can infer 7x7 for a 6x5 code -- a PRE-EXISTING quirk, identical before this
     # change; it is reported in the reply, not fixed here, because 0327 is a
     # display/wording-only task.)
+    # NOTE: read the shape off the DECODED state, not boardShape(), which reads the
+    # live global S and reports the page's current 7x7 game instead (Copilot caught
+    # this in review; the earlier version of this check was measuring the wrong
+    # object).
     LEG_DECODE = """() => { var st = decodeState(window.__old6);
-        return { cols: boardShape().cols, rows: boardShape().rows, ply: st.ply,
-                 turn: st.turn, tiles: Object.keys(st.tiles).length,
+        var sh = st.layout && st.layout.shape ? st.layout.shape : shapeFromTiles(st.tiles);
+        return { cols: sh.cols, rows: sh.rows, tileShape: shapeFromTiles(st.tiles),
+                 ply: st.ply, turn: st.turn, tiles: Object.keys(st.tiles).length,
                  a1: st.tiles['A1'].armies, a1spent: st.tiles['A1'].spent,
                  a2: st.tiles['A2'].armies, a2spent: st.tiles['A2'].spent }; }"""
     # The PC1 decoder is state-sensitive on a page that has already loaded a 7x7
@@ -283,6 +288,21 @@ with sync_playwright() as pw:
           rt6["a1"] == old6["a1"] == 2 and rt6["a1spent"] == old6["a1spent"] == 0
           and rt6["a2"] == old6["a2"] == 1 and rt6["a2spent"] == old6["a2spent"] == 1,
           str(rt6))
+    check("the pre-0327 legacy code still describes a 6x5 board",
+          rt6["cols"] == 6 and rt6["rows"] == 5, "%sx%s" % (rt6["cols"], rt6["rows"]))
+
+    # The header must name the board in play: a resumed 6x5 game is not a 7x7 one.
+    # (Copilot review pass 1, finding 1: the label was hardcoded.)
+    VERLINE = """(c) => { S = decodeState(c); showScreen('game'); render();
+        return document.getElementById('verLine').innerText; }"""
+    v6 = page.evaluate(VERLINE, old6["code"])
+    v7 = page.evaluate(VERLINE, old7["code"])
+    print("   verLine 6x5: %s" % v6)
+    print("   verLine 7x7: %s" % v7)
+    check("the game header names a 6x5 board for a loaded 6x5 game",
+          "6×5 game" in v6 and "7×7" not in v6, v6)
+    check("the game header names a 7x7 board for a loaded 7x7 game",
+          "7×7 game" in v7 and "6×5" not in v7, v7)
 
     # A pre-0327 code stored as the save must resume from Continue on the branch.
     page.evaluate("""(c) => { localStorage.setItem('pc-save-v1', c); }""", old7["code"])

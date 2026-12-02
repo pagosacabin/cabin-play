@@ -183,6 +183,17 @@ def route(path):
         return "health", None
     if rel == "/games":
         return "games", None
+    # 0340: friend sessions. POST /friends mints one, GET /friends/{id} reads it
+    # and POST /friends/{id}/move submits a turn; the store keeps the turn and
+    # the tokens, the route only validates the id's shape.
+    if rel == "/friends":
+        return "friends", None
+    if rel.startswith("/friends/"):
+        rest = rel[len("/friends/"):]
+        if rest.endswith("/move"):
+            gid = rest[:-len("/move")]
+            return ("friend_move", gid) if gs.valid_game_id(gid) else (None, None)
+        return (("friend", rest) if gs.valid_game_id(rest) else (None, None))
     if rel.startswith("/games/"):
         rest = rel[len("/games/"):]
         if rest.endswith("/move"):
@@ -562,6 +573,28 @@ class Handler(BaseHTTPRequestHandler):
                              "state": gs.page_state_from_engine(position)}, origin)
             log("GET", path, 200, "engine", started, " event=poll game=%s" % gid)
             return
+        if kind == "friend":
+            if not origin_allowed(origin):
+                self.close_connection = True
+                self._send(403, {"error": "origin not allowed"}, origin, drain=True)
+                log("GET", path, 403, "none", started)
+                return
+            # 0340: read is public to anyone holding the link (the link carries the
+            # game id; the tokens travel only to the two players).  Declared, not
+            # accidental -- a friend game holds no account data, only a board.
+            position, meta = GAMES.friend_state(gid)
+            if position is None:
+                self.close_connection = True
+                self._send(404, {"error": "no such game"}, origin, drain=True)
+                log("GET", path, 404, "none", started)
+                return
+            self._send(200, {"id": gid, "game": "pocket-conquest", "kind": "friend",
+                             "ply": int(meta.get("ply", 1)),
+                             "side_to_move": meta.get("side_to_move"),
+                             "state": gs.page_state_from_engine(position)}, origin)
+            log("GET", path, 200, "friend", started, " event=friend_poll game=%s ply=%d"
+                % (gid, int(meta.get("ply", 1))))
+            return
         self._send(404, {"error": "not found"}, origin)
         log("GET", path, 404, "none", started)
 
@@ -570,7 +603,7 @@ class Handler(BaseHTTPRequestHandler):
         origin = self._origin()
         path = self._path()
         kind, gid = route(path)
-        if kind not in ("move", "games", "game_move"):
+        if kind not in ("move", "games", "game_move", "friends", "friend_move"):
             # The body has not been read: close, or HTTP/1.1 keep-alive would
             # parse it back as the next request line on this socket.
             self.close_connection = True
@@ -587,7 +620,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send(429, {"error": "too many requests"}, origin, drain=True)
             log("POST", path, 429, "none", started)
             return
-        if kind == "games" and not CREATE_LIMITER.allow():
+        if kind in ("games", "friends") and not CREATE_LIMITER.allow():
             self.close_connection = True
             self._send(429, {"error": "too many games"}, origin, drain=True)
             log("POST", path, 429, "none", started)
@@ -628,6 +661,43 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200, {"id": new_id, "game": "pocket-conquest",
                                  "state": gs.page_state_from_engine(position)}, origin)
                 log("POST", path, 200, "engine", started, " event=create game=%s" % new_id)
+                return
+            elif kind == "friends":
+                body = self._json_body(length)
+                capitals = self._game_capitals(body)
+                position = self._game_position(body, "S", capitals)
+                new_id, tokens = GAMES.create_friend(position, capitals)
+                self._send(201, {"id": new_id, "game": "pocket-conquest", "kind": "friend",
+                                 "ply": 1, "side_to_move": gs.FRIEND_SIDES[0],
+                                 "tokens": tokens,
+                                 "state": gs.page_state_from_engine(position)}, origin)
+                log("POST", path, 201, "friend", started, " event=friend_create game=%s" % new_id)
+                return
+            elif kind == "friend_move":
+                body = self._json_body(length)
+                position, meta = GAMES.friend_state(gid)
+                if position is None:
+                    raise gs.FriendError(404, "no such game")
+                side = gs.friend_side_for_token(meta, body.get("token"))
+                if side is None:
+                    raise gs.FriendError(403, "that token does not belong to this game")
+                if side != meta.get("side_to_move"):
+                    raise gs.FriendError(409, "it is not that side's turn")
+                ply = body.get("ply")
+                if not isinstance(ply, int) or isinstance(ply, bool):
+                    raise BadRequest("body must carry the ply as an integer")
+                if ply != int(meta.get("ply", 0)) + 1:
+                    raise gs.FriendError(409, "expected ply %d" % (int(meta.get("ply", 0)) + 1))
+                # The board the caller sent is validated against the same bounds the
+                # page's decodeState enforces, for the side the token belongs to.
+                engine_side = "S" if side == gs.FRIEND_SIDES[0] else "R"
+                position_new = self._game_position(body, engine_side, GAMES.get_capitals(gid))
+                next_side = GAMES.friend_move(gid, body.get("token"), ply, position_new)
+                self._send(200, {"id": gid, "game": "pocket-conquest", "kind": "friend",
+                                 "ply": ply, "side_to_move": next_side,
+                                 "state": gs.page_state_from_engine(position_new)}, origin)
+                log("POST", path, 200, "friend", started,
+                    " event=friend_move game=%s ply=%d side=%s" % (gid, ply, side))
                 return
             else:
                 body = self._json_body(length)
@@ -674,6 +744,12 @@ class Handler(BaseHTTPRequestHandler):
             self._send(503, {"error": "the game could not be saved"},
                        origin, {"Retry-After": "1"}, drain=True)
             log("POST", path, 503, "store", started, " detail=%s" % str(exc)[:160])
+            return
+        except gs.FriendError as exc:
+            # A friend-rule violation: fail closed, state untouched, 4xx with the reason.
+            self.close_connection = True
+            self._send(exc.status, {"error": str(exc)}, origin, drain=True)
+            log("POST", path, exc.status, "none", started, " event=friend_reject")
             return
         except BadRequest as exc:
             # Close and drain: with HTTP/1.1 keep-alive a pipelined request left

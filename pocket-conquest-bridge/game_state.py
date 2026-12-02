@@ -30,6 +30,8 @@ tiles are rejected, and the whole board must be present. A rejected state is a
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import os
 import secrets
@@ -494,11 +496,13 @@ class GameStore:
                     continue
                 if capitals is not None and not isinstance(capitals, dict):
                     capitals = None
+                meta = entry.get("meta")
                 self.games[gid] = {
                     "position": position,
                     "capitals": dict(capitals) if capitals else None,
                     "touched": float(entry.get("touched") or now),
                     "moves": int(entry.get("moves") or 0),
+                    "meta": dict(meta) if isinstance(meta, dict) else None,
                 }
                 loaded += 1
             self._prune_locked(now)
@@ -539,6 +543,97 @@ class GameStore:
         while len(self.games) >= self.max_games:
             oldest = min(self.games.items(), key=lambda item: item[1]["touched"])[0]
             self.games.pop(oldest, None)
+
+    # ---- 0340: friend sessions -------------------------------------------
+    # A friend game is the same stored position as a Juno game plus a small meta
+    # block: which side is to move and one hashed token per side.  Tokens are
+    # only ever stored as SHA-256 digests, so neither the state file nor a log
+    # can be turned back into a playable link.
+    def create_friend(self, position, capitals=None):
+        """Mint a friend session; returns (game id, {side: plaintext token})."""
+        tokens = {side: secrets.token_urlsafe(24) for side in FRIEND_SIDES}
+        now = time.time()
+        with self.lock:
+            before = dict(self.games)
+            self._prune_locked(now)
+            gid = secrets.token_hex(8)
+            while gid in self.games:
+                gid = secrets.token_hex(8)
+            self.games[gid] = {
+                "position": position,
+                "capitals": dict(capitals) if capitals else None,
+                "touched": now,
+                "moves": 0,
+                "meta": {
+                    "kind": "friend",
+                    "ply": 1,
+                    "side_to_move": FRIEND_SIDES[0],
+                    "tokens": {side: _hash_token(tok) for side, tok in tokens.items()},
+                },
+            }
+            try:
+                self._save_locked()
+            except StoreWriteError:
+                self.games = before
+                raise
+            return gid, tokens
+
+    def friend_state(self, gid):
+        """(position, meta) for a friend game, or (None, None)."""
+        now = time.time()
+        with self.lock:
+            entry = self.games.get(gid)
+            if entry is None:
+                return None, None
+            meta = entry.get("meta")
+            if not isinstance(meta, dict) or meta.get("kind") != "friend":
+                return None, None
+            entry["touched"] = now
+            return entry["position"], dict(meta)
+
+    def friend_move(self, gid, token, ply, position):
+        """Advance a friend game by one ply, or raise FriendError.
+
+        Everything happens under one lock and one persisted write: the side the
+        token belongs to must be the side to move, the ply must advance by
+        exactly one, and a failed write rolls the entry back so a caller is
+        never told a turn was stored when only memory holds it.
+        """
+        now = time.time()
+        with self.lock:
+            entry = self.games.get(gid)
+            if entry is None:
+                raise FriendError(404, "no such game")
+            meta = entry.get("meta")
+            if not isinstance(meta, dict) or meta.get("kind") != "friend":
+                raise FriendError(404, "no such game")
+            tokens = meta.get("tokens") or {}
+            side = friend_side_for_token(meta, token)
+            if side is None:
+                raise FriendError(403, "that token does not belong to this game")
+            if side != meta.get("side_to_move"):
+                raise FriendError(409, "it is not that side's turn")
+            if ply != meta.get("ply", 0) + 1:
+                raise FriendError(409, "expected ply %d" % (int(meta.get("ply", 0)) + 1))
+            before = dict(self.games)
+            self.games[gid] = {
+                "position": position,
+                "capitals": entry.get("capitals"),
+                "touched": now,
+                "moves": int(entry.get("moves") or 0) + 1,
+                "meta": {
+                    "kind": "friend",
+                    "ply": ply,
+                    "side_to_move": FRIEND_SIDES[1] if side == FRIEND_SIDES[0] else FRIEND_SIDES[0],
+                    "tokens": dict(tokens),
+                },
+            }
+            try:
+                self._save_locked()
+            except StoreWriteError:
+                self.games = before
+                raise
+            return self.games[gid]["meta"]["side_to_move"]
 
     def create(self, position, capitals=None):
         now = time.time()
@@ -632,6 +727,32 @@ class GameStore:
     def count(self):
         with self.lock:
             return len(self.games)
+
+
+FRIEND_SIDES = ("nord", "ember")
+
+
+class FriendError(Exception):
+    """A friend-session rule was broken; the caller maps .status to a 4xx."""
+
+    def __init__(self, status, message):
+        Exception.__init__(self, message)
+        self.status = status
+
+
+def _hash_token(token):
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def friend_side_for_token(meta, token):
+    """Which side a token belongs to, or None.  Comparison is constant-time."""
+    if not isinstance(token, str) or not token:
+        return None
+    digest = _hash_token(token)
+    for name, stored in (meta.get("tokens") or {}).items():
+        if stored and hmac.compare_digest(str(stored), digest):
+            return name
+    return None
 
 
 def valid_game_id(gid):

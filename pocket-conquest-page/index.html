@@ -3819,6 +3819,10 @@ async function junoStart() {
     ui.junoGameId = data.id || data.gameId || null;
     if (!ui.junoGameId) throw new Error("no game id in reply");
     setJunoStatus("Juno game created: " + ui.junoGameId + ". Play your turn, then End turn sends it.", "ok");
+    // 0329: the id is resume state now, so persist it immediately. Without this
+    // the last save (from the previous render) carries gameId: null, and a
+    // refresh before the next render resumes Juno with no game to talk to.
+    render();
   } catch (err) {
     setJunoStatus("Couldn't reach the Juno game API (" + err.message + "). Nothing was sent — check the address, or play vs Computer.", "err");
   }

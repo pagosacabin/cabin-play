@@ -26,6 +26,11 @@
         --ember-dark: #8c2b1b;
         --neutral: #6d6a5e;
         --gold: #a97b12;
+        /* Text-safe variants: --gold/--danger are drawn as rules, borders and
+           chips; as small text on the paper panels they fall under 3:1, so the
+           ink used for text is darker (0313 dark-scheme contrast pass). */
+        --gold-ink: #7d5a0c;
+        --danger-ink: #962c1c;
         --tile-plains: #d9d6a2;
         --tile-hills: #c0c28b;
         --tile-town: #e9ca8e;
@@ -60,6 +65,8 @@
           --ember-dark: #eba28c;
           --neutral: #a39f8f;
           --gold: #e0b64f;
+          --gold-ink: #e6c168;
+          --danger-ink: #f0a08c;
           --tile-plains: #3a3a22;
           --tile-hills: #42452a;
           --tile-town: #4d3d1e;
@@ -382,7 +389,18 @@
         .board-frame .legend { color: #ddcdad; }
         .board-frame .legend b { color: #f7eedb; }
       }
-      .techbar { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; margin-top: 10px; }
+      /* 0313: the techs line used to sit straight on the ground, which is the
+         painted field on the game screen and is covered by the fall painting on
+         the capital-fall screens — dark ink on dark art. It now carries its own
+         paper strip (the same panel ground the HUD uses) and is lifted above the
+         fall overlay, so the line stays readable while the announcement plays. */
+      .techbar {
+        display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center;
+        margin-top: 10px; padding: 8px 10px;
+        position: relative; z-index: 61;
+        background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
+        box-shadow: var(--shadow);
+      }
       .techbar .tside { display: flex; align-items: center; gap: 6px; font-size: .82rem; }
       .techbar .tname { font-weight: 700; color: var(--ink-soft); }
       /* Owned techs are a display list, deliberately NOT pills or buttons: a
@@ -398,14 +416,14 @@
         user-select: none; pointer-events: none;
       }
       .techbar .techown .tick { color: var(--reach); font-size: .8rem; text-transform: none; }
-      .techbar .techown.none { border-style: none; padding: 0; opacity: .55; font-weight: 600; letter-spacing: 0; text-transform: none; }
+      .techbar .techown.none { border-style: none; padding: 0; opacity: .8; font-weight: 600; letter-spacing: 0; text-transform: none; }
       .techbar .tresearch {
         display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
         font-size: .8rem; color: var(--ink-soft);
         border-left: 3px solid var(--gold); padding-left: 10px;
       }
       .techbar .tresearch .tlabel { font-weight: 700; color: var(--ink); }
-      .techbar .tresearch .tlabel .tmark { color: var(--gold); margin-right: 3px; }
+      .techbar .tresearch .tlabel .tmark { color: var(--gold-ink); margin-right: 3px; }
       .techbar .techbtn {
         font: inherit; font-size: .82rem; font-weight: 700; color: var(--ink);
         background: var(--panel-2); border: 1px solid var(--gold); border-bottom-width: 3px;
@@ -416,8 +434,8 @@
       .techbar .techbtn:hover:not(:disabled) { background: var(--panel); }
       .techbar .techbtn:active:not(:disabled) { transform: translateY(1px); border-bottom-width: 1px; }
       .techbar .techbtn:disabled { opacity: .5; cursor: not-allowed; border-bottom-width: 1px; box-shadow: none; }
-      .techbar .techbtn .cost { margin-left: 6px; color: var(--gold); font-weight: 700; }
-      .techbar .techbtn .short { color: var(--danger); font-weight: 600; font-size: .72rem; }
+      .techbar .techbtn .cost { margin-left: 6px; color: var(--gold-ink); font-weight: 700; }
+      .techbar .techbtn .short { color: var(--danger-ink); font-weight: 600; font-size: .72rem; }
       .techbar .tresearch .why { font-style: italic; }
 
       details.rules { margin-top: 10px; }
@@ -729,7 +747,9 @@
       .splash-crest svg { width: 54px; height: 40px; }
       .splash-studio {
         margin: 6px 0 0; font-size: .66rem; letter-spacing: .34em; text-transform: uppercase;
-        color: rgba(240, 226, 200, .78); font-weight: 600;
+        /* 0313: .78 alpha over the splash painting measured 2.70:1; the studio
+           line is not decoration, it is the credit, so it gets real ink. */
+        color: rgba(250, 240, 220, .97); font-weight: 600;
       }
       .splash-title {
         font-family: "Marcellus", Georgia, serif; font-weight: 400;
@@ -1016,6 +1036,37 @@
         border: 1px solid var(--rule); border-radius: 12px;
         padding: 12px 14px 16px;
         box-shadow: var(--card-shadow);
+      }
+      /* ---- 0313: dark-scheme contrast pass (Stephen's playtest) ----
+         The dark scheme was coloured by reasoning, not measurement. Two faults
+         it carried: the page's paper halo (a 55% white radial at the top) was
+         never re-tinted for dark, so the scoreboard's middle column sat on a
+         grey wash; and the Nordhold panel kept its LIGHT steel gradient while
+         the dark scheme had already switched that panel's ink to navy — dark
+         text on the dark half of the gradient (1.33:1 on the army counters).
+         The Nordhold panel is now a dark steel panel with light ink, the mirror
+         of the Ember Court panel, so both courts read on a dark ground. */
+      @media (prefers-color-scheme: dark) {
+        body {
+          background:
+            radial-gradient(ellipse at 50% -10%, rgba(226, 180, 120, .07), transparent 60%),
+            repeating-linear-gradient(90deg, rgba(0, 0, 0, .18) 0 2px, transparent 2px 5px),
+            repeating-linear-gradient(0deg, rgba(0, 0, 0, .14) 0 2px, transparent 2px 6px),
+            linear-gradient(var(--bg), var(--bg-deep));
+        }
+        .side.nord {
+          background:
+            linear-gradient(168deg, rgba(180, 214, 255, .12), transparent 46%),
+            linear-gradient(160deg, #24384e, #1a2b3d 55%, #12202e);
+          border-color: #46678c; border-top: 3px solid var(--nord);
+          box-shadow: inset 0 1px 0 rgba(190, 220, 255, .18), inset 0 0 0 1px rgba(120, 160, 200, .32), 0 3px 9px rgba(0, 0, 0, .5);
+        }
+        .side.nord .fhead h2 { color: #d6e6f7; }
+        .side.nord .capname { color: #b7cde4; opacity: .92; }
+        .side.nord .nums { color: #b9d0e6; }
+        .side.nord .nums b { color: #f4f9ff; }
+        .side.nord .crest { color: #8fb6e2; }
+        .side.nord::after { border-color: rgba(150, 190, 230, .28); }
       }
     </style>
   </head>

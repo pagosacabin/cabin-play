@@ -379,7 +379,8 @@ with sync_playwright() as p:
         check("the arrival converts to engine spent=1",
               grid["A2"]["spent"] == 1 and grid["A2"]["armies"] == 1, str(grid["A2"]))
         check("the page sends the counts on the wire",
-              payload["board"]["A1"]["spent"] == 0 and payload["board"]["A2"]["spent"] == 1
+              payload["board"]["A1"].get("spent") == 0
+              and payload["board"]["A2"].get("spent") == 1
               and payload["board"]["A1"]["ready"] == 2,
               f"A1={payload['board']['A1']}, A2={payload['board']['A2']}")
     finally:

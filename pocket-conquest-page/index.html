@@ -226,6 +226,16 @@
       .tile.town .glyph { margin-top: 26px; }
       .verline { margin: -4px 0 12px; font-size: .84rem; color: var(--ink-soft); letter-spacing: .02em; }
       .verline b { color: var(--ink); font-size: .95rem; }
+      /* 0325: the mode plaque on the play screen. Painted paper stock with ink
+         text, so it reads on the shell in both schemes (measured 12.7:1 light /
+         13.6:1 dark); empty means no game is on screen, so it takes no room. */
+      .modebadge {
+        display: inline-block; margin: -6px 0 12px; padding: 3px 11px;
+        border-radius: 999px; background: var(--panel); color: var(--ink);
+        border: 1px solid var(--rule); box-shadow: var(--shadow);
+        font-size: .8rem; font-weight: 700; letter-spacing: .03em;
+      }
+      .modebadge:empty { display: none; }
       .tile .ready { position: absolute; top: 16px; left: 5px; width: 8px; height: 8px; border-radius: 50%; background: var(--reach); border: 1.5px solid var(--panel); }
       /* Unrevealed: an unrolled edge of the map, dark ink wash and a compass
          rose, not a plain hatch. */
@@ -1446,6 +1456,9 @@
         <div class="screenhead">
           <h1>Pocket Conquest<span class="crest" aria-hidden="true">&#9819;</span></h1>
           <p class="verline" id="verLine"><b>v1.1</b> &mdash; 7&times;7 field &middot; four towns with militia growth &middot; 3-4 plain tiles carry a treasure &middot; a 4-tech tree &middot; fog of war and barbarian camps</p>
+          <!-- 0325: which game this is, on the play screen itself. Filled by
+               renderModeBadge(); empty until a game exists, and hidden then. -->
+          <p class="modebadge" id="modeBadge" aria-live="polite"></p>
         </div>
 
         <div class="score" id="scoreboard"></div>
@@ -2642,6 +2655,22 @@ function renderDifficulty() {
   if (blurb) blurb.textContent = DIFF_BLURB[lv];
   var line = $("cpuDiffLine");
   if (line) line.textContent = "Difficulty: " + DIFF_NAME[lv];
+  renderModeBadge();
+}
+// 0325: the play screen names the game it is showing. vs Computer also names
+// the live difficulty, and this is called from renderDifficulty() so a change
+// made in Settings mid-game moves the badge on the same tap that stores it --
+// the bot's next turn already reads the new level, and the badge must agree.
+var MODE_LABEL = { computer: "Computer", juno: "Juno", agent: "Agent", friend: "Friend" };
+function renderModeBadge() {
+  var el = $("modeBadge");
+  if (!el) return;
+  var mode = (typeof ui !== "undefined" && ui.mode) || null;
+  if (!mode || !S) { el.textContent = ""; return; }
+  el.textContent = mode === "computer"
+    ? "vs Computer \u00b7 " + DIFF_NAME[botDifficulty()]
+    : "vs " + (MODE_LABEL[mode] || mode);
+  el.setAttribute("data-mode", mode);
 }
 var AUDIO = { ctx: null };
 
@@ -2779,6 +2808,7 @@ function render() {
   // drawn, so the captured capital carries its flare in this same pass.
   announceFall();
   renderScore();
+  renderModeBadge();
   renderTech();
   renderBoard();
   renderSel();

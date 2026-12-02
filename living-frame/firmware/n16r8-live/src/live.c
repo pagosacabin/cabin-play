@@ -27,6 +27,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include <unistd.h>
+#include <fcntl.h>
 #include <dirent.h>
 #include <errno.h>
 #include "esp_random.h"      /* 0259: shuffle the slideshow order */
@@ -1229,6 +1230,186 @@ static int finish_frame(void)
     return 1;
 }
 
+/* ---- 0339 bench instrument: card access over the console UART ------------- *
+ * Only an env that defines CARDCTL compiles this; the shipped env (n16r8-photo)
+ * never does, so nothing here can run on Stephen's frame outside a bench build.
+ * The commands touch the card the app already has mounted, so they need no card
+ * reader and no second process: list what LIVE holds, plant a zero-length frame
+ * (the 0334 criterion), delete a named file, read the report partition back, and
+ * restart the app so the boot scan sees the planted file.  Nothing here formats,
+ * creates or deletes anything except an explicit LIVE<digits>.BIN name, and a
+ * DEL of a full-size file is refused unless the word "force" is given. */
+#ifdef CARDCTL
+extern void dump_report(void);
+
+static void cardctl_list(void)
+{
+    DIR *d = opendir(LIVE_DIR);
+    if (!d) {
+        app_logf("cardctl    : opendir %s failed: %s\n", LIVE_DIR, strerror(errno));
+        return;
+    }
+    struct dirent *e;
+    int n = 0;
+    uint64_t total = 0;
+    while ((e = readdir(d)) != NULL) {
+        if (e->d_name[0] == '.') continue;
+        char full[320];
+        struct stat st;
+        snprintf(full, sizeof(full), LIVE_DIR "/%s", e->d_name);
+        if (stat(full, &st) != 0) {
+            app_logf("cardctl    : %-20s stat failed (%s)\n", e->d_name, strerror(errno));
+            continue;
+        }
+        app_logf("cardctl    : %-20s %lld B%s\n", e->d_name, (long long)st.st_size,
+                 (st.st_size == (off_t)FB_BYTES) ? "" : "   [not a frame]");
+        n++;
+        total += (uint64_t)st.st_size;
+    }
+    closedir(d);
+    uint64_t tot_b = 0, free_b = 0;
+    esp_vfs_fat_info(SD_MOUNT, &tot_b, &free_b);
+    app_logf("cardctl    : %d file(s), %llu B in them; %llu MB free of %llu MB, FB_BYTES %u, mounted %d\n",
+             n, (unsigned long long)total,
+             (unsigned long long)(free_b / (1024 * 1024)), (unsigned long long)(tot_b / (1024 * 1024)),
+             (unsigned)FB_BYTES, (int)s_mounted);
+}
+
+static void cardctl_plant(const char *arg)
+{
+    char name[64];
+    unsigned size = 0;
+    int got = sscanf(arg, "%63s %u", name, &size);
+    if (got < 1) {
+        app_logf("cardctl    : usage: plant LIVE0001.BIN [bytes]   (default 0)\n");
+        return;
+    }
+    uint32_t idx;
+    if (!parse_live_name(name, &idx)) {
+        app_logf("cardctl    : refusing '%s' -- not LIVE<digits>.BIN\n", name);
+        return;
+    }
+    char full[320];
+    snprintf(full, sizeof(full), LIVE_DIR "/%s", name);
+    struct stat st;
+    if (stat(full, &st) == 0) {
+        app_logf("cardctl    : refusing %s -- it already exists (%lld B)\n",
+                 name, (long long)st.st_size);
+        return;
+    }
+    FILE *f = fopen(full, "wb");
+    if (!f) {
+        app_logf("cardctl    : plant %s failed to open: %s\n", name, strerror(errno));
+        return;
+    }
+    static const uint8_t zeroes[512];
+    unsigned left = size;
+    bool wok = true;
+    while (left) {
+        size_t w = left > sizeof(zeroes) ? sizeof(zeroes) : (size_t)left;
+        if (fwrite(zeroes, 1, w, f) != w) { wok = false; break; }
+        left -= (unsigned)w;
+    }
+    bool ok = fflush(f) == 0;
+    ok = (fclose(f) == 0) && ok && wok;
+    s_need_report = true;
+    app_logf("cardctl    : planted %s (%u B) -> %s\n", name, size, ok ? "ok" : "WRITE FAILED");
+}
+
+static void cardctl_del(const char *arg)
+{
+    char name[64];
+    bool force = strstr(arg, "force") != NULL;
+    name[0] = 0;
+    sscanf(arg, "%63s", name);
+    if (name[0] == 0) {
+        app_logf("cardctl    : usage: del LIVE0001.BIN [force]\n");
+        return;
+    }
+    uint32_t idx;
+    if (!parse_live_name(name, &idx)) {
+        app_logf("cardctl    : refusing '%s' -- not LIVE<digits>.BIN\n", name);
+        return;
+    }
+    char full[320];
+    snprintf(full, sizeof(full), LIVE_DIR "/%s", name);
+    struct stat st;
+    if (stat(full, &st) != 0) {
+        app_logf("cardctl    : %s is not there (%s)\n", name, strerror(errno));
+        return;
+    }
+    if (st.st_size == (off_t)FB_BYTES && !force) {
+        app_logf("cardctl    : refusing to delete %s -- it is a real frame (%lld B); add 'force' to mean it\n",
+                 name, (long long)st.st_size);
+        return;
+    }
+    int rc = unlink(full);
+    s_need_report = true;
+    app_logf("cardctl    : del %s (%lld B) -> %s\n", name, (long long)st.st_size,
+             rc == 0 ? "removed" : strerror(errno));
+}
+
+static void cardctl_free(void)
+{
+    uint64_t tot_b = 0, free_b = 0;
+    esp_err_t err = esp_vfs_fat_info(SD_MOUNT, &tot_b, &free_b);
+    app_logf("cardctl    : fat info %s: %llu B total, %llu B free\n",
+             esp_err_to_name(err), (unsigned long long)tot_b, (unsigned long long)free_b);
+}
+
+static void cardctl_run(char *line)
+{
+    app_logf("cardctl    : > %s\n", line);
+    char *cmd = line;
+    while (*cmd == ' ') cmd++;
+    char *arg = cmd;
+    while (*arg && *arg != ' ') arg++;
+    if (*arg) { *arg++ = 0; while (*arg == ' ') arg++; }
+    if (!strcmp(cmd, "list"))            cardctl_list();
+    else if (!strcmp(cmd, "plant"))      cardctl_plant(arg);
+    else if (!strcmp(cmd, "del"))        cardctl_del(arg);
+    else if (!strcmp(cmd, "free"))       cardctl_free();
+    else if (!strcmp(cmd, "rep"))        dump_report();
+    else if (!strcmp(cmd, "reboot")) {
+        app_logf("cardctl    : restarting the app\n");
+        write_report();
+        fflush(stdout);
+        vTaskDelay(pdMS_TO_TICKS(50));
+        esp_restart();
+    } else if (!strcmp(cmd, "help") || !*cmd) {
+        app_logf("cardctl    : list | plant <LIVE0001.BIN> [bytes] | del <name> [force] | "
+                 "free | rep | reboot | help\n");
+    } else {
+        app_logf("cardctl    : unknown command '%s' -- try 'help'\n", cmd);
+    }
+}
+
+static void cardctl_task(void *arg)
+{
+    (void)arg;
+    int fl = fcntl(STDIN_FILENO, F_GETFL, 0);
+    if (fl >= 0) fcntl(STDIN_FILENO, F_SETFL, fl | O_NONBLOCK);
+    char line[128];
+    size_t n = 0;
+    app_logf("cardctl    : serial card access ready (type 'help')\n");
+    for (;;) {
+        char c;
+        int r = (int)read(STDIN_FILENO, &c, 1);
+        if (r == 1) {
+            if (c == '\r') continue;
+            if (c == '\n') {
+                line[n] = 0;
+                if (n) cardctl_run(line);
+                n = 0;
+            } else if (n < sizeof(line) - 1) {
+                line[n++] = c;
+            }
+        }
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+}
+#endif /* CARDCTL */
+
 /* ---- the loop ----------------------------------------------------------- */
 void live_start(esp_lcd_panel_handle_t panel)
 {
@@ -1285,6 +1466,9 @@ void live_start(esp_lcd_panel_handle_t panel)
             vTaskDelay(pdMS_TO_TICKS(250));
         }
     }
+#ifdef CARDCTL
+    xTaskCreate(cardctl_task, "cardctl", 4096, NULL, 4, NULL);
+#endif
     if (s_mounted) live_scan();
     app_logf("live       : %s library holds %u frames, next index %u in %s\n",
              s_mounted ? "SD" : "no-SD", (unsigned)s_lib_count, (unsigned)s_lib_max, LIVE_DIR);

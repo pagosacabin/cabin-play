@@ -91,3 +91,27 @@ fails every store on the short-write path (`-DSTORAGE_FAULT_SIM`) without writin
 deleting from the card, so the notice, its hold and its clear-on-recovery can be exercised
 on a healthy card.  The zero-length case is exercised by planting an empty
 `LIVE0001.BIN` on the card instead: the scan must skip and remove it.
+
+## Card access with no card reader (0339)
+
+The frame's card sits in the frame, so a bench host with no SD reader cannot plant,
+list or remove a file.  `env:n16r8-photo-cardctl` (`-DCARDCTL`) adds a line-command
+channel on the console UART, which the FTDI link already carries: the shipped code
+plus a command task, nothing else -- the storage paths under test are unchanged.
+
+| command | effect |
+|---|---|
+| `list` | every file in `/sdcard/LIVE` with its size; anything not exactly `FB_BYTES` is marked `[not a frame]`; then free space and mount state |
+| `plant <LIVE0001.BIN> [bytes]` | create that name (default 0 bytes).  Refuses anything that is not `LIVE<digits>.BIN`, and refuses a name that already exists |
+| `del <name> [force]` | remove that name.  A file of exactly `FB_BYTES` is a real photo and is refused without `force` |
+| `free` | `esp_vfs_fat_info` on the mount |
+| `rep` | print every record still on the 64 KiB `report` partition (read-only) |
+| `reboot` | `esp_restart()`, so the boot scan sees a planted file without touching DTR/RTS |
+
+`env:n16r8-photo-bench` is both instruments at once (`-DSTORAGE_FAULT_SIM -DCARDCTL`),
+for the run where the fault has to be produced by a human press and then read back:
+a boot erases the report, so producing and reading it must happen in the same boot.
+
+Neither bench env ships.  `strings .pio/build/n16r8-photo/firmware.bin | grep -c cardctl`
+is 0, and `n16r8-photo` builds without the code at all.
+

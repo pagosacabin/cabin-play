@@ -197,6 +197,41 @@ void write_report(void)   /* shared with live.c */
     /* Out of sectors: keep logging in RAM; the earlier records still stand. */
 }
 
+/* 0339 BENCH INSTRUMENT -- print every report record still on the partition, so a
+ * bench with no card reader can read the log over the console UART instead of
+ * attaching esptool.  Only built into envs that define CARDCTL; the shipped env
+ * (n16r8-photo) never sets it.  Read-only: no erase, no write. */
+#ifdef CARDCTL
+void dump_report(void)
+{
+    const esp_partition_t *p = esp_partition_find_first(ESP_PARTITION_TYPE_DATA,
+                                                        (esp_partition_subtype_t)0x40, "report");
+    if (p == NULL) { printf("rep        : no report partition\n"); fflush(stdout); return; }
+    static uint8_t buf[REPORT_SECTOR];
+    int recs = 0;
+    size_t sectors = p->size / REPORT_SECTOR;
+    if (sectors > REPORT_SECTORS) sectors = REPORT_SECTORS;
+    printf("rep        : partition '%s' %u B, reading %u sector(s)\n",
+           p->label, (unsigned)p->size, (unsigned)sectors);
+    for (size_t s = 0; s < sectors; s++) {
+        if (esp_partition_read(p, s * REPORT_SECTOR, buf, sizeof buf) != ESP_OK) {
+            printf("rep        : sector %u read failed\n", (unsigned)s);
+            break;
+        }
+        uint32_t hdr[2];
+        memcpy(hdr, buf, sizeof hdr);
+        if (hdr[0] != REPORT_MAGIC) continue;
+        size_t len = (size_t)hdr[1];
+        if (len == 0 || len > REPORT_SECTOR - 8) continue;
+        recs++;
+        fwrite(buf + 8, 1, len, stdout);
+        fflush(stdout);
+    }
+    printf("rep        : %d record(s) on the partition\n", recs);
+    fflush(stdout);
+}
+#endif
+
 static void sha256_hex(const uint8_t *data, size_t len, char out[65])
 {
     uint8_t digest[32];

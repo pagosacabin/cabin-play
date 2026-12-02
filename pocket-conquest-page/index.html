@@ -1444,6 +1444,9 @@
           <h2>Winning</h2>
           <p>Occupy the enemy capital with any stack and you win immediately. There is no other ending.</p>
 
+          <h2>The computer opponent</h2>
+          <p>In vs Computer, Normal plays the classic commander and Noob plays a looser one. Advanced is a phased commander that builds before it researches and seeks towns off the direct line; it draws a strategy each game &mdash; Economist, Explorer, Conqueror, or Balanced &mdash; and the end-of-game banner names the one Ember played.</p>
+
           <h2>Turn order</h2>
           <p>1. Do your turn's actions in any order: research (optional, at most one, any time before you end the turn), build at your capital or an owned town, and move stacks and fight assaults.</p>
           <p>2. End your turn: collect income, then revealed barbarian stacks move, then the other side begins.</p>
@@ -1875,6 +1878,7 @@ var ui = {
 };
 
 function newState(layout) {
+  // 0326: a new game has drawn nothing yet; decodeState restores it afterwards.
   var useLayout = layout ? cloneLayout(layout) : randomLayout(V11_SHAPE);
   if (!useLayout.shape) useLayout.shape = { cols: 6, rows: 5 }; // v1.0 layout
   // Normalise an alternate capital map shaped as { tileId: side } or
@@ -2635,7 +2639,7 @@ var DIFF_NAME = { noob: "Noob", normal: "Normal", advanced: "Advanced" };
 var DIFF_BLURB = {
   noob: "Noob: builds at a random stronghold, demands a clear margin before attacking, and wanders half the time.",
   normal: "Normal: the commander as it has always played — closest stronghold, attacks when stronger, funnels for the enemy capital.",
-  advanced: "Advanced: uses Logistics two-tile marches, claims revealed treasures, weighs its towns, and defends them."
+  advanced: "Advanced: a phased commander that builds before it researches, seeks towns off the direct line, and defends them. It draws a strategy each game — Economist, Explorer, Conqueror, or Balanced — which the end-of-game banner names."
 };
 function botDifficulty() {
   var v = storageGet(DIFF_KEY);
@@ -3127,7 +3131,8 @@ function renderBanner() {
     b.innerHTML = '<div class="banner ' + (mine === false ? "lose" : "win") + '">' +
       '<span class="banner-emblem" data-emblem="' + FACTION[S.winner].emblem + '" aria-hidden="true"></span>' +
       SIDE_NAME[S.winner] + " wins — " + CAPITAL_NAMES[fallen] + " has fallen. " +
-      (ui.mode === "friend" ? "Send the final code to your opponent so they see the result." : "") + "</div>";
+      (ui.mode === "friend" ? "Send the final code to your opponent so they see the result." : "") +
+      (S.arch ? " Ember played " + (ARCH_NAMES[S.arch] || "Balanced") + "." : "") + "</div>";
     fillEmblems(b);
     return;
   }
@@ -3250,12 +3255,14 @@ function sleep(ms) { return new Promise(function (res) { setTimeout(res, ms); })
 // 0320: the difficulty a bot turn plays at. `level` is for the proof harness and
 // the bot-vs-bot separation run; a live turn reads the persisted setting at the
 // start of the turn, so a mid-game change lands on the bot's next move.
-function aiTakeTurn(side, level) {
+function aiTakeTurn(side, level, archetype) {
   side = side || "ember";
   var lv = level || botDifficulty();
   var foe = other(side);
   if (lv === "noob") return aiNoobTurn(side, foe);
-  if (lv === "advanced") return aiAdvancedTurn(side, foe);
+  // 0326: `archetype` is the proof hook -- it forces a profile without touching
+  // the draw that a live game carries on its own state.
+  if (lv === "advanced") return aiAdvancedTurn(side, foe, archetype);
   return aiNormalTurn(side, foe);
 }
 // Normal: the commander exactly as it played before 0320 -- this is the
@@ -3378,36 +3385,63 @@ function aiNoobTurn(side, foe) {
   });
 }
 
-/* ---- 0320 Advanced: stronger decisions, the same information --------------
-   Levers, in the order the turn applies them:
-   ADV_BUILD_TOWN_BONUS  an owned town scores this many points better as a
-                         build site than the same distance from the front
-   ADV_PARITY_ATTACK     may attack at equal totals when support commits
-   ADV_DEFEND            defend a threatened capital/town before funneling
-   ADV_TREASURE          claim an adjacent revealed treasure when it costs no attack
-   ADV_LOGISTICS_TWO     use a two-tile Logistics march to close distance
-   Every target/look is gated by isRevealed: no lever may use hidden information. */
+/* ---- 0326 Advanced: phased play with a per-game archetype -----------------
+   Advanced is rebuilt as a bot with PHASES rather than a single pass:
+     1 opening   -- build before researching; move to reveal; contest towns
+     2 build-up  -- Banking early, garrison owned towns, build at town-weighted sites
+     3 finish    -- the 0320 strengths (parity attacks with support, town targets,
+                    treasure claims, two-tile Logistics, funnel pressure)
+   An ARCHETYPE is a weighting profile over those same phases -- never a separate
+   bot. One is drawn per game at Advanced (economist / explorer / conqueror /
+   balanced) and kept on the game state so it survives reload and share codes.
+   Every target/look is gated by isRevealed: no phase may use hidden information. */
+/* The 0320 levers stay as the phase switches they always were. */
 var ADV_BUILD_TOWN_BONUS = 2;
 var ADV_ATTACK_TOWN_BONUS = 2;   // a winnable town/capital outranks a weaker plain
-var ADV_PARITY_ATTACK = true;
 var ADV_DEFEND = true;
 var ADV_TREASURE = true;
 var ADV_LOGISTICS_TWO = true;
-function aiAdvancedTurn(side, foe) {
-  ["banking", "logistics", "smithing", "fortification"].forEach(function (tech) {
-    if (!S.winner && canResearch(side, tech) && S.tiles) doResearch(side, tech);
-  });
+var ARCH_NAMES = { economist: "Economist", explorer: "Explorer", conqueror: "Conqueror", balanced: "Balanced" };
+var ARCH_ORDER = ["economist", "explorer", "conqueror", "balanced"];
+var ARCH = {
+  balanced:  { town: 6,  reveal: 4, treasure: 6, funnel: 10, aggression: 0,  garrison: true,  research: ["banking", "logistics", "smithing", "fortification"] },
+  economist: { town: 11, reveal: 3, treasure: 4, funnel: 7,  aggression: 1,  garrison: true,  research: ["banking", "fortification", "logistics", "smithing"] },
+  explorer:  { town: 6,  reveal: 9, treasure: 9, funnel: 8,  aggression: 0,  garrison: false, research: ["logistics", "banking", "smithing", "fortification"] },
+  conqueror: { town: 4,  reveal: 3, treasure: 5, funnel: 12, aggression: -1, garrison: false, research: ["smithing", "logistics", "banking", "fortification"] }
+};
+function drawArchetype() { return ARCH_ORDER[Math.floor(Math.random() * ARCH_ORDER.length)]; }
+// The draw belongs to the game, not the page: it is stored on S (and therefore
+// travels in the save and the share code) and cleared by newState().
+function advancedArchetype() {
+  if (!S.arch) S.arch = drawArchetype();
+  return S.arch;
+}
+
+function aiAdvancedTurn(side, foe, forcedArchetype) {
+  var arch = forcedArchetype || advancedArchetype();
+  var W = ARCH[arch] || ARCH.balanced;
+
+  // ---- phase 1a: opening -- build before researching -----------------------
+  // An army on the board is worth more than a tech in the bank, so the gold
+  // goes to the stronghold closest to the front first (towns weighted by the
+  // archetype), and research waits for whatever is left.
   var guard = 0;
   while (S.gold[side] >= ARMY_COST && guard++ < 20 && !S.winner) {
     var sites = buildSites(side);
     if (!sites.length) break;
     sites.sort(function (a, b) {
-      var sa = manhattan(a, capitalOf(foe)) - (S.tiles[a].terrain === "town" && S.tiles[a].owner === side ? ADV_BUILD_TOWN_BONUS : 0);
-      var sb = manhattan(b, capitalOf(foe)) - (S.tiles[b].terrain === "town" && S.tiles[b].owner === side ? ADV_BUILD_TOWN_BONUS : 0);
-      return sa - sb;
+      return buildScore(side, a, foe, W) - buildScore(side, b, foe, W);
     });
     if (!doBuild(side, sites[0], 1)) break;
   }
+
+  // ---- phase 1b: one research, in this archetype's order ------------------
+  for (var ri = 0; ri < W.research.length; ri++) {
+    if (S.winner) break;
+    if (canResearch(side, W.research[ri])) { doResearch(side, W.research[ri]); break; }
+  }
+
+  // ---- phase 2/3: move every stack ---------------------------------------
   var stacks = Object.keys(S.tiles).filter(function (id) {
     return S.tiles[id].owner === side && movable(S.tiles[id]) > 0;
   }).sort(function (a, b) { return S.tiles[b].armies - S.tiles[a].armies; });
@@ -3446,7 +3480,9 @@ function aiAdvancedTurn(side, foe) {
       }
     }
 
-    // b) attack: revealed targets; parity is allowed when support joins.
+    // b) attack: revealed targets. Parity is allowed when support joins; the
+    //    archetype moves that margin (conqueror accepts a bare parity, the
+    //    economist wants a surplus).
     var target = null, supportId = null;
     ns.forEach(function (n) {
       var nt = S.tiles[n];
@@ -3456,7 +3492,8 @@ function aiAdvancedTurn(side, foe) {
         if (m !== id && S.tiles[m].owner === side && movable(S.tiles[m]) > help) { help = movable(S.tiles[m]); helpId = m; }
       });
       var def = defenseOf(nt);
-      var wins = ADV_PARITY_ATTACK && help > 0 ? (myCount + help >= def) : (myCount + help > def);
+      var total = myCount + help;
+      var wins = total > def || (W.aggression <= 0 && total >= def && total > 0);
       function targetScore(tid) {
         var tt = S.tiles[tid];
         var bonus = (tt.terrain === "town" || tt.terrain === "capital") ? ADV_ATTACK_TOWN_BONUS : 0;
@@ -3464,14 +3501,14 @@ function aiAdvancedTurn(side, foe) {
       }
       if (wins && (!target || targetScore(n) < targetScore(target))) { target = n; supportId = helpId; }
     });
-    if (target) { doMove(side, id, target, myCount, supportId); return; }
+    if (target) { doMove(side, id, target, garrisonCount(t, side, myCount, W), supportId); return; }
 
     // c) claim an adjacent revealed treasure that is not a fight.
     if (ADV_TREASURE) {
       for (var i = 0; i < ns.length; i++) {
         var tn = S.tiles[ns[i]];
         if (tn && tn.treasure && isRevealed(side, ns[i]) && !isAttackTarget(tn, side)) {
-          doMove(side, id, ns[i], myCount, null);
+          doMove(side, id, ns[i], garrisonCount(t, side, myCount, W), null);
           return;
         }
       }
@@ -3489,21 +3526,74 @@ function aiAdvancedTurn(side, foe) {
         var d = manhattan(n, goal);
         if (d < bestD) { bestD = d; best2 = n; }
       });
-      if (best2 && bestD < manhattan(id, goal)) { doMove(side, id, best2, myCount, null); return; }
+      if (best2 && bestD < manhattan(id, goal)) { doMove(side, id, best2, garrisonCount(t, side, myCount, W), null); return; }
     }
 
-    // e) funnel toward the enemy capital (same rule, revealed-only avoidance).
-    var best = null, bestScore = Infinity;
+    // e) the weighted step: funnel pressure, town-seeking, revealing, treasure.
+    //    This is the phase where 0326 changes the most: the old funnel only
+    //    closed on the enemy capital, so a town off that line was never claimed.
+    var stay = stepScore(id, side, foe, W);
+    var best = null, bestScore = stay;
     ns.forEach(function (n) {
       var nt = S.tiles[n];
       if (isAttackTarget(nt, side) && isRevealed(side, n)) return;
-      var score = manhattan(n, goal) * 10 + (nt.owner === side ? 3 : 0) + Math.random() * 2;
-      if (score < bestScore) { bestScore = score; best = n; }
+      var score = stepScore(n, side, foe, W);
+      if (score > bestScore) { bestScore = score; best = n; }
     });
-    if (best && manhattan(best, goal) < manhattan(id, goal) || (best && S.tiles[best].owner !== side && manhattan(best, goal) <= manhattan(id, goal))) {
-      doMove(side, id, best, myCount, null);
+
+    // f) anti-stall: a stack with movable armies never freezes while a legal
+    //    non-attack move exists. When nothing improves on staying put, take the
+    //    least-bad step (a square that is not a revealed attack target).
+    if (!best) {
+      var legal = ns.filter(function (n) {
+        var nt = S.tiles[n];
+        return !(isAttackTarget(nt, side) && isRevealed(side, n));
+      });
+      if (!legal.length) return;                       // boxed in: nothing legal
+      legal.sort(function (a, b) { return stepScore(b, side, foe, W) - stepScore(a, side, foe, W); });
+      best = legal[0];
     }
+    if (best) doMove(side, id, best, garrisonCount(t, side, myCount, W), null);
   });
+}
+
+// A build site is better the closer it is to the front and the more it is worth
+// (an owned town is an income engine, so the archetype can weight it).
+function buildScore(side, id, foe, W) {
+  var t = S.tiles[id];
+  var s = manhattan(id, capitalOf(foe));
+  if (t.terrain === "town" && t.owner === side) s -= W.town / 2;
+  if (t.terrain === "capital") s -= 1;
+  return s;
+}
+
+// Economist and balanced leave a garrison behind when a stack leaves a town it
+// owns; the other archetypes take the whole stack.
+function garrisonCount(t, side, myCount, W) {
+  if (W.garrison && t && t.terrain === "town" && t.owner === side && myCount > 1) return myCount - 1;
+  return myCount;
+}
+
+// How good it is for `side` to stand on tile `n`. Everything that is not the
+// funnel term is archetype weight; every read of a tile's contents is gated by
+// isRevealed, so an unrevealed tile contributes only the geometry of not having
+// seen it yet (its own existence is known -- it is drawn face-down).
+function stepScore(n, side, foe, W) {
+  var t = S.tiles[n];
+  if (!t) return -1e9;
+  var s = -W.funnel * manhattan(n, capitalOf(foe));
+  // revealing: stepping here and the ring around it lifts the fog
+  var unseen = isRevealed(side, n) ? 0 : 1;
+  neighbors(n).forEach(function (m) { if (S.tiles[m] && !isRevealed(side, m)) unseen++; });
+  s += W.reveal * unseen;
+  // a revealed, empty town is free income -- the 0326 town-seeking that the
+  // funnel-only movement never did
+  if (t.terrain === "town" && t.owner !== side && defenseOf(t) === 0 && isRevealed(side, n)) s += W.town * 2;
+  // regroup on an owned town (garrison duty)
+  if (t.terrain === "town" && t.owner === side) s += W.town / 2;
+  if (t.treasure && isRevealed(side, n)) s += W.treasure;
+  if (t.owner === side) s += 2;
+  return s;
 }
 
 async function runComputerTurn() {
@@ -3827,6 +3917,7 @@ function encodeState() {
     if (t.spent > 0) slim.spent[id] = t.spent; // 0312: counts, not a marker (v4)
     if (t.treasure) slim.treasure[id] = { kind: t.treasure.kind, bonus: t.treasure.bonus };
   });
+  slim.arch = S.arch || null;   // 0326: the drawn archetype travels with the game
   var json = JSON.stringify(slim);
   var b64 = btoa(unescape(encodeURIComponent(json))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
   return (legacy ? "PC1." : "PC3.") + b64;
@@ -3891,6 +3982,9 @@ function decodeState(code) {
   } else if (slim.v >= 3) {
     fresh.fog = null;
   }
+  // 0326: a code written by an Advanced game carries its archetype; codes from
+  // before it (and all Normal/Noob games) carry nothing and start undrawn.
+  fresh.arch = (slim.arch && ARCH_NAMES[slim.arch]) ? slim.arch : null;
   fresh.gold = { nord: slim.gold.nord | 0, ember: slim.gold.ember | 0 };
   fresh.turn = slim.turn === "ember" ? "ember" : "nord";
   fresh.ply = slim.ply | 0 || 1;

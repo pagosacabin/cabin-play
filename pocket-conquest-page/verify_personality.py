@@ -389,8 +389,16 @@ with sync_playwright() as p:
     for width in (390, 320):
         pg = ctx.new_page()
         pg.set_viewport_size({"width": width, "height": 800})
-        pg.goto(TARGET + "#/game")
+        pg.goto(TARGET)
+        pg.wait_for_timeout(400)
+        # 0314: a bare "#/game" deep link with nothing to resume now lands on the
+        # title, so the board is entered the way a player enters it. Fetching the
+        # hash directly would have measured the title screen and proved nothing
+        # about the board it claims to test.
+        pg.evaluate("() => { pickMode('computer'); }")
         pg.wait_for_timeout(600)
+        check(f"the board is on screen at {width} px", pg.evaluate("() => location.hash") == "#/game",
+              str(pg.evaluate("() => location.hash")))
         sw, iw = pg.evaluate("() => [document.documentElement.scrollWidth, window.innerWidth]")
         check(f"no horizontal overflow at {width} px on the board screen", sw <= iw + 1, f"{sw}/{iw}")
         pg.close()

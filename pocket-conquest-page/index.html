@@ -2397,23 +2397,36 @@ var AUDIO = { ctx: null };
 
 function storageGet(k) { try { return window.localStorage.getItem(k); } catch (e) { return null; } }
 function storageSet(k, v) { try { window.localStorage.setItem(k, v); return true; } catch (e) { return false; } }
+function storageRemove(k) { try { window.localStorage.removeItem(k); return true; } catch (e) { return false; } }
 
 function saveGame() {
   // Only a game the player actually entered is worth resuming: a fresh page
   // load must not leave a "Continue" pointing at a board nobody has played.
   if (!S || !S.tiles || !ui.started) return false;
+  // 0314: a FINISHED game is not a resumable game. Stephen won, started again and
+  // landed on his conquered, fully-revealed board, because the save written at
+  // game end was resumed as if playable. Persistence ends when the game does; the
+  // live board, the fall overlay and "View the field" are untouched (they read S,
+  // not the save).
+  if (S.winner) { storageRemove(SAVE_KEY); return false; }
   try { return storageSet(SAVE_KEY, encodeState(S)); } catch (e) { return false; }
 }
 function hasSavedGame() {
+  // 0314: a save carrying a winner counts as NO save everywhere it is consulted
+  // (Continue, Resume, the #/game reload). This is the "treat-as-no-save"
+  // option, chosen over clearing only at finish because older builds and any
+  // path that writes a save before the winner is known would otherwise still
+  // resurrect a finished board.
   var raw = storageGet(SAVE_KEY);
   if (!raw) return false;
-  try { return !!decodeState(raw).tiles; } catch (e) { return false; }
+  try { var st = decodeState(raw); return !!st.tiles && !st.winner; } catch (e) { return false; }
 }
 function resumeSavedGame() {
   var raw = storageGet(SAVE_KEY);
   if (!raw) return false;
   var st;
   try { st = decodeState(raw); } catch (e) { return false; }
+  if (st.winner) { storageRemove(SAVE_KEY); return false; }
   S = st;
   ui.sel = null; ui.pendingAttack = null; ui.assault = null; ui.supportPicked = [];
   ui.busy = false; ui.locked = false; ui.junoGameId = null;
@@ -3120,6 +3133,9 @@ function setJunoStatus(msg, cls) {
 async function junoStart() {
   var base = $("junoUrl").value.trim().replace(/\/+$/, "");
   if (!base) { setJunoStatus("Paste the Juno game API base URL first.", "err"); return; }
+  // 0314: a Juno game started after a finished one used to be created from the
+  // finished, fully-revealed state. Start from a fresh board instead.
+  if (S && S.winner) resetGame();
   setJunoStatus("Creating game on the Juno API…");
   try {
     var res = await fetchWithTimeout(base + "/games", {
@@ -3396,6 +3412,12 @@ async function onEndTurn() {
 /* ============ Wire-up ============ */
 function resetGame() {
   if (ui.junoPollTimer) { clearInterval(ui.junoPollTimer); ui.junoPollTimer = null; }
+  // 0314: a start-again that replaces a finished game must also take the fall
+  // announcement with it, or the finished board's banner floats over the new one.
+  if (ui.fallTimer) { clearTimeout(ui.fallTimer); ui.fallTimer = null; }
+  ui.fallKey = null;
+  var fallEl = $("fallOverlay");
+  if (fallEl) fallEl.classList.add("hidden");
   S = newState();
   ui.sel = null; ui.pendingAttack = null; ui.assault = null; ui.supportPicked = []; ui.busy = false; ui.locked = false; ui.junoGameId = null;
   logLine("note", "New game. Nordhold and the Ember Court each start with 3 armies and 10 gold. Nordhold moves first.");
@@ -3488,7 +3510,10 @@ function markModePanes() {
 function syncChrome(name) {
   // A resumable game is a saved one, not merely a session that has started:
   // a first visit must never show a Continue that has nothing to continue.
-  var started = !!ui.started || hasSavedGame();
+  // 0314: and a finished game is not resumable, so its session stops offering
+  // Continue the moment it ends (the live board is still on screen; only the
+  // promise to resume it is withdrawn).
+  var started = (!!ui.started && !(S && S.winner)) || hasSavedGame();
   $("introContinueBtn").classList.toggle("hidden", !started);
   $("menuResumeBtn").classList.toggle("hidden", !started);
   var cards = document.querySelectorAll(".opp-card");
@@ -3515,6 +3540,10 @@ function nav(name) {
   else location.hash = target;
 }
 function pickMode(mode) {
+  // 0314: the opponent cards are a start-a-game control. Picked after a finished
+  // game they used to drop the player onto the finished, fully-revealed board;
+  // now they start fresh. A mid-game switch (no winner) keeps the board as-is.
+  if (S && S.winner) resetGame();
   var sel = $("modeSel");
   var changed = sel.value !== mode;
   sel.value = mode;
@@ -3589,8 +3618,15 @@ function bootScreens() {
   }
   // 0308: a reload that lands on the board resumes the saved game instead of
   // starting a fresh one behind the player's back (and then overwriting the
-  // save with it). A first visit with no save falls through to the title.
-  if (routeOf() === "game" && hasSavedGame() && resumeSavedGame()) return;
+  // save with it).
+  // 0314: with nothing resumable (a first visit, or a reload after the game
+  // finished and its save was retired) the board deep link lands on the title
+  // rather than opening an unintended fresh board.
+  if (routeOf() === "game") {
+    if (hasSavedGame() && resumeSavedGame()) return;
+    nav("intro");
+    return;
+  }
   showScreen(routeOf());
 }
 

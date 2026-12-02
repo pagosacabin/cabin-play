@@ -7,7 +7,8 @@ Wants=network-online.target
 [Service]
 Type=simple
 # Deployed copy; the source of truth is cabin-play:pocket-conquest-bridge/ on
-# branch hermes/0275-pocket-conquest.
+# main (the v1.1 release). Copy the bridge files from a main worktree into this
+# directory and restart this unit, as mailbox task 0324 did.
 WorkingDirectory=/home/astroboy/.local/share/pocket-conquest-bridge/app
 ExecStart=/home/astroboy/.local/share/pocket-conquest-bridge/app/run.sh
 Restart=on-failure

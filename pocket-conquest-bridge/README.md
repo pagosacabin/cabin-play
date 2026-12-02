@@ -209,10 +209,21 @@ Details that matter:
 
 - **State conversion is one-way per request, page-authoritative.** `game_state.py`
   rebuilds the engine position from the posted board every time (the page holds
-  the truth), so a service restart cannot corrupt a game; a move for an unknown
-  id re-adopts the caller's id instead of 404ing the game, and a state whose
-  `ply` is older than the stored game is refused with 400 (no rewinding a known
-  id).
+  the truth), so replaying a move cannot corrupt a game from the engine's side; a
+  move for an unknown id re-adopts the caller's id instead of 404ing the game, and
+  a state whose `ply` is older than the stored game is refused with 400 (no
+  rewinding a known id).
+- **A restart loses the table, and a randomised board cannot be re-adopted.** The
+  `GameStore` is in memory (the unit runs with `ProtectHome=read-only`), so a
+  redeploy or restart forgets every live game. After that, a move for an unknown
+  id is re-adopted from the page's own payload: on the fixed board that works,
+  because the capital tiles are the board's fixed ones (a capital captured
+  *before* the restart is the one thing that cannot be re-labelled — its owner no
+  longer says which side it belongs to). On a randomised board — which is what a
+  new game gets — the creation-time capital map died with the process and the
+  capital set matches no fixed layout, so the move is refused with 400 ("a
+  randomised board needs its capital map") and the page offers the vs Computer
+  fallback. Practically: finish or restart a vs Juno game around a redeploy.
 - **`ready` is a count, not a flag.** The page sends movable armies per tile, so a
   partially spent stack (5 armies, 3 of them just built) stays partly movable.
 - **Terrain and owner vocabulary differ**: page `plains`/`hills`/`neutral` ↔
@@ -224,10 +235,10 @@ Details that matter:
   creation a capital's owner *is* its original side) and the `GameStore` keeps it
   beside the position. Later moves resolve capital tiles through that map, and
   towns are derived from each tile's own `terrain` + `name`, so no layout is
-  hardcoded. A game id the service did **not** create (adopted after a restart)
-  has no map and falls back to the default `B5`/`E1` board, which is what keeps
-  pre-0283 games working. A capital outside the stored map is refused with 400
-  rather than silently mislabelled.
+  hardcoded. An adopted id has no map, so the capital sides are derived from the
+  owners in that request and accepted only when the capital set is one of the
+  fixed layouts; anything else (a randomised board) is refused with 400 rather
+  than silently mislabelled.
 - **The table is bounded** (500 games, 6 h idle TTL) and creation draws from its
   own bucket (20/min, burst 5) so a burst cannot evict live games.
 - **The prompt is bounded.** A maximal board offers thousands of legal moves; at

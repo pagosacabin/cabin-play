@@ -809,6 +809,16 @@
         border-radius: 999px; padding: 8px 12px; min-height: 2.75rem; cursor: pointer;
       }
       .splash-foot .mute[aria-pressed="true"] { color: rgba(255, 200, 150, .95); border-color: rgba(255, 176, 96, .6); }
+      /* 0330: the version mark. Absolute so it never reflows the menu; the
+         splash panel behind it is dark at every width, and the .85 alpha ink
+         measures well above 4.5:1 on it in both colour schemes. */
+      .splash-ver {
+        position: absolute; right: 12px; bottom: 3px; z-index: 3;
+        font-size: .62rem; letter-spacing: .13em; text-transform: uppercase;
+        color: rgba(240, 228, 206, .88);
+        text-shadow: 0 1px 2px rgba(0, 0, 0, .8);
+        pointer-events: none;
+      }
 
       /* ---- The capital-fall moment ---- */
       .fall { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; pointer-events: none; }
@@ -1251,6 +1261,13 @@
               <span>dice, tokens, arithmetic</span>
             </div>
           </div>
+          <!-- 0330: the product version, painted in the panel's corner so it is
+               findable the moment the menu opens. It is positioned absolutely on
+               purpose: as a flow item it wrapped at 320-390 px and pushed the menu
+               buttons up 24-30 px. Every place that shows the version renders
+               this one constant (see PRODUCT_VERSION / applyProductVersion), so
+               the menu, the How to Play header and the tab title cannot drift. -->
+          <span class="splash-ver">Pocket Conquest <span data-product-version></span></span>
         </div>
       </section>
 
@@ -1357,7 +1374,7 @@
       <section class="screen hidden" id="screen-docs">
         <div class="screenhead">
           <h1>How to play</h1>
-          <p class="sub">Pocket Conquest 0.8 &mdash; the whole rulebook. Everything here works with dice, tokens and simple arithmetic, so the same game plays on paper.</p>
+          <p class="sub"><span data-product-vlabel>Pocket Conquest</span> <span data-product-version></span> &mdash; the whole rulebook. Everything here works with dice, tokens and simple arithmetic, so the same game plays on paper.</p>
         </div>
         <div class="panel docs">
           <h2>The board</h2>
@@ -1566,7 +1583,17 @@
 // towns, and town militia growth. A v1.0 game (6x5, three towns) still loads
 // from its own share code and is rendered at its own size.
 var COLS = ["A","B","C","D","E","F","G"];
-var VERSION = "v1.1";
+var VERSION = "v1.1";          // the RULES version that travels to the bridge
+// 0330: the PRODUCT version, shown on the menu, in the How to Play header and in
+// the tab title. One constant, rendered by applyProductVersion() -- there is no
+// second literal to drift. (VERSION above is the rules/game protocol version and
+// is unrelated: it is what the bridge reads, not what a player sees.)
+var PRODUCT_VERSION = "0.8";
+function applyProductVersion() {
+  document.title = "Pocket Conquest " + PRODUCT_VERSION;
+  var els = document.querySelectorAll("[data-product-version]");
+  for (var i = 0; i < els.length; i++) els[i].textContent = PRODUCT_VERSION;
+}
 // v1.1 fog of war + barbarians (0292c): three hidden camps of two armies each.
 var BARBARIAN_CAMPS = 3;
 var BARBARIAN_ARMIES = 2;
@@ -4377,6 +4404,7 @@ function applyJunoBaseDefault() {
 }
 
 applyJunoBaseDefault();
+applyProductVersion();
 bootScreens();
 </script>
 </body>

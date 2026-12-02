@@ -505,8 +505,11 @@ class GameStore:
         self._log("loaded %d game(s) from %s" % (loaded, self.state_path))
 
     def _save_locked(self):
-        """Write the whole table atomically. Never raises: a live game still works
-        in memory if the disk refuses, and the failure is logged as a fault."""
+        """Write the whole table atomically.
+
+        Raises StoreWriteError when the write fails, after logging the OS error:
+        the caller rolls the mutation back and fails closed, so a game is never
+        reported as saved when it exists only in memory (Copilot review, 0328)."""
         if not self.state_path:
             return
         doc = {"version": self.STATE_VERSION, "saved": time.time(), "games": self.games}

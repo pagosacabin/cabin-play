@@ -749,8 +749,10 @@ def can_research(position: dict, side: str, tech: str) -> tuple[bool, str]:
         return False, "unknown tech"
     # 0335: Cartography is a map of a fogged board; a v1.0 game has no fog and
     # the page never offers it there, so the referee must not offer it either.
-    if tech == "cartography" and not position.get("fog"):
-        return False, "cartography needs a fog game"
+    if tech == "cartography" and not (
+        position.get("fog") and _is_seven_board(position)
+    ):
+        return False, "cartography needs a fog game on the 7x7 board"
     if has_tech(position, side, tech):
         return False, "already researched"
     if position.get("researched_this_turn"):
@@ -823,6 +825,17 @@ def _parse_move(move: object) -> tuple | None:
             return ("M", src, dst, int(count_str), sup, int(sup_str))
         return None
     return None
+
+
+def _is_seven_board(position: dict) -> bool:
+    """True for the 7x7 board (v1.1); a v1.0 game is 6 wide.
+
+    The page offers Cartography only on the 7x7 fog board, so the referee keys on
+    the board width rather than on the presence of a fog dict alone.
+    """
+    grid = position.get("grid") or {}
+    cols = {name[:1] for name in grid}
+    return len(cols) == 7
 
 
 def legal_moves(position: dict) -> list[str]:
@@ -1155,7 +1168,11 @@ def apply_move(position: dict, move: str, rng: random.Random | None = None) -> d
         atk_tech = TECH_SMITHING_BONUS if has_tech(pos, side, "smithing") else 0
         # 0336: Siege adds +2 to the attacker's rounds against a town or a
         # capital only -- not against armies in the open and not against a camp.
-        if dst["terrain"] in ("town", "capital") and has_tech(pos, side, "siege"):
+        if (
+            dst["terrain"] in ("town", "capital")
+            and not dst.get("barbarians", 0)
+            and has_tech(pos, side, "siege")
+        ):
             atk_tech += TECH_SIEGE_BONUS
         def_tech = (
             TECH_FORTIFICATION_BONUS

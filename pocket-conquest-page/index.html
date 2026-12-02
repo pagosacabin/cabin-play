@@ -2169,6 +2169,9 @@ function defenseOf(t) {
 var TECH_SIEGE_BONUS = 2;
 function siegeBonus(side, t) {
   if (!t || !hasTech(side, "siege")) return 0;
+  // Review finding (0336): a barbarian stack occupying a town is fought as
+  // barbarians, not as the town -- the spec excludes them, so no siege bonus.
+  if (t.barbarians > 0) return 0;
   return (t.terrain === "town" || t.terrain === "capital") ? TECH_SIEGE_BONUS : 0;
 }
 // A tile is an attack target when someone there will fight: an enemy stack, a
@@ -3720,7 +3723,7 @@ var ARCH = {
   balanced:  { town: 0, reveal: 4, treasure: 0, funnel: 12, aggression: 1, garrison: false, research: ["banking", "cartography", "logistics", "smithing", "fortification", "siege"], buildOrder: "one" },
   economist: { town: 16, reveal: 4, earlyReveal: 18, treasure: 0, funnel: 12, aggression: 1, garrison: true,  research: ["banking", "cartography", "fortification", "logistics", "smithing", "siege"], buildOrder: "one" },
   explorer:  { town: 0, reveal: 6, treasure: 3, funnel: 12, aggression: 1, garrison: false, research: ["logistics", "cartography", "banking", "smithing", "fortification", "siege"], buildOrder: "one" },
-  conqueror: { town: 0, reveal: 3, treasure: 0, funnel: 14, aggression: 1, garrison: false, research: ["siege", "smithing", "cartography", "logistics", "banking", "fortification"], buildOrder: "one" }
+  conqueror: { town: 0, reveal: 3, treasure: 0, funnel: 14, aggression: 1, garrison: false, research: ["siege", "smithing", "logistics", "banking", "fortification", "cartography"], buildOrder: "one" }
 };
 function drawArchetype() { return ARCH_ORDER[Math.floor(Math.random() * ARCH_ORDER.length)]; }
 // The draw belongs to the game, not the page: it is stored on S (and therefore

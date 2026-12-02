@@ -1257,6 +1257,7 @@
         <div id="mode-computer" class="panel modepane">
           <h3>Computer</h3>
           <p>The built-in Ember Court commander: builds every turn, funnels toward Nordhold, and attacks when its stack is stronger. No endpoint, no waiting.</p>
+          <p class="statusline" id="cpuDiffLine">Difficulty: Normal</p>
         </div>
 
         <div id="mode-agent" class="panel modepane hidden">
@@ -1306,6 +1307,20 @@
                 "support": "F1" } ] }</pre>
             <p><code>support</code> is optional &mdash; that adjacent friendly stack joins the assault, lending all its ready armies every round, and stays put. An assault from a plan presses on while it outnumbers the defenders, then breaks off. Illegal entries are skipped.</p>
           </details>
+        </div>
+
+        <div class="panel">
+          <h3>Difficulty &mdash; vs Computer</h3>
+          <p>How well the built-in Ember Court commander plays. Difficulty changes the quality of its
+             decisions only, never what it can see and never its gold or armies: fog rules apply at
+             every level. It takes effect on the bot's next turn; vs Juno, vs Agent and vs Friend are
+             unaffected.</p>
+          <div class="row" id="diffRow">
+            <button class="btn diffbtn" type="button" data-diff="noob" aria-pressed="false">Noob</button>
+            <button class="btn diffbtn" type="button" data-diff="normal" aria-pressed="true">Normal</button>
+            <button class="btn diffbtn" type="button" data-diff="advanced" aria-pressed="false">Advanced</button>
+          </div>
+          <p class="statusline" id="diffBlurb"></p>
         </div>
 
         <p class="lid-foot" style="text-align:left">Both addresses are kept for as long as this page is open &mdash; unchanged from before this restructure.</p>
@@ -2575,6 +2590,35 @@ function treasureDesc(t) {
    created before a real user gesture (autoplay policy). */
 var SAVE_KEY = "pc-save-v1";
 var MUTE_KEY = "pc-muted";
+// 0320 difficulty: vs Computer only. Persisted like the mute flag; read at the
+// start of every bot turn, so a mid-game change lands on the bot's next move.
+var DIFF_KEY = "pc-difficulty";
+var DIFF_LEVELS = ["noob", "normal", "advanced"];
+var DIFF_NAME = { noob: "Noob", normal: "Normal", advanced: "Advanced" };
+var DIFF_BLURB = {
+  noob: "Noob: builds at a random stronghold, demands a clear margin before attacking, and wanders half the time.",
+  normal: "Normal: the commander as it has always played — closest stronghold, attacks when stronger, funnels for the enemy capital.",
+  advanced: "Advanced: uses Logistics two-tile marches, claims revealed treasures, weighs its towns, and defends them."
+};
+function botDifficulty() {
+  var v = storageGet(DIFF_KEY);
+  return DIFF_LEVELS.indexOf(v) >= 0 ? v : "normal";
+}
+function setDifficulty(level) {
+  if (DIFF_LEVELS.indexOf(level) < 0) return;
+  storageSet(DIFF_KEY, level);
+  renderDifficulty();
+}
+function renderDifficulty() {
+  var lv = botDifficulty();
+  Array.prototype.forEach.call(document.querySelectorAll(".diffbtn"), function (b) {
+    b.setAttribute("aria-pressed", b.getAttribute("data-diff") === lv ? "true" : "false");
+  });
+  var blurb = $("diffBlurb");
+  if (blurb) blurb.textContent = DIFF_BLURB[lv];
+  var line = $("cpuDiffLine");
+  if (line) line.textContent = "Difficulty: " + DIFF_NAME[lv];
+}
 var AUDIO = { ctx: null };
 
 function storageGet(k) { try { return window.localStorage.getItem(k); } catch (e) { return null; } }
@@ -3149,8 +3193,20 @@ function onTileTap(id) {
 /* ============ Built-in computer opponent (Ember) ============ */
 function sleep(ms) { return new Promise(function (res) { setTimeout(res, ms); }); }
 
-function aiTakeTurn() {
-  var side = "ember", foe = "nord";
+// 0320: the difficulty a bot turn plays at. `level` is for the proof harness and
+// the bot-vs-bot separation run; a live turn reads the persisted setting at the
+// start of the turn, so a mid-game change lands on the bot's next move.
+function aiTakeTurn(side, level) {
+  side = side || "ember";
+  var lv = level || botDifficulty();
+  var foe = other(side);
+  if (lv === "noob") return aiNoobTurn(side, foe);
+  if (lv === "advanced") return aiAdvancedTurn(side, foe);
+  return aiNormalTurn(side, foe);
+}
+// Normal: the commander exactly as it played before 0320 -- this is the
+// regression baseline, and no change may reach this function.
+function aiNormalTurn(side, foe) {
   // Research first (still one per turn, now legal any time in the turn): prefer
   // the tech that pays.
   ["banking", "logistics", "smithing", "fortification"].forEach(function (tech) {
@@ -3206,10 +3262,189 @@ function aiTakeTurn() {
   });
 }
 
+/* ---- 0320 Noob: same information, weaker decisions ----------------------
+   Three levers, each behavioural and tunable:
+   NOOB_ATTACK_MARGIN  an attack needs this much more than the defence
+   NOOB_BUILD_RANDOM   builds at a random owned stronghold, not the closest
+   NOOB_WANDER         chance to take a random legal neighbour instead of funnel */
+var NOOB_ATTACK_MARGIN = 2;
+var NOOB_BUILD_RANDOM = true;
+var NOOB_WANDER = 0.5;
+function aiNoobTurn(side, foe) {
+  ["banking", "logistics", "smithing", "fortification"].forEach(function (tech) {
+    if (!S.winner && canResearch(side, tech) && S.tiles) doResearch(side, tech);
+  });
+  var guard = 0;
+  while (S.gold[side] >= ARMY_COST && guard++ < 20 && !S.winner) {
+    var sites = buildSites(side);
+    if (!sites.length) break;
+    var pick = NOOB_BUILD_RANDOM ? sites[Math.floor(Math.random() * sites.length)] : sites[0];
+    if (!doBuild(side, pick, 1)) break;
+  }
+  var stacks = Object.keys(S.tiles).filter(function (id) {
+    return S.tiles[id].owner === side && movable(S.tiles[id]) > 0;
+  }).sort(function (a, b) { return S.tiles[b].armies - S.tiles[a].armies; });
+  stacks.forEach(function (id) {
+    if (S.winner) return;
+    var t = S.tiles[id];
+    if (!t || t.owner !== side || movable(t) <= 0) return;
+    var myCount = movable(t);
+    var ns = neighbors(id);
+    var target = null, supportId = null;
+    ns.forEach(function (n) {
+      var nt = S.tiles[n];
+      if (!(isAttackTarget(nt, side) && isRevealed(side, n))) return;
+      var help = 0, helpId = null;
+      neighbors(n).forEach(function (m) {
+        if (m !== id && S.tiles[m].owner === side && movable(S.tiles[m]) > help) { help = movable(S.tiles[m]); helpId = m; }
+      });
+      if (myCount + help >= defenseOf(nt) + NOOB_ATTACK_MARGIN && (!target || defenseOf(nt) < defenseOf(S.tiles[target]))) { target = n; supportId = helpId; }
+    });
+    if (target) { doMove(side, id, target, myCount, supportId); return; }
+    if (Math.random() < NOOB_WANDER) {
+      var free = ns.filter(function (n) {
+        return !(isAttackTarget(S.tiles[n], side) && isRevealed(side, n));
+      });
+      if (free.length) {
+        doMove(side, id, free[Math.floor(Math.random() * free.length)], myCount, null);
+        return;
+      }
+    }
+    var goal = capitalOf(foe);
+    var best = null, bestScore = Infinity;
+    ns.forEach(function (n) {
+      var nt = S.tiles[n];
+      if (isAttackTarget(nt, side) && isRevealed(side, n)) return;
+      var score = manhattan(n, goal) * 10 + (nt.owner === side ? 3 : 0) + Math.random() * 2;
+      if (score < bestScore) { bestScore = score; best = n; }
+    });
+    if (best && manhattan(best, goal) < manhattan(id, goal) || (best && S.tiles[best].owner !== side && manhattan(best, goal) <= manhattan(id, goal))) {
+      doMove(side, id, best, myCount, null);
+    }
+  });
+}
+
+/* ---- 0320 Advanced: stronger decisions, the same information --------------
+   Levers, in the order the turn applies them:
+   ADV_BUILD_TOWN_BONUS  an owned town scores this many points better as a
+                         build site than the same distance from the front
+   ADV_PARITY_ATTACK     may attack at equal totals when support commits
+   ADV_DEFEND            defend a threatened capital/town before funneling
+   ADV_TREASURE          claim an adjacent revealed treasure when it costs no attack
+   ADV_LOGISTICS_TWO     use a two-tile Logistics march to close distance
+   Every target/look is gated by isRevealed: no lever may use hidden information. */
+var ADV_BUILD_TOWN_BONUS = 2;
+var ADV_PARITY_ATTACK = true;
+var ADV_DEFEND = true;
+var ADV_TREASURE = true;
+var ADV_LOGISTICS_TWO = true;
+function aiAdvancedTurn(side, foe) {
+  ["banking", "logistics", "smithing", "fortification"].forEach(function (tech) {
+    if (!S.winner && canResearch(side, tech) && S.tiles) doResearch(side, tech);
+  });
+  var guard = 0;
+  while (S.gold[side] >= ARMY_COST && guard++ < 20 && !S.winner) {
+    var sites = buildSites(side);
+    if (!sites.length) break;
+    sites.sort(function (a, b) {
+      var sa = manhattan(a, capitalOf(foe)) - (S.tiles[a].terrain === "town" && S.tiles[a].owner === side ? ADV_BUILD_TOWN_BONUS : 0);
+      var sb = manhattan(b, capitalOf(foe)) - (S.tiles[b].terrain === "town" && S.tiles[b].owner === side ? ADV_BUILD_TOWN_BONUS : 0);
+      return sa - sb;
+    });
+    if (!doBuild(side, sites[0], 1)) break;
+  }
+  var stacks = Object.keys(S.tiles).filter(function (id) {
+    return S.tiles[id].owner === side && movable(S.tiles[id]) > 0;
+  }).sort(function (a, b) { return S.tiles[b].armies - S.tiles[a].armies; });
+
+  stacks.forEach(function (id) {
+    if (S.winner) return;
+    var t = S.tiles[id];
+    if (!t || t.owner !== side || movable(t) <= 0) return;
+    var myCount = movable(t);
+    var ns = neighbors(id);
+    var goal = capitalOf(foe);
+
+    // a) defend a threatened stronghold (its capital or a town it owns).
+    if (ADV_DEFEND) {
+      var threats = Object.keys(S.tiles).filter(function (tid) {
+        var tt = S.tiles[tid];
+        if (!tt || tt.owner !== side) return false;
+        if (tt.terrain !== "capital" && tt.terrain !== "town") return false;
+        return neighbors(tid).some(function (n) {
+          var nt = S.tiles[n];
+          return nt && nt.owner && nt.owner !== side && nt.armies > 0;
+        });
+      });
+      for (var ti = 0; ti < threats.length; ti++) {
+        var th = threats[ti];
+        if (th === id) continue;
+        if (ns.indexOf(th) >= 0) { doMove(side, id, th, myCount, null); return; }
+        var step = neighbors(th).filter(function (n) {
+          return ns.indexOf(n) >= 0 && !isAttackTarget(S.tiles[n], side);
+        });
+        if (step.length) { doMove(side, id, step[0], myCount, null); return; }
+      }
+    }
+
+    // b) attack: revealed targets; parity is allowed when support joins.
+    var target = null, supportId = null;
+    ns.forEach(function (n) {
+      var nt = S.tiles[n];
+      if (!(isAttackTarget(nt, side) && isRevealed(side, n))) return;
+      var help = 0, helpId = null;
+      neighbors(n).forEach(function (m) {
+        if (m !== id && S.tiles[m].owner === side && movable(S.tiles[m]) > help) { help = movable(S.tiles[m]); helpId = m; }
+      });
+      var def = defenseOf(nt);
+      var wins = ADV_PARITY_ATTACK && help > 0 ? (myCount + help >= def) : (myCount + help > def);
+      if (wins && (!target || def < defenseOf(S.tiles[target]))) { target = n; supportId = helpId; }
+    });
+    if (target) { doMove(side, id, target, myCount, supportId); return; }
+
+    // c) claim an adjacent revealed treasure that is not a fight.
+    if (ADV_TREASURE) {
+      for (var i = 0; i < ns.length; i++) {
+        var tn = S.tiles[ns[i]];
+        if (tn && tn.treasure && isRevealed(side, ns[i]) && !isAttackTarget(tn, side)) {
+          doMove(side, id, ns[i], myCount, null);
+          return;
+        }
+      }
+    }
+
+    // d) a two-tile Logistics march that closes the distance (no attack that move).
+    if (ADV_LOGISTICS_TWO && hasTech(side, "logistics")) {
+      var dests = moveDestinationsView(id, side);
+      var best2 = null, bestD = manhattan(id, goal);
+      Object.keys(dests).forEach(function (n) {
+        if (dests[n] !== 2) return;
+        var nt = S.tiles[n];
+        if (!nt || isAttackTarget(nt, side)) return;
+        var d = manhattan(n, goal) + (nt.owner === side ? 0 : 0);
+        if (d < bestD) { bestD = d; best2 = n; }
+      });
+      if (best2 && bestD < manhattan(id, goal)) { doMove(side, id, best2, myCount, null); return; }
+    }
+
+    // e) funnel toward the enemy capital (same rule, revealed-only avoidance).
+    var best = null, bestScore = Infinity;
+    ns.forEach(function (n) {
+      var nt = S.tiles[n];
+      if (isAttackTarget(nt, side) && isRevealed(side, n)) return;
+      var score = manhattan(n, goal) * 10 + (nt.owner === side ? 3 : 0) + Math.random() * 2;
+      if (score < bestScore) { bestScore = score; best = n; }
+    });
+    if (best && manhattan(best, goal) < manhattan(id, goal) || (best && S.tiles[best].owner !== side && manhattan(best, goal) <= manhattan(id, goal))) {
+      doMove(side, id, best, myCount, null);
+    }
+  });
+}
+
 async function runComputerTurn() {
   ui.busy = true; render();
   await sleep(450);
-  aiTakeTurn();
+  aiTakeTurn(S.turn);
   render();
   await sleep(350);
   if (!S.winner) endPly();
@@ -3739,6 +3974,7 @@ function syncChrome(name) {
   }
   var sel = $("modeSel");
   if (sel) sel.value = ui.mode;
+  renderDifficulty();
 }
 /* 0315 — the splash beat. The full painted picture fades in and holds; then
    the title, tagline and menu buttons fade in over it. It plays once per
@@ -3911,6 +4147,11 @@ function bootScreens() {
 fillEmblems(document);
 setMuted(storageGet(MUTE_KEY) === "1");
 $("muteBtn").addEventListener("click", function () { setMuted(!ui.muted); });
+// 0320 difficulty buttons: persisted at once, read at each bot turn.
+Array.prototype.forEach.call(document.querySelectorAll(".diffbtn"), function (b) {
+  b.addEventListener("click", function () { setDifficulty(b.getAttribute("data-diff")); });
+});
+renderDifficulty();
 $("fallDismiss").addEventListener("click", function () {
   clearTimeout(ui.fallTimer);
   $("fallOverlay").classList.add("hidden");

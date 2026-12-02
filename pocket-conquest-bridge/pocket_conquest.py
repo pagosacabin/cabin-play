@@ -81,7 +81,7 @@ INCOME_LAND = 2
 # total on the tile (attack relic when it attacks from the tile, defense relic
 # when it defends the tile).
 # Tech tree (v1.1, task 0292b; ordering relaxed by task 0297). Flat, no
-# prerequisites, four techs. At any point in your own turn, before you end it,
+# prerequisites, six techs (Siege 0336, Cartography 0335). At any point in your own turn, before you end it,
 # you may research at most one, paying its gold cost immediately. Both sides can
 # research. Every effect is paper-playable: a token on a small chart, plus
 # arithmetic.
@@ -90,6 +90,10 @@ TECHS = {
     "fortification": {"cost": 10, "name": "Fortification"},
     "logistics": {"cost": 15, "name": "Logistics"},
     "banking": {"cost": 15, "name": "Banking"},
+    # 0336: +2 to the attacker when the target is a town or a capital.
+    "siege": {"cost": 10, "name": "Siege"},
+    # 0335: capital fog + Cartography (the page gates it to fog-on 7x7 games).
+    "cartography": {"cost": 10, "name": "Cartography"},
 }
 TECH_NAMES = tuple(TECHS)
 TECH_COST = {name: spec["cost"] for name, spec in TECHS.items()}
@@ -97,6 +101,7 @@ TECH_SMITHING_BONUS = 1
 TECH_FORTIFICATION_BONUS = 1
 TECH_BANKING_BONUS = 1
 TECH_LOGISTICS_RANGE = 2
+TECH_SIEGE_BONUS = 2
 
 TREASURE_KINDS = frozenset(("gold", "armies", "relic"))
 RELIC_BONUSES = frozenset(("attack", "defense"))
@@ -742,6 +747,10 @@ def can_research(position: dict, side: str, tech: str) -> tuple[bool, str]:
         return False, "not your turn"
     if tech not in TECHS:
         return False, "unknown tech"
+    # 0335: Cartography is a map of a fogged board; a v1.0 game has no fog and
+    # the page never offers it there, so the referee must not offer it either.
+    if tech == "cartography" and not position.get("fog"):
+        return False, "cartography needs a fog game"
     if has_tech(position, side, tech):
         return False, "already researched"
     if position.get("researched_this_turn"):
@@ -1144,6 +1153,10 @@ def apply_move(position: dict, move: str, rng: random.Random | None = None) -> d
         # Fortification +1 to the defender's. They stack with a relic on the
         # same tile -- relic +2 and Smithing +1 is +3 there.
         atk_tech = TECH_SMITHING_BONUS if has_tech(pos, side, "smithing") else 0
+        # 0336: Siege adds +2 to the attacker's rounds against a town or a
+        # capital only -- not against armies in the open and not against a camp.
+        if dst["terrain"] in ("town", "capital") and has_tech(pos, side, "siege"):
+            atk_tech += TECH_SIEGE_BONUS
         def_tech = (
             TECH_FORTIFICATION_BONUS
             if has_tech(pos, _other_side(side), "fortification")
@@ -1564,6 +1577,7 @@ def selftest() -> int:
             # two 10-gold techs, not the 15-gold ones.
             "T smithing",
             "T fortification",
+            "T siege",
             "B B5 1",
             "B B5 2",
             "M B5 B4 1",

@@ -1452,7 +1452,7 @@
           </ul>
 
           <h2>The tech tree</h2>
-          <p>Five flat techs, no prerequisites. At most one research per turn, at any point during your own turn before you end it &mdash; after moving or building is fine. The cost is paid at once, and both sides may research. Cartography is only on the table while fog of war is on.</p>
+          <p>Six flat techs, no prerequisites. At most one research per turn, at any point during your own turn before you end it &mdash; after moving or building is fine. The cost is paid at once, and both sides may research. Cartography is only on the table while fog of war is on.</p>
           <table>
             <thead><tr><th>Tech</th><th>Cost</th><th>Effect</th></tr></thead>
             <tbody>
@@ -1460,6 +1460,7 @@
               <tr><td>Fortification</td><td>10 gold</td><td>+1 on every assault round your stacks defend.</td></tr>
               <tr><td>Logistics</td><td>15 gold</td><td>Your stacks may move 2 tiles (but then may not attack).</td></tr>
               <tr><td>Banking</td><td>15 gold</td><td>Each town you own pays 5 instead of 4.</td></tr>
+              <tr><td>Siege</td><td>10 gold</td><td>+2 on every assault round against a town or a capital. Nothing against armies in the open or against barbarian camps; it stacks with Smithing and with a relic.</td></tr>
               <tr><td>Cartography</td><td>10 gold</td><td>Reveals the enemy capital and every fixed feature &mdash; towns, camps and treasures &mdash; for the rest of the game. Enemy armies stay hidden: a map, not spies.</td></tr>
             </tbody>
           </table>
@@ -1504,7 +1505,7 @@
       <section class="screen hidden" id="screen-game">
         <div class="screenhead">
           <h1>Pocket Conquest<span class="crest" aria-hidden="true">&#9819;</span></h1>
-          <p class="verline" id="verLine"><b>7&times;7 game</b> &mdash; four towns with militia growth &middot; 3-4 plain tiles carry a treasure &middot; a 5-tech tree &middot; fog of war and barbarian camps</p>
+          <p class="verline" id="verLine"><b>7&times;7 game</b> &mdash; four towns with militia growth &middot; 3-4 plain tiles carry a treasure &middot; a 6-tech tree &middot; fog of war and barbarian camps</p>
           <!-- 0325: which game this is, on the play screen itself. Filled by
                renderModeBadge(); empty until a game exists, and hidden then. -->
           <p class="modebadge" id="modeBadge" aria-live="polite"></p>
@@ -1783,9 +1784,14 @@ var TECHS = {
   // 0335: capital fog + Cartography. The map is a fixed-feature reveal, never a
   // spy: the foe capital and every town/camp/treasure tile become known for the
   // rest of the game, but no enemy stack or army number is exposed.
-  cartography:   { cost: 10, name: "Cartography",   blurb: "reveal the foe capital and all fixed terrain (towns, camps, treasures)" }
+  cartography:   { cost: 10, name: "Cartography",   blurb: "reveal the foe capital and all fixed terrain (towns, camps, treasures)" },
+  // 0336: Siege. Contact on a 7x7 board is six-plus tiles away, so Smithing and
+  // Fortification bought first sit idle while Banking compounds. Siege pays
+  // against the targets that exist from turn two: +2 when attacking a town or a
+  // capital, and nothing against armies in the open or against camps.
+  siege:         { cost: 10, name: "Siege",         blurb: "+2 attacking towns and capitals" }
 };
-var TECH_ORDER = ["smithing", "fortification", "logistics", "banking", "cartography"];
+var TECH_ORDER = ["smithing", "fortification", "logistics", "banking", "siege", "cartography"];
 
 function tileId(col, row) { return COLS[col] + row; }
 function parseId(id) { return { col: COLS.indexOf(id.charAt(0)), row: parseInt(id.slice(1), 10) }; }
@@ -2157,8 +2163,16 @@ function defenseOf(t) {
   if (t && t.terrain === "town" && t.militia > 0) return t.militia;
   return t ? t.armies : 0;
 }
+// 0336: Siege. +2 to the attacker's round total when the TARGET is a town or a
+// capital -- fixed places, not armies in the open and not a camp. It stacks with
+// Smithing (+1) and with an attack relic (+2): the arithmetic stays one line.
+var TECH_SIEGE_BONUS = 2;
+function siegeBonus(side, t) {
+  if (!t || !hasTech(side, "siege")) return 0;
+  return (t.terrain === "town" || t.terrain === "capital") ? TECH_SIEGE_BONUS : 0;
+}
 // A tile is an attack target when someone there will fight: an enemy stack, a
-// town militia, or a barbarian stack (ownerless, so `side` can be null).
+// town militia, or a barbarian stack (ownerless, so `side` may be null).
 function isAttackTarget(t, side) {
   if (!t) return false;
   if (t.barbarians > 0) return true;
@@ -2357,14 +2371,15 @@ function assaultRound(a) {
   // defender. They add to relic bonuses -- relic +2 and Smithing +1 is +3.
   var atkTech = hasTech(a.side, "smithing") ? 1 : 0;
   var defTech = (to.owner && to.owner !== a.side && to.owner !== "neutral" && hasTech(to.owner, "fortification")) ? 1 : 0;
-  var atkTotal = atkArmies + aRoll + atkBonus + atkTech;
+  var atkSiege = siegeBonus(a.side, to);
+  var atkTotal = atkArmies + aRoll + atkBonus + atkTech + atkSiege;
   var defTotal = defArmies + dRoll + hillBonus + defBonus + defTech;
   var defName = to.barbarians > 0 ? "the barbarians" : to.owner === "neutral" ? "the militia" : SIDE_NAME[to.owner];
   var supIds = a.parts.slice(1).map(function (p) { return p.id; });
   a.round += 1;
   var head = SIDE_NAME[a.side] + " assaults " + label(a.to) + " (" + defName + ", " + defArmies + ") from " + a.from +
     (supIds.length ? " with support from " + supIds.join(", ") : "") +
-    " — round " + a.round + ": " + atkArmies + " + " + dieFace(aRoll) + (atkBonus ? " + 2 relic" : "") + (atkTech ? " + 1 tech" : "") + " = " + atkTotal + " vs " + defArmies + " + " + dieFace(dRoll) +
+    " — round " + a.round + ": " + atkArmies + " + " + dieFace(aRoll) + (atkBonus ? " + 2 relic" : "") + (atkTech ? " + 1 tech" : "") + (atkSiege ? " + 2 siege" : "") + " = " + atkTotal + " vs " + defArmies + " + " + dieFace(dRoll) +
     (hillBonus ? " + 1 hills" : "") + (defBonus ? " + 2 relic" : "") + (defTech ? " + 1 tech" : "") + " = " + defTotal + ".";
   if (atkTotal > defTotal) {
     var margin = atkTotal - defTotal;
@@ -3057,7 +3072,7 @@ function renderVerLine() {
   var sh = boardShape();
   el.innerHTML = (sh.cols === 6 && sh.rows === 5)
     ? '<b>6&times;5 game</b> &mdash; the original board: three towns, an open field, no fog of war'
-    : '<b>7&times;7 game</b> &mdash; four towns with militia growth &middot; 3-4 plain tiles carry a treasure &middot; a 5-tech tree &middot; fog of war and barbarian camps';
+    : '<b>7&times;7 game</b> &mdash; four towns with militia growth &middot; 3-4 plain tiles carry a treasure &middot; a 6-tech tree &middot; fog of war and barbarian camps';
 }
 
 function renderScore() {
@@ -3555,7 +3570,7 @@ function aiNormalTurn(side, foe) {
         neighbors(n).forEach(function (m) {
           if (m !== id && S.tiles[m].owner === side && movable(S.tiles[m]) > help) { help = movable(S.tiles[m]); helpId = m; }
         });
-        if (myCount + help > defenseOf(nt) && (!target || defenseOf(nt) < defenseOf(S.tiles[target]))) { target = n; supportId = helpId; }
+        if (myCount + help + siegeBonus(side, nt) > defenseOf(nt) && (!target || defenseOf(nt) < defenseOf(S.tiles[target]))) { target = n; supportId = helpId; }
       }
     });
     if (target) { doMove(side, id, target, myCount, supportId); return; }
@@ -3697,10 +3712,15 @@ var ADV_LOGISTICS_TWO = true;
 var ARCH_NAMES = { economist: "Economist", explorer: "Explorer", conqueror: "Conqueror", balanced: "Balanced" };
 var ARCH_ORDER = ["economist", "explorer", "conqueror", "balanced"];
 var ARCH = {
-  balanced:  { town: 0, reveal: 4, treasure: 0, funnel: 12, aggression: 1, garrison: false, research: ["banking", "cartography", "logistics", "smithing", "fortification"], buildOrder: "one" },
-  economist: { town: 16, reveal: 4, earlyReveal: 18, treasure: 0, funnel: 12, aggression: 1, garrison: true,  research: ["banking", "cartography", "fortification", "logistics", "smithing"], buildOrder: "one" },
-  explorer:  { town: 0, reveal: 6, treasure: 3, funnel: 12, aggression: 1, garrison: false, research: ["logistics", "cartography", "banking", "smithing", "fortification"], buildOrder: "one" },
-  conqueror: { town: 0, reveal: 3, treasure: 0, funnel: 14, aggression: 1, garrison: false, research: ["smithing", "cartography", "logistics", "banking", "fortification"], buildOrder: "one" }
+  // 0336: Siege is the Conqueror's identity tech -- it is the only bonus that
+  // pays against the targets contact reaches first (towns), so its opener is
+  // Siege -> Smithing. The other three append it last (declared in the reply):
+  // it is a military purchase and none of them is a military identity, so it
+  // must not become everyone's second tech.
+  balanced:  { town: 0, reveal: 4, treasure: 0, funnel: 12, aggression: 1, garrison: false, research: ["banking", "cartography", "logistics", "smithing", "fortification", "siege"], buildOrder: "one" },
+  economist: { town: 16, reveal: 4, earlyReveal: 18, treasure: 0, funnel: 12, aggression: 1, garrison: true,  research: ["banking", "cartography", "fortification", "logistics", "smithing", "siege"], buildOrder: "one" },
+  explorer:  { town: 0, reveal: 6, treasure: 3, funnel: 12, aggression: 1, garrison: false, research: ["logistics", "cartography", "banking", "smithing", "fortification", "siege"], buildOrder: "one" },
+  conqueror: { town: 0, reveal: 3, treasure: 0, funnel: 14, aggression: 1, garrison: false, research: ["siege", "smithing", "cartography", "logistics", "banking", "fortification"], buildOrder: "one" }
 };
 function drawArchetype() { return ARCH_ORDER[Math.floor(Math.random() * ARCH_ORDER.length)]; }
 // The draw belongs to the game, not the page: it is stored on S (and therefore
@@ -3754,7 +3774,7 @@ function aiAdvancedTurn(side, foe, forcedArchetype) {
       // The assault itself is gated on `total > defense` in the strike pass below,
       // so the exception can never attack at parity -- it spends, marches, and
       // attacks only on a real win.
-      var need = defenseOf(t);
+      var need = defenseOf(t) - siegeBonus(side, t);
       if (need < 1) need = 1;
       var reach = 9, force = 0;
       for (var sid in S.tiles) {
@@ -3805,7 +3825,7 @@ function aiAdvancedTurn(side, foe, forcedArchetype) {
       var tt = S.tiles[id];
       if (tt.terrain !== "town" || tt.owner === side) return;
       if (!isRevealed(side, id)) return;
-      if (defenseOf(tt) > biggest + 1) return;      // one turn of growth on the way
+      if (defenseOf(tt) > biggest + 1 + siegeBonus(side, tt)) return; // one turn of growth on the way
       townTargets.push(id);
     });
   }
@@ -3909,7 +3929,7 @@ function aiAdvancedTurn(side, foe, forcedArchetype) {
       neighbors(strikeNow).forEach(function (n) {
         if (n !== id && S.tiles[n].owner === side && movable(S.tiles[n]) > extra) { extra = movable(S.tiles[n]); extraId = n; }
       });
-      if (movable(S.tiles[id]) + extra > sDef) { winStack = id; winSupport = extraId; }
+      if (movable(S.tiles[id]) + extra + siegeBonus(side, S.tiles[strikeNow]) > sDef) { winStack = id; winSupport = extraId; }
     });
     if (winStack) {
       // The support stack that made the assault win actually joins it: doMove's
@@ -3994,7 +4014,7 @@ function aiAdvancedTurn(side, foe, forcedArchetype) {
         if (m !== id && S.tiles[m].owner === side && movable(S.tiles[m]) > help) { help = movable(S.tiles[m]); helpId = m; }
       });
       var def = defenseOf(nt);
-      var total = myCount + help;
+      var total = myCount + help + siegeBonus(side, nt);
       var wins = total > def || (W.aggression <= 0 && total >= def && total > 0);
       function targetScore(tid) {
         var tt = S.tiles[tid];
@@ -4200,7 +4220,7 @@ function statePayload(side, opts) {
     fogOn: S.fogOn !== false,
     board: tiles,
     legal: legalSummary(side, mask),
-    rules: "Nordhold moves first; in the 7x7 game Emberhold starts with 4 armies to Nordhold's 3 as the second player's compensation. Army costs 5 gold, built at your capital or a town you own. Stacks move 1 tile orthogonally per turn (2 with the Logistics tech; a stack that moves 2 tiles cannot attack). Combat is an assault fought in rounds: attacker rolls combined armies + 1d6 (+1 with the Smithing tech) vs defender armies + 1d6 (+1 defender on hills, +1 with the Fortification tech); higher total wins the round, ties to the defender; the loser loses 1 army plus 1 more per 3 points of margin, the winner loses none; rounds repeat until the defenders hit 0 or the attacker breaks off (an assault from a plan presses on while it outnumbers the defenders, then breaks off); a support stack joins the assault and is spent for the turn; a tile falls only at 0 defenders. Tech tree (flat, no prerequisites, at most one research per turn at any point in your turn before you end it — after moving or building is fine — cost paid at once): smithing 10g (+1 your assault rounds), fortification 10g (+1 your defense rounds), logistics 15g (move 2 tiles), banking 15g (each town you own pays 5 instead of 4). Tech bonuses add to relic bonuses. Treasures: 3-4 plain tiles carry a treasure (2-3 in the 6x5 game), at least 2 spaces from any capital or town, as a field {kind: gold|armies|relic, bonus: attack|defense|null}; moving onto one claims it — gold pays +10 gold, armies adds 3 armies to the claiming stack, and both then clear the field; a relic keeps its field, its owner is the holder, and it gives +2 — an attack relic to assault rolls launched from that tile, a defense relic to rolls defending that tile. Income at end of your turn: capital 5, town 4, other tile 2; with Banking each town you own pays 5 instead of 4. Fog of war (v1.1): towns, treasures and barbarian camps start face-down and capitals, hills and plains are visible; a tile flips and stays revealed when a stack of yours stands on it or moves adjacent to it, and both capitals' neighbours start revealed. The board you are given shows '?' on tiles you have not revealed, and you must not plan on their contents. If the game was created with the fog switch off, the whole field is face-up for both sides and the fog rules above do not apply. Barbarians (v1.1): three hidden camps hold 2 barbarian armies each; after each player's turn every revealed barbarian stack steps 1 tile toward the nearest player stack or town (ties to the lower tile name) and attacks it as the attacker under the assault rules if it lands there; barbarians never enter a capital; a camp whose stack is destroyed becomes an ordinary plain; barbarians that beat a town's militia occupy it and it pays no income until a stack destroys them. An occupied town has 0 militia and does not regrow until the barbarians are destroyed; if militia and barbarians are ever both present, an attacker must clear both groups to take the town. Win by occupying the enemy capital (" + capitalOf(other(side)) + "). Reply with JSON: {research:[tech], builds:[{tile,count}], moves:[{from,to,count,support?}]}."  };
+    rules: "Nordhold moves first; in the 7x7 game Emberhold starts with 4 armies to Nordhold's 3 as the second player's compensation. Army costs 5 gold, built at your capital or a town you own. Stacks move 1 tile orthogonally per turn (2 with the Logistics tech; a stack that moves 2 tiles cannot attack). Combat is an assault fought in rounds: attacker rolls combined armies + 1d6 (+1 Smithing; +2 Siege when the target is a town or a capital) vs defender armies + 1d6 (+1 defender on hills, +1 with the Fortification tech); higher total wins the round, ties to the defender; the loser loses 1 army plus 1 more per 3 points of margin, the winner loses none; rounds repeat until the defenders hit 0 or the attacker breaks off (an assault from a plan presses on while it outnumbers the defenders, then breaks off); a support stack joins the assault and is spent for the turn; a tile falls only at 0 defenders. Tech tree (flat, no prerequisites, at most one research per turn at any point in your turn before you end it — after moving or building is fine — cost paid at once): smithing 10g (+1 your assault rounds), fortification 10g (+1 your defense rounds), logistics 15g (move 2 tiles), banking 15g (each town you own pays 5 instead of 4), siege 10g (+2 attacking a town or capital only), cartography 10g (fog-on games only: reveal the foe capital and all fixed terrain). Tech bonuses add to relic bonuses. Treasures: 3-4 plain tiles carry a treasure (2-3 in the 6x5 game), at least 2 spaces from any capital or town, as a field {kind: gold|armies|relic, bonus: attack|defense|null}; moving onto one claims it — gold pays +10 gold, armies adds 3 armies to the claiming stack, and both then clear the field; a relic keeps its field, its owner is the holder, and it gives +2 — an attack relic to assault rolls launched from that tile, a defense relic to rolls defending that tile. Income at end of your turn: capital 5, town 4, other tile 2; with Banking each town you own pays 5 instead of 4. Fog of war (v1.1): towns, treasures and barbarian camps start face-down and capitals, hills and plains are visible; a tile flips and stays revealed when a stack of yours stands on it or moves adjacent to it, and both capitals' neighbours start revealed. The board you are given shows '?' on tiles you have not revealed, and you must not plan on their contents. If the game was created with the fog switch off, the whole field is face-up for both sides and the fog rules above do not apply. Barbarians (v1.1): three hidden camps hold 2 barbarian armies each; after each player's turn every revealed barbarian stack steps 1 tile toward the nearest player stack or town (ties to the lower tile name) and attacks it as the attacker under the assault rules if it lands there; barbarians never enter a capital; a camp whose stack is destroyed becomes an ordinary plain; barbarians that beat a town's militia occupy it and it pays no income until a stack destroys them. An occupied town has 0 militia and does not regrow until the barbarians are destroyed; if militia and barbarians are ever both present, an attacker must clear both groups to take the town. Win by occupying the enemy capital (" + capitalOf(other(side)) + "). Reply with JSON: {research:[tech], builds:[{tile,count}], moves:[{from,to,count,support?}]}."  };
 }
 function applyPlan(side, plan) {
   var applied = 0;

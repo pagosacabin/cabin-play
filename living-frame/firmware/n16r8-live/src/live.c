@@ -623,6 +623,9 @@ static bool order_build(void)
         uint16_t t = s_order[i]; s_order[i] = s_order[j]; s_order[j] = t;
     }
     s_order_pos = 0;
+    /* 0334 (Copilot review pass 3): if every listed file was skipped because its stat
+     * failed, the cycle is dead too -- say so, or the fault would retry silently. */
+    if (s_order_n == 0 && s_storage_fault) s_order_dead = true;
     return s_order_n > 0;
 }
 

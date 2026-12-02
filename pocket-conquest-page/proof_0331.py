@@ -230,6 +230,13 @@ with sync_playwright() as pw:
         snap: S.fogSnap ? S.fogSnap.nord.length : null, downs: null }; }""", off_code)
     check("E a fog-off code decodes fog-off on a fresh page",
           decoded["fogOn"] is False and decoded["hasFog"] is False and decoded["snap"], json.dumps(decoded))
+    # review finding 1: the Settings control must report the GAME, not a stale
+    # device preference, once a game is in play.
+    ctl = p4.evaluate("""() => { renderFogControl();
+        return { pressed: document.querySelector('.fogbtn[data-fog="off"]').getAttribute('aria-pressed'),
+                 pref: localStorage.getItem('pc-fog'), blurb: document.querySelector('#fogBlurb').textContent }; }""")
+    check("E a loaded fog-off game moves the control to Off (and the preference with it)",
+          ctl["pressed"] == "true" and ctl["pref"] == "off" and "off" in ctl["blurb"].lower(), json.dumps(ctl))
 
     # a genuine pre-0331 code: produced by the base page's own encodeState()
     old_code = code_base

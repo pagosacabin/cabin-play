@@ -2763,13 +2763,19 @@ function fogTilesInPlay(list) {
   return (list || []).filter(function (id) { return S && S.tiles && S.tiles[id]; });
 }
 function renderFogControl() {
-  var on = fogOnPref();
+  // 0331 review pass: the control shows the GAME's setting whenever a 7x7 game
+  // is in play -- a save or share code can carry fog off onto a device whose
+  // preference is on, and an "On" that disagrees with the face-up board is a
+  // lie. Before a game (and on the 6x5 board, which has no fog) it shows the
+  // preference a new game will take.
+  var live = !!(S && S.tiles && boardShape().cols === 7);
+  var on = live ? (S.fogOn !== false) : fogOnPref();
   Array.prototype.forEach.call(document.querySelectorAll(".fogbtn"), function (b) {
     b.setAttribute("aria-pressed", b.getAttribute("data-fog") === (on ? "on" : "off") ? "true" : "false");
   });
   var blurb = $("fogBlurb");
   if (blurb) {
-    blurb.textContent = !S || !S.tiles
+    blurb.textContent = !live
       ? (on ? "Fog of war is on for a new 7\u00d77 game." : "Fog of war is off: a new 7\u00d77 game starts face-up.")
       : (boardShape().cols !== 7
           ? "This 6\u00d75 game is always the open board \u2014 the switch has no effect on it."
@@ -4186,6 +4192,10 @@ function decodeState(code) {
       ? { nord: slim.fogSnap.nord.slice(), ember: slim.fogSnap.ember.slice() }
       : null;
   }
+  // 0331 review pass: a loaded game's switch becomes this device's setting too,
+  // so the Settings control, the board and the next new game all agree instead
+  // of the control reporting a preference the game in front of you contradicts.
+  if (shape.cols === 7) storageSet(FOG_KEY, fresh.fogOn ? "on" : "off");
   // 0326: a code written by an Advanced game carries its archetype; codes from
   // before it (and all Normal/Noob games) carry nothing and start undrawn.
   fresh.arch = (slim.arch && ARCH_NAMES[slim.arch]) ? slim.arch : null;

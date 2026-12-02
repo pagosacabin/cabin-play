@@ -3612,9 +3612,10 @@ function aiAdvancedTurn(side, foe, forcedArchetype) {
         var st = S.tiles[sid];
         if (st.owner !== side) continue;
         var d = manhattan(sid, id);
-        var m = movable(st);
-        if (d === 1 && m > force) force = m;
-        if (d === 2 && m + 2 > force) force = m + 2;   // a turn of building on the way
+        // A stack two tiles out can build ONE army on the way only if the gold is
+        // actually there (ARMY_COST); no speculative strength beyond that.
+        var m = movable(st) + (d === 2 && S.gold[side] >= ARMY_COST ? 1 : 0);
+        if (d <= 2 && m > force) force = m;
         if (d < reach) reach = d;
       }
       if (reach > 2 || force < need) continue;
@@ -3751,16 +3752,18 @@ function aiAdvancedTurn(side, foe, forcedArchetype) {
     }).sort(function (a, b) { return manhattan(a, strikeNow) - manhattan(b, strikeNow); });
     var sDef = defenseOf(S.tiles[strikeNow]);
     var adj = mine.filter(function (id) { return manhattan(id, strikeNow) === 1; });
-    var winStack = null;
+    var winStack = null, winSupport = null;
     adj.forEach(function (id) {
-      var extra = 0;
+      var extra = 0, extraId = null;
       neighbors(strikeNow).forEach(function (n) {
-        if (n !== id && S.tiles[n].owner === side) extra = Math.max(extra, movable(S.tiles[n]));
+        if (n !== id && S.tiles[n].owner === side && movable(S.tiles[n]) > extra) { extra = movable(S.tiles[n]); extraId = n; }
       });
-      if (movable(S.tiles[id]) + extra > sDef) winStack = id;
+      if (movable(S.tiles[id]) + extra > sDef) { winStack = id; winSupport = extraId; }
     });
     if (winStack) {
-      doMove(side, winStack, strikeNow, movable(S.tiles[winStack]), null);
+      // The support stack that made the assault win actually joins it: doMove's
+      // supportId is what carries those armies into the fight.
+      doMove(side, winStack, strikeNow, movable(S.tiles[winStack]), winSupport);
       strikeTouched[winStack] = true; strikeTouched[strikeNow] = true;
       strikeNow = null;
     } else if (adj.length) {
@@ -3896,7 +3899,7 @@ function aiAdvancedTurn(side, foe, forcedArchetype) {
         return !(isAttackTarget(nt, side) && isRevealed(side, n));
       });
       if (!legal.length) return;                       // boxed in: nothing legal
-      legal.sort(function (a, b) { return stepScore(b, side, foe, W) - stepScore(a, side, foe, W); });
+      legal.sort(function (a, b) { return stepScore(b, side, foe, W, strikeNow, townTargets) - stepScore(a, side, foe, W, strikeNow, townTargets); });
       best = legal[0];
     }
     if (best) doMove(side, id, best, garrisonCount(t, side, myCount, W), null);

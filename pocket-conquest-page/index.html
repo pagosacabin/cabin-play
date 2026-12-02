@@ -1206,7 +1206,11 @@
          against the panel and 4.60:1 / 8.72:1 against an unselected button,
          past the 0313 3:1 bar. aria-pressed (already maintained by
          renderDifficulty) carries the same state for assistive tech. */
-      #screen-settings .diffbtn[aria-pressed="true"] {
+      /* 0331: the fog switch borrows exactly the difficulty ring -- same control,
+         same selected state, so "on" reads the same way in both halves of the
+         panel and a toggle cannot move anything under it. */
+      #screen-settings .diffbtn[aria-pressed="true"],
+      #screen-settings .fogbtn[aria-pressed="true"] {
         background: color-mix(in srgb, var(--sel) 30%, var(--panel-2));
         border-color: var(--gold-ink);
         color: var(--ink);
@@ -1366,6 +1370,22 @@
           <p class="statusline" id="diffBlurb"></p>
         </div>
 
+        <div class="panel">
+          <h3>Fog of war</h3>
+          <p>Whether the 7&times;7 field starts hidden. <b>On</b> is the game as it has
+             always played: towns, treasures and barbarian camps face-down until one of
+             your stacks stands on or moves next to them. <b>Off</b> is the face-up paper
+             variant &mdash; the whole field is visible to both sides from the first turn,
+             and the computer plays with everything in view too, exactly as you do.</p>
+          <div class="row" id="fogRow">
+            <button class="btn fogbtn" type="button" data-fog="on" aria-pressed="true">Fog on</button>
+            <button class="btn fogbtn" type="button" data-fog="off" aria-pressed="false">Fog off</button>
+          </div>
+          <p class="statusline" id="fogBlurb"></p>
+          <p>The switch applies at once &mdash; before a new game or during one. The
+             6&times;5 game has no fog to switch: it is always the open board.</p>
+        </div>
+
         <p class="lid-foot" style="text-align:left">Both addresses are kept for as long as this page is open &mdash; unchanged from before this restructure.</p>
         <div class="row backrow"><button class="btn" id="settingsBackBtn">Back to menu</button></div>
       </section>
@@ -1443,6 +1463,7 @@
             <li><b>Setup reveal:</b> every capital and every tile adjacent to it is revealed to both sides before the first turn, so neither side starts blind.</li>
             <li><b>Reveal rule:</b> when one of your stacks stands on a tile or moves adjacent to it, flip that tile face-up. It stays revealed for the rest of the game. <span class="paper">On paper: turn the token over and leave it turned.</span></li>
             <li>Hidden contents are never shown to the other side until revealed &mdash; you may see that a tile is face-down, never what is under it. Moving a stack onto a face-down tile flips it as you arrive (and may start an assault).</li>
+            <li><b>Switching fog off:</b> the switch is in <a href="#/settings">Settings</a>. With fog off the whole field is face-up from the first turn for both sides &mdash; towns, camps and treasures included &mdash; and the computer sees exactly what you see. Switching it during a game applies at once. The 6&times;5 game has no fog to switch.</li>
           </ul>
 
           <h2>Barbarians</h2>
@@ -1960,6 +1981,13 @@ function newState(layout) {
     researchedPly: { nord: 0, ember: 0 },
     winner: null,
     fog: null,
+    // 0331: the fog switch. `fogOn` is the per-game flag; `fog` is the reveal
+    // sets and exists only while fog is on (a fogless board is exactly what a
+    // v1.0 game is, and every fog reader already treats a null `fog` as "all
+    // revealed"). `fogSnap` keeps the sets while the switch is off so a
+    // mid-game Off -> On can restore them.
+    fogOn: fogOnPref(),
+    fogSnap: null,
     log: []
   };
   if (shape.cols === 7) {
@@ -1967,8 +1995,10 @@ function newState(layout) {
     // capitals' rings. A v1.0 six-wide game keeps the open board -- fog and
     // barbarians are v1.1 rules, and an old share code must play as it did.
     placeCamps(tiles, useLayout);
-    state.fog = { nord: [], ember: [] };
-    setupReveal(state);
+    if (state.fogOn) {
+      state.fog = { nord: [], ember: [] };
+      setupReveal(state);
+    }
   }
   return state;
 }
@@ -2475,7 +2505,9 @@ function barbarianStep(fromId, targetId) {
   return best;
 }
 function barbarianPhase() {
-  if (!S.fog) return; // v1.0 games have no barbarians
+  // 0331: a fog-OFF 7x7 game has no fog object but still has barbarians, so the
+  // v1.0 test has to be the switch, not the presence of `fog`.
+  if (!S.fog && S.fogOn !== false) return; // v1.0 games have no barbarians
   var moved = 0;
   Object.keys(S.tiles).sort().forEach(function (id) {
     var t = S.tiles[id];
@@ -2711,6 +2743,82 @@ var AUDIO = { ctx: null };
 function storageGet(k) { try { return window.localStorage.getItem(k); } catch (e) { return null; } }
 function storageSet(k, v) { try { window.localStorage.setItem(k, v); return true; } catch (e) { return false; } }
 function storageRemove(k) { try { window.localStorage.removeItem(k); return true; } catch (e) { return false; } }
+
+/* ============ 0331: the fog of war switch ============
+   Three pieces of state, kept deliberately separate so a game can be flipped
+   mid-play without losing what either side had already seen:
+     S.fogOn   the per-game flag (default On; travels in saves and share codes)
+     S.fog     the reveal sets, exactly as before -- null means "no fog", which
+               every existing reader already treats as everything revealed
+     S.fogSnap the reveal sets parked while the switch is off, so Off -> On can
+               put them back and then add whatever the stacks see by now
+   The rule book's fairness clause is untouched: with fog off BOTH sides' sets
+   are irrelevant, because isRevealed answers true for every tile, and the bot
+   reads the same isRevealed. */
+var FOG_KEY = "pc-fog";
+function fogOnPref() {
+  return storageGet(FOG_KEY) !== "off";
+}
+function fogTilesInPlay(list) {
+  return (list || []).filter(function (id) { return S && S.tiles && S.tiles[id]; });
+}
+function renderFogControl() {
+  var on = fogOnPref();
+  Array.prototype.forEach.call(document.querySelectorAll(".fogbtn"), function (b) {
+    b.setAttribute("aria-pressed", b.getAttribute("data-fog") === (on ? "on" : "off") ? "true" : "false");
+  });
+  var blurb = $("fogBlurb");
+  if (blurb) {
+    blurb.textContent = !S || !S.tiles
+      ? (on ? "Fog of war is on for a new 7\u00d77 game." : "Fog of war is off: a new 7\u00d77 game starts face-up.")
+      : (boardShape().cols !== 7
+          ? "This 6\u00d75 game is always the open board \u2014 the switch has no effect on it."
+          : (S.fogOn === false
+              ? "Fog is off in this game: the whole field is face-up for both sides."
+              : "Fog is on in this game: face-down tiles stay hidden until a stack comes near."));
+  }
+}
+// 0331 mid-game flip. Off -> On: restore the parked sets if the game began with
+// fog on, otherwise compute a fresh setup reveal (capitals + rings) because a
+// fog-off game never had one; either way then add what the stacks see now, so
+// no side is handed knowledge it could not have had a turn earlier.
+function applyFogSwitch(on) {
+  if (!S || !S.tiles || boardShape().cols !== 7) return;
+  if (on) {
+    if (S.fogOn === false) {
+      if (S.fogSnap && S.fogSnap.nord && S.fogSnap.ember) {
+        S.fog = { nord: fogTilesInPlay(S.fogSnap.nord), ember: fogTilesInPlay(S.fogSnap.ember) };
+      } else {
+        S.fog = { nord: [], ember: [] };
+        setupReveal(S);
+      }
+      S.fogSnap = null;
+      revealFor("nord");
+      revealFor("ember");
+    }
+    S.fogOn = true;
+  } else {
+    if (S.fogOn !== false && S.fog && !S.fogSnap) {
+      S.fogSnap = { nord: S.fog.nord.slice(), ember: S.fog.ember.slice() };
+    }
+    S.fogOn = false;
+    S.fog = null;
+  }
+}
+function setFog(on) {
+  on = !!on;
+  storageSet(FOG_KEY, on ? "on" : "off");
+  if (S && S.tiles && ui.started) {
+    applyFogSwitch(on);
+    logLine("note", on
+      ? "Fog of war on \u2014 face-down tiles are hidden again; each side sees what it had revealed, plus what its stacks see now."
+      : "Fog of war off \u2014 the whole field is face-up for both sides (the face-up paper variant).");
+    saveGame();
+  }
+  renderFogControl();
+  render();
+}
+
 
 function saveGame() {
   // Only a game the player actually entered is worth resuming: a fresh page
@@ -3721,9 +3829,15 @@ function statePayload(side, opts) {
     gold: { nord: S.gold.nord, ember: S.gold.ember },
     techs: { nord: techsOf("nord"), ember: techsOf("ember") },
     fog: S.fog ? { nord: S.fog.nord.slice(), ember: S.fog.ember.slice() } : null,
+    // 0331: the switch travels with the payload. With fog off the page sends
+    // `fog: null`, which the bridge already reads as "no fog" (every tile
+    // revealed, view_for returns the full position) -- so the bridge needs no
+    // change and no new endpoint, and `fogOn` is there for anything reading the
+    // payload directly.
+    fogOn: S.fogOn !== false,
     board: tiles,
     legal: legalSummary(side, mask),
-    rules: "Nordhold moves first; in the 7x7 game Emberhold starts with 4 armies to Nordhold's 3 as the second player's compensation. Army costs 5 gold, built at your capital or a town you own. Stacks move 1 tile orthogonally per turn (2 with the Logistics tech; a stack that moves 2 tiles cannot attack). Combat is an assault fought in rounds: attacker rolls combined armies + 1d6 (+1 with the Smithing tech) vs defender armies + 1d6 (+1 defender on hills, +1 with the Fortification tech); higher total wins the round, ties to the defender; the loser loses 1 army plus 1 more per 3 points of margin, the winner loses none; rounds repeat until the defenders hit 0 or the attacker breaks off (an assault from a plan presses on while it outnumbers the defenders, then breaks off); a support stack joins the assault and is spent for the turn; a tile falls only at 0 defenders. Tech tree (flat, no prerequisites, at most one research per turn at any point in your turn before you end it — after moving or building is fine — cost paid at once): smithing 10g (+1 your assault rounds), fortification 10g (+1 your defense rounds), logistics 15g (move 2 tiles), banking 15g (each town you own pays 5 instead of 4). Tech bonuses add to relic bonuses. Treasures: 3-4 plain tiles carry a treasure (2-3 in the 6x5 game), at least 2 spaces from any capital or town, as a field {kind: gold|armies|relic, bonus: attack|defense|null}; moving onto one claims it — gold pays +10 gold, armies adds 3 armies to the claiming stack, and both then clear the field; a relic keeps its field, its owner is the holder, and it gives +2 — an attack relic to assault rolls launched from that tile, a defense relic to rolls defending that tile. Income at end of your turn: capital 5, town 4, other tile 2; with Banking each town you own pays 5 instead of 4. Fog of war (v1.1): towns, treasures and barbarian camps start face-down and capitals, hills and plains are visible; a tile flips and stays revealed when a stack of yours stands on it or moves adjacent to it, and both capitals' neighbours start revealed. The board you are given shows '?' on tiles you have not revealed, and you must not plan on their contents. Barbarians (v1.1): three hidden camps hold 2 barbarian armies each; after each player's turn every revealed barbarian stack steps 1 tile toward the nearest player stack or town (ties to the lower tile name) and attacks it as the attacker under the assault rules if it lands there; barbarians never enter a capital; a camp whose stack is destroyed becomes an ordinary plain; barbarians that beat a town's militia occupy it and it pays no income until a stack destroys them. An occupied town has 0 militia and does not regrow until the barbarians are destroyed; if militia and barbarians are ever both present, an attacker must clear both groups to take the town. Win by occupying the enemy capital (" + capitalOf(other(side)) + "). Reply with JSON: {research:[tech], builds:[{tile,count}], moves:[{from,to,count,support?}]}."  };
+    rules: "Nordhold moves first; in the 7x7 game Emberhold starts with 4 armies to Nordhold's 3 as the second player's compensation. Army costs 5 gold, built at your capital or a town you own. Stacks move 1 tile orthogonally per turn (2 with the Logistics tech; a stack that moves 2 tiles cannot attack). Combat is an assault fought in rounds: attacker rolls combined armies + 1d6 (+1 with the Smithing tech) vs defender armies + 1d6 (+1 defender on hills, +1 with the Fortification tech); higher total wins the round, ties to the defender; the loser loses 1 army plus 1 more per 3 points of margin, the winner loses none; rounds repeat until the defenders hit 0 or the attacker breaks off (an assault from a plan presses on while it outnumbers the defenders, then breaks off); a support stack joins the assault and is spent for the turn; a tile falls only at 0 defenders. Tech tree (flat, no prerequisites, at most one research per turn at any point in your turn before you end it — after moving or building is fine — cost paid at once): smithing 10g (+1 your assault rounds), fortification 10g (+1 your defense rounds), logistics 15g (move 2 tiles), banking 15g (each town you own pays 5 instead of 4). Tech bonuses add to relic bonuses. Treasures: 3-4 plain tiles carry a treasure (2-3 in the 6x5 game), at least 2 spaces from any capital or town, as a field {kind: gold|armies|relic, bonus: attack|defense|null}; moving onto one claims it — gold pays +10 gold, armies adds 3 armies to the claiming stack, and both then clear the field; a relic keeps its field, its owner is the holder, and it gives +2 — an attack relic to assault rolls launched from that tile, a defense relic to rolls defending that tile. Income at end of your turn: capital 5, town 4, other tile 2; with Banking each town you own pays 5 instead of 4. Fog of war (v1.1): towns, treasures and barbarian camps start face-down and capitals, hills and plains are visible; a tile flips and stays revealed when a stack of yours stands on it or moves adjacent to it, and both capitals' neighbours start revealed. The board you are given shows '?' on tiles you have not revealed, and you must not plan on their contents. If the game was created with the fog switch off, the whole field is face-up for both sides and the fog rules above do not apply. Barbarians (v1.1): three hidden camps hold 2 barbarian armies each; after each player's turn every revealed barbarian stack steps 1 tile toward the nearest player stack or town (ties to the lower tile name) and attacks it as the attacker under the assault rules if it lands there; barbarians never enter a capital; a camp whose stack is destroyed becomes an ordinary plain; barbarians that beat a town's militia occupy it and it pays no income until a stack destroys them. An occupied town has 0 militia and does not regrow until the barbarians are destroyed; if militia and barbarians are ever both present, an attacker must clear both groups to take the town. Win by occupying the enemy capital (" + capitalOf(other(side)) + "). Reply with JSON: {research:[tech], builds:[{tile,count}], moves:[{from,to,count,support?}]}."  };
 }
 function applyPlan(side, plan) {
   var applied = 0;
@@ -3985,6 +4099,15 @@ function encodeState() {
     if (t.treasure) slim.treasure[id] = { kind: t.treasure.kind, bonus: t.treasure.bonus };
   });
   slim.arch = S.arch || null;   // 0326: the drawn archetype travels with the game
+  // 0331: the fog switch travels too, and so does the parked snapshot when it is
+  // off -- a share-code game flips consistently on both sides. A code from
+  // before the switch carries neither field and decodes as fog On (below).
+  if (!legacy) {
+    slim.fogOn = S.fogOn !== false;
+    if (S.fogOn === false && S.fogSnap && S.fogSnap.nord && S.fogSnap.ember) {
+      slim.fogSnap = { nord: S.fogSnap.nord.slice(), ember: S.fogSnap.ember.slice() };
+    }
+  }
   var json = JSON.stringify(slim);
   var b64 = btoa(unescape(encodeURIComponent(json))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
   return (legacy ? "PC1." : "PC3.") + b64;
@@ -4048,6 +4171,20 @@ function decodeState(code) {
     fresh.fog = { nord: slim.fog.nord.slice(), ember: slim.fog.ember.slice() };
   } else if (slim.v >= 3) {
     fresh.fog = null;
+  }
+  // 0331: the switch. A code written with fog off says so and carries the parked
+  // snapshot (if any); a code from before the switch carries no flag and decodes
+  // as fog On whenever it carries fog -- today's behaviour. A fogless 6x5 code is
+  // fog-off by construction, because that board has no fog to switch.
+  if (typeof slim.fogOn === "boolean") fresh.fogOn = slim.fogOn && !!fresh.fog;
+  else fresh.fogOn = !!fresh.fog;
+  if (fresh.fogOn) {
+    fresh.fogSnap = null;
+  } else {
+    fresh.fog = null;
+    fresh.fogSnap = (slim.fogSnap && slim.fogSnap.nord && slim.fogSnap.ember)
+      ? { nord: slim.fogSnap.nord.slice(), ember: slim.fogSnap.ember.slice() }
+      : null;
   }
   // 0326: a code written by an Advanced game carries its archetype; codes from
   // before it (and all Normal/Noob games) carry nothing and start undrawn.
@@ -4270,6 +4407,9 @@ function showScreen(name) {
     ui.started = true;
     render();
   }
+  // 0331: the Settings blurb depends on the game in play ("fog is off in this
+  // game"), so it is refreshed each time the screen is opened, not only at boot.
+  if (name === "settings") renderFogControl();
   if (name === "intro" && !splashPlayed) runSplashSequence();
   syncChrome(name);
 }
@@ -4377,6 +4517,12 @@ Array.prototype.forEach.call(document.querySelectorAll(".diffbtn"), function (b)
   b.addEventListener("click", function () { setDifficulty(b.getAttribute("data-diff")); });
 });
 renderDifficulty();
+// 0331: the fog switch. Persisted at once; a mid-game flip applies on the spot
+// (setFog -> applyFogSwitch), a pre-game one is the default new games take.
+Array.prototype.forEach.call(document.querySelectorAll(".fogbtn"), function (b) {
+  b.addEventListener("click", function () { setFog(b.getAttribute("data-fog") === "on"); });
+});
+renderFogControl();
 $("fallDismiss").addEventListener("click", function () {
   clearTimeout(ui.fallTimer);
   $("fallOverlay").classList.add("hidden");

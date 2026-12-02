@@ -2046,8 +2046,11 @@ function placeCamps(tiles, layout) {
 }
 
 // Tiles a side may see. A game with no fog object (v1.0) reveals everything.
+// 0331/0338: a fog-OFF game is the open board for reads as well, whatever the
+// parked sets hold -- the switch's contract is that both sides' sets are
+// irrelevant while fog is off, and the bot reads the same function.
 function isRevealed(side, id) {
-  if (!S || !S.fog || !S.fog[side]) return true;
+  if (!S || S.fogOn === false || !S.fog || !S.fog[side]) return true;
   return S.fog[side].indexOf(id) >= 0;
 }
 function revealFor(side) {
@@ -3719,10 +3722,20 @@ function aiAdvancedTurn(side, foe, forcedArchetype) {
   // shortfall is today's behaviour -- spend, research whatever is affordable in
   // order; there is no multi-turn hoarding.
   function techPriority() {
-    for (var pi = 0; pi < W.research.length; pi++) {
-      if (!hasTech(side, W.research[pi])) return W.research[pi];
+    var order = researchPlan();
+    for (var pi = 0; pi < order.length; pi++) {
+      if (!hasTech(side, order[pi])) return order[pi];
     }
     return null;
+  }
+  // 0338: an archetype's order lists Cartography, which only exists under
+  // capital fog. Filtering the order (rather than only refusing the purchase)
+  // keeps a fog-off turn reading exactly the 0332 order: techPriority is what
+  // the reserve/no-leapfrog logic keys on, so an unresearchable entry sitting
+  // second would otherwise hold the gold for a tech that can never be bought
+  // and starve every later tech after it.
+  function researchPlan() {
+    return W.research.filter(function (t) { return t !== "cartography" || capsFogInPlay(); });
   }
   // Stephen's own opening: a revealed town a stack can reach this turn or next,
   // where the assault wins even after the town grows one more militia, outranks
@@ -3832,9 +3845,10 @@ function aiAdvancedTurn(side, foe, forcedArchetype) {
       if (canResearch(side, prio)) { doResearch(side, prio); return true; }
       return false;
     }
-    for (var ri = 0; ri < W.research.length; ri++) {
+    var order = researchPlan();
+    for (var ri = 0; ri < order.length; ri++) {
       if (S.winner) break;
-      if (canResearch(side, W.research[ri])) { doResearch(side, W.research[ri]); return true; }
+      if (canResearch(side, order[ri])) { doResearch(side, order[ri]); return true; }
     }
     return false;
   }

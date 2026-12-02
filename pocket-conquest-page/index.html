@@ -3404,10 +3404,10 @@ var ADV_LOGISTICS_TWO = true;
 var ARCH_NAMES = { economist: "Economist", explorer: "Explorer", conqueror: "Conqueror", balanced: "Balanced" };
 var ARCH_ORDER = ["economist", "explorer", "conqueror", "balanced"];
 var ARCH = {
-  balanced:  { town: 6,  reveal: 4, treasure: 6, funnel: 10, aggression: 0,  garrison: true,  research: ["banking", "logistics", "smithing", "fortification"] },
-  economist: { town: 11, reveal: 3, treasure: 4, funnel: 7,  aggression: 1,  garrison: true,  research: ["banking", "fortification", "logistics", "smithing"] },
-  explorer:  { town: 6,  reveal: 9, treasure: 9, funnel: 8,  aggression: 0,  garrison: false, research: ["logistics", "banking", "smithing", "fortification"] },
-  conqueror: { town: 4,  reveal: 3, treasure: 5, funnel: 12, aggression: -1, garrison: false, research: ["smithing", "logistics", "banking", "fortification"] }
+  balanced:  { town: 0, reveal: 4, treasure: 0, funnel: 12, aggression: 1, garrison: false, research: ["banking", "logistics", "smithing", "fortification"], buildOrder: "one" },
+  economist: { town: 2, reveal: 4, treasure: 0, funnel: 12, aggression: 1, garrison: true,  research: ["banking", "fortification", "logistics", "smithing"], buildOrder: "one" },
+  explorer:  { town: 0, reveal: 6, treasure: 3, funnel: 12, aggression: 1, garrison: false, research: ["logistics", "banking", "smithing", "fortification"], buildOrder: "one" },
+  conqueror: { town: 0, reveal: 3, treasure: 0, funnel: 14, aggression: 1, garrison: false, research: ["smithing", "logistics", "banking", "fortification"], buildOrder: "one" }
 };
 function drawArchetype() { return ARCH_ORDER[Math.floor(Math.random() * ARCH_ORDER.length)]; }
 // The draw belongs to the game, not the page: it is stored on S (and therefore
@@ -3425,21 +3425,36 @@ function aiAdvancedTurn(side, foe, forcedArchetype) {
   // An army on the board is worth more than a tech in the bank, so the gold
   // goes to the stronghold closest to the front first (towns weighted by the
   // archetype), and research waits for whatever is left.
-  var guard = 0;
-  while (S.gold[side] >= ARMY_COST && guard++ < 20 && !S.winner) {
+  // Build at least one army before any research (the spec's order), but keep
+  // enough in the bank to buy the next tech -- draining every coin into armies
+  // is what left the pre-0326 bot with no Smithing, Logistics or Banking at all.
+  function buildOne() {
     var sites = buildSites(side);
-    if (!sites.length) break;
+    if (!sites.length) return false;
     sites.sort(function (a, b) {
       return buildScore(side, a, foe, W) - buildScore(side, b, foe, W);
     });
-    if (!doBuild(side, sites[0], 1)) break;
+    return doBuild(side, sites[0], 1);
   }
-
-  // ---- phase 1b: one research, in this archetype's order ------------------
-  for (var ri = 0; ri < W.research.length; ri++) {
-    if (S.winner) break;
-    if (canResearch(side, W.research[ri])) { doResearch(side, W.research[ri]); break; }
+  function buildRest() {
+    var n = 0, g = 0;
+    while (S.gold[side] >= ARMY_COST && g++ < 20 && !S.winner) {
+      if (W.reserve > 0 && S.gold[side] - ARMY_COST < W.reserve) break;
+      if (!buildOne()) break;
+      n++;
+    }
+    return n;
   }
+  function researchOne() {
+    for (var ri = 0; ri < W.research.length; ri++) {
+      if (S.winner) break;
+      if (canResearch(side, W.research[ri])) { doResearch(side, W.research[ri]); return true; }
+    }
+    return false;
+  }
+  if (W.buildOrder === "research") { researchOne(); buildRest(); }
+  else if (W.buildOrder === "one") { if (S.gold[side] >= ARMY_COST && !S.winner) buildOne(); researchOne(); buildRest(); }
+  else buildRest();
 
   // ---- phase 2/3: move every stack ---------------------------------------
   var stacks = Object.keys(S.tiles).filter(function (id) {

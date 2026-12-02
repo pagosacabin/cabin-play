@@ -3601,22 +3601,21 @@ function aiAdvancedTurn(side, foe, forcedArchetype) {
   // strike window; a distant or losing town does not fire it.
   function strikeCandidate() {
     var bestId = null, bestReach = 9;
-    var canBuildHere = buildSites(side).length > 0;   // a real site for the on-the-way army
     for (var id in S.tiles) {
       var t = S.tiles[id];
       if (t.terrain !== "town" || t.owner === side) continue;
       if (!isRevealed(side, id)) continue;
-      var need = defenseOf(t) + 1;              // one more turn of militia growth
+      var need = defenseOf(t);                  // what stands there NOW
       if (need < 1) need = 1;
       var reach = 9, force = 0;
       for (var sid in S.tiles) {
         var st = S.tiles[sid];
         if (st.owner !== side) continue;
         var d = manhattan(sid, id);
-        // A stack two tiles out can build ONE army on the way only if the gold is
-        // actually there (ARMY_COST) and the side has a site to build it at; no
-        // speculative strength beyond that.
-        var m = movable(st) + (d === 2 && S.gold[side] >= ARMY_COST && canBuildHere ? 1 : 0);
+        // Force as it stands: no speculative army is counted here. The growth case
+        // is handled where it belongs -- the strike pass attacks only when the
+        // assault actually wins against the militia of that turn.
+        var m = movable(st);
         if (d <= 2 && m > force) force = m;
         if (d < reach) reach = d;
       }

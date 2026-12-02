@@ -666,6 +666,15 @@ class Handler(BaseHTTPRequestHandler):
                     extra += " usage=%s" % json.dumps(usage)
                 log("POST", path, 200, "model", started, extra)
                 return
+        except gs.StoreWriteError as exc:
+            # Fail closed (Copilot 0328 pass 1): the move is not applied and the
+            # caller is told to retry -- never a 200 for a game that exists only
+            # in memory.
+            self.close_connection = True
+            self._send(503, {"error": "the game could not be saved"},
+                       origin, {"Retry-After": "1"}, drain=True)
+            log("POST", path, 503, "store", started, " detail=%s" % str(exc)[:160])
+            return
         except BadRequest as exc:
             # Close and drain: with HTTP/1.1 keep-alive a pipelined request left
             # in the socket would otherwise be parsed as this one's continuation.

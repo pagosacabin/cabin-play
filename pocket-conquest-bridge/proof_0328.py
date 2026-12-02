@@ -121,6 +121,37 @@ try:
           preview.get(live_id) is None and preview.get_capitals(live_id) is None)
     check("A5c the live store never sees the preview game", live.get(prev_id) is None)
 
+    # A7: a write that cannot land must fail closed -- no in-memory success.
+    blocked = os.path.join(tmp, "blocked")
+    os.makedirs(blocked)
+    blocked_path = os.path.join(blocked, "games.json")
+    os.chmod(blocked, 0o500)    # read+execute only: every write inside fails
+    failing = gs.GameStore(state_path=blocked_path)
+    raised = False
+    try:
+        failing.create(position, capitals)
+    except gs.StoreWriteError:
+        raised = True
+    check("A7a a create that cannot be persisted raises", raised)
+    check("A7b and leaves no game in memory", failing.count() == 0, str(failing.count()))
+    ok_dir = os.path.join(tmp, "failput")
+    os.makedirs(ok_dir)
+    ok_path = os.path.join(ok_dir, "games.json")
+    ok_store = gs.GameStore(state_path=ok_path)
+    gid_ok = ok_store.create(position, capitals)
+    os.chmod(ok_dir, 0o500)     # make the next write fail
+    raised = False
+    try:
+        ok_store.put(gid_ok, moved)
+    except gs.StoreWriteError:
+        raised = True
+    check("A7c a put that cannot be persisted raises", raised)
+    check("A7d and leaves the previous position in place",
+          ok_store.get(gid_ok) is position or ok_store.games[gid_ok]["moves"] == 0,
+          "moves=%s" % ok_store.games[gid_ok]["moves"])
+    os.chmod(ok_dir, 0o700)
+    os.chmod(blocked, 0o700)
+
     # A6: a writer killed mid-loop must never leave a torn file behind.
     killer_path = os.path.join(tmp, "killed", "games.json")
     writer = os.path.join(tmp, "writer.py")

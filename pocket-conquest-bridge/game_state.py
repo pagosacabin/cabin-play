@@ -41,6 +41,14 @@ import pocket_conquest as pc
 
 MAX_GAMES = 500
 GAME_TTL_SECONDS = 6 * 60 * 60
+
+
+class StoreWriteError(RuntimeError):
+    """The table could not be written to its state file.
+
+    Raised so the caller fails closed: a mutation that cannot be persisted is
+    rolled back and reported, rather than answered 200 while the game exists only
+    in memory (Copilot review, 0328 pass 1)."""
 MAX_ID_LEN = 32
 MAX_NAME_LEN = 40
 MAX_ARMIES = 999
@@ -519,6 +527,7 @@ class GameStore:
                 os.unlink(tmp)
             except OSError:
                 pass
+            raise StoreWriteError("could not persist the game table: %r" % (exc,))
 
     def _prune_locked(self, now):
         stale = [gid for gid, entry in self.games.items() if now - entry["touched"] > self.ttl]
@@ -531,6 +540,7 @@ class GameStore:
     def create(self, position, capitals=None):
         now = time.time()
         with self.lock:
+            before = dict(self.games)
             self._prune_locked(now)
             gid = secrets.token_hex(8)
             while gid in self.games:
@@ -541,7 +551,11 @@ class GameStore:
                 "touched": now,
                 "moves": 0,
             }
-            self._save_locked()
+            try:
+                self._save_locked()
+            except StoreWriteError:
+                self.games = before
+                raise
             return gid
 
     def adopt(self, gid, position):
@@ -555,11 +569,16 @@ class GameStore:
         if not valid_game_id(gid):
             return False
         with self.lock:
+            before = dict(self.games)
             self._prune_locked(now)
             if gid in self.games:
                 return False
             self.games[gid] = {"position": position, "capitals": None, "touched": now, "moves": 0}
-            self._save_locked()
+            try:
+                self._save_locked()
+            except StoreWriteError:
+                self.games = before
+                raise
             return True
 
     def get_capitals(self, gid):
@@ -590,10 +609,21 @@ class GameStore:
             entry = self.games.get(gid)
             if entry is None:
                 return False
-            entry["position"] = position
-            entry["touched"] = now
-            entry["moves"] += 1
-            self._save_locked()
+            before = self.games.get(gid)
+            self.games[gid] = {
+                "position": position,
+                "capitals": entry.get("capitals"),
+                "touched": now,
+                "moves": int(entry.get("moves") or 0) + 1,
+            }
+            try:
+                self._save_locked()
+            except StoreWriteError:
+                if before is None:
+                    self.games.pop(gid, None)
+                else:
+                    self.games[gid] = before
+                raise
             return True
 
     def count(self):

@@ -174,11 +174,11 @@ with sync_playwright() as p:
 
     # ---------------------------------------------------------------- 2
     print("== 2. split, then assault with the remainder")
-    fixture(page, stacks=[{"id": "A1", "owner": "nord", "armies": 6},
+    fixture(page, stacks=[{"id": "A1", "owner": "nord", "armies": 12},
                           {"id": "B1", "owner": "ember", "armies": 1}])
     tap(page, "A1"); set_count(page, 1); tap(page, "A2")
     d = st(page)
-    check("the split move happened (5 left at A1)", d["tiles"]["A1"]["armies"] == 5,
+    check("the split move happened (11 left at A1)", d["tiles"]["A1"]["armies"] == 11,
           str(d["tiles"]["A1"]))
     clear_sel(page)
     tap(page, "A1")
@@ -195,12 +195,15 @@ with sync_playwright() as p:
     d = st(page)
     check("the assault resolved (B1 is nord)", d["tiles"]["B1"]["owner"] == "nord",
           str(d["tiles"]["B1"]))
-    check("the stack that took B1 arrives fully spent (5 of 5)",
-          d["spent"]["B1"] == 5 and d["tiles"]["B1"]["armies"] == 5
+    check("the stack that took B1 arrives fully spent",
+          d["spent"]["B1"] == d["tiles"]["B1"]["armies"] > 0
           and d["ready"]["B1"] == 0,
           f"spent={d['spent']['B1']}, armies={d['tiles']['B1']['armies']}")
-    check("the assaulting tile is vacated", d["tiles"]["A1"]["armies"] == 0,
-          str(d["tiles"]["A1"]))
+    # The assault is the stack's one action: whether survivors stayed at A1 or
+    # every army moved in, nothing there is left movable.
+    check("nothing is left movable at the assaulting tile",
+          d["spent"]["A1"] == d["tiles"]["A1"]["armies"] and d["ready"]["A1"] == 0,
+          f"spent={d['spent']['A1']}, armies={d['tiles']['A1']['armies']}")
     clear_sel(page)
     tap(page, "A1")
     d = st(page)

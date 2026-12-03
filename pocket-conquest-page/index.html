@@ -2043,6 +2043,29 @@ function newState(layout) {
   return state;
 }
 
+/* 0347 — has anything happened on this board?
+   A start path may hand the player the board already on screen only if it is a
+   real game in progress. The boot board is a complete, untouched deal
+   (ply 1, 10/10 gold, no techs, nothing spent), and adopting it made every
+   MENU "New Game" -> opponent-card start reuse the same capitals for ever.
+   This inspects the state rather than a flag, so it is also right for a board
+   restored from a save or a share code, and it cannot drift when a new action
+   path is added without remembering to set a flag. */
+function boardTouched() {
+  if (!S) return false;
+  if (S.winner) return true;
+  if ((S.ply | 0) > 1) return true;
+  if (S.techs && ((S.techs.nord && S.techs.nord.length) || (S.techs.ember && S.techs.ember.length))) return true;
+  if (S.gold && (S.gold.nord !== 10 || S.gold.ember !== 10)) return true;
+  var tiles = S.tiles || {};
+  for (var id in tiles) {
+    if (!Object.prototype.hasOwnProperty.call(tiles, id)) continue;
+    var t = tiles[id];
+    if ((t.spent | 0) > 0 || (t.immobile | 0) > 0) return true;
+  }
+  return false;
+}
+
 // Three camps on plains at least 3 apart from either capital, so the setup
 // reveal never lands on one and the camps stay hidden until a stack comes near.
 function placeCamps(tiles, layout) {
@@ -4362,7 +4385,8 @@ async function junoStart() {
   if (!base) { setJunoStatus("Paste the Juno game API base URL first.", "err"); return; }
   // 0314: a Juno game started after a finished one used to be created from the
   // finished, fully-revealed state. Start from a fresh board instead.
-  if (S && S.winner) resetGame();
+  // 0347: and an untouched board is not a game to carry into a new one.
+  if (S && (S.winner || !boardTouched())) resetGame();
   setJunoStatus("Creating game on the Juno API…");
   try {
     var res = await fetchWithTimeout(base + "/games", {
@@ -4644,7 +4668,8 @@ async function onlineStart() {
   var base = onlineBase();
   if (!base) { onlineStatus("Paste the bridge address first.", "err"); return; }
   // Like a Juno game: never create the next game out of a finished board.
-  if (S && S.winner) resetGame();
+  // 0347: nor out of an untouched one — only a live game is adopted.
+  if (S && (S.winner || !boardTouched())) resetGame();
   onlineStatus("Creating the game on the bridge…");
   try {
     var res = await fetchWithTimeout(base + "/friends", {
@@ -5198,7 +5223,10 @@ function pickMode(mode) {
   // 0314: the opponent cards are a start-a-game control. Picked after a finished
   // game they used to drop the player onto the finished, fully-revealed board;
   // now they start fresh. A mid-game switch (no winner) keeps the board as-is.
-  if (S && S.winner) resetGame();
+  // 0347: "untouched" counts as no game at all — the boot board (and any board
+  // the player has only looked at) is re-dealt, so MENU New Game -> opponent
+  // card gives a new random spot instead of reusing the same capitals.
+  if (S && (S.winner || !boardTouched())) resetGame();
   var sel = $("modeSel");
   var changed = sel.value !== mode;
   sel.value = mode;

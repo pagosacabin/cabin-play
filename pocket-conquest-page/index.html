@@ -1272,6 +1272,37 @@
         outline: 2px solid var(--gold-ink);
         outline-offset: 1px;
       }
+      /* 0353: the games shelf -- one row per parked game. The text column is
+         min-width:0 so a long opponent label ellipsises instead of widening the
+         page (the 0346 rule: nothing may paint past the viewport). */
+      #screen-games { max-width: 560px; }
+      .shelflist { display: flex; flex-direction: column; gap: 8px; margin: 0 0 14px; }
+      .shelf-row { display: flex; align-items: stretch; gap: 6px; }
+      .shelf-main {
+        flex: 1 1 auto; min-width: 0; text-align: left; padding: 12px 14px;
+        border-radius: 12px; border: 1px solid rgba(200, 164, 90, .55);
+        background: var(--panel); color: var(--ink); font: inherit; cursor: pointer;
+      }
+      .shelf-main:active { transform: translateY(1px); }
+      .shelf-main b {
+        display: block; font-size: 1rem; overflow: hidden;
+        text-overflow: ellipsis; white-space: nowrap;
+      }
+      .shelf-main span {
+        display: block; font-size: .85rem; color: var(--ink-soft); margin-top: 2px;
+        overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      }
+      .shelf-main[aria-current="true"] {
+        border-color: var(--gold-ink);
+        outline: 2px solid var(--gold-ink); outline-offset: 1px;
+      }
+      .shelf-del {
+        flex: 0 0 auto; width: 40px; border-radius: 12px;
+        border: 1px solid rgba(200, 164, 90, .4); background: var(--panel);
+        color: var(--ink-soft); font: inherit; font-size: 1.1rem; cursor: pointer;
+      }
+      .shelf-empty { color: var(--ink-soft); font-size: .95rem; margin: 0 0 14px; }
+      .shelf-turn { color: var(--gold-ink); }
     </style>
   </head>
   <body>
@@ -1310,6 +1341,7 @@
 
             <nav class="splash-menu" aria-label="Title screen">
               <button type="button" class="splash-btn primary" id="introPlayBtn">New Game</button>
+              <button type="button" class="splash-btn hidden" id="introShelfBtn">Your games</button>
               <button type="button" class="splash-btn hidden" id="introContinueBtn">Continue</button>
               <button type="button" class="splash-btn" id="introSettingsBtn">Settings</button>
               <button type="button" class="splash-btn" id="introDocsBtn">How to Play</button>
@@ -1340,7 +1372,7 @@
       <section class="screen hidden" id="screen-play">
         <div class="screenhead">
           <h1>Play</h1>
-          <p class="sub">Pick who commands the Ember Court. Choosing an opponent opens the game &mdash; your current game stays as it is until you start a new one.</p>
+          <p class="sub">Pick who commands the Ember Court. Choosing an opponent resumes that opponent's parked game, or starts one if there is none &mdash; parked games wait for you.</p>
         </div>
         <div class="oppgrid">
           <button class="opp-card" data-mode="computer" aria-pressed="true"><b>vs Computer</b><span>Play immediately.</span></button>
@@ -1385,7 +1417,23 @@
           <div class="statusline" id="junoStatus"></div>
         </div>
 
-        <div class="row backrow"><button class="btn" id="playBackBtn">Back to menu</button></div>
+        <div class="row backrow">
+          <button class="btn" id="playShelfBtn">Your games</button>
+          <button class="btn" id="playBackBtn">Back to menu</button>
+        </div>
+      </section>
+
+      <!-- ================= Your games: the shelf (0353) ================= -->
+      <section class="screen hidden" id="screen-games">
+        <div class="screenhead">
+          <h1>Your games</h1>
+          <p class="sub">Every game you have parked. Tap one to pick it up where you left it.</p>
+        </div>
+        <div class="shelflist" id="shelfList"></div>
+        <div class="row backrow">
+          <button class="btn" id="shelfNewBtn">Start a new game</button>
+          <button class="btn" id="gamesBackBtn">Back to menu</button>
+        </div>
       </section>
 
       <!-- ================= Settings ================= -->
@@ -1771,6 +1819,7 @@
         <h2 class="fall-title" id="fallTitle">THE FALL OF EMBERHOLD</h2>
         <p class="fall-victor" id="fallVictor">Nordhold triumphs</p>
         <button type="button" class="btn fall-dismiss" id="fallDismiss">View the field</button>
+        <button type="button" class="btn fall-dismiss" id="fallShelfBtn">Your games</button>
       </div>
     </div>
 
@@ -2111,6 +2160,9 @@ var ui = {
   // after decode); null in computer/juno/agent games and in legacy saves.
   localSide: null,
   onlineTimer: null,
+  // 0353: the shelf slot the live board belongs to (null until it is first
+  // saved). Resuming a parked game sets it; a new game clears it.
+  activeId: null,
   newGameArmed: false,
   started: false,     // 0303: has the player entered a game on this page load?
   // 0308: the capital-fall moment and the in-page sound.
@@ -3203,12 +3255,16 @@ function saveGame() {
   // game end was resumed as if playable. Persistence ends when the game does; the
   // live board, the fall overlay and "View the field" are untouched (they read S,
   // not the save).
-  if (S.winner) { storageRemove(SAVE_KEY); storageRemove(LOCAL_SIDE_KEY); return false; }
+  if (S.winner) { storageRemove(SAVE_KEY); storageRemove(LOCAL_SIDE_KEY); shelfRetireActive(); return false; }
   var ok;
   try { ok = storageSet(SAVE_KEY, encodeState(S)); } catch (e) { ok = false; }
   // 0352: the pinned view travels beside the save, never inside it (and never
   // inside a share code -- the opponent pins from their own decode).
   saveLocalSide();
+  // 0353: the same save also lands in its shelf slot, so parking a game is not
+  // a separate code path that can drift from the mirror above.
+  shelfStoreCurrent();
+  storageSet(MODE_KEY, ui.mode);
   return ok;
 }
 function hasSavedGame() {
@@ -3237,6 +3293,20 @@ function resumeSavedGame() {
   // loadLocalSide checks the ply and capitals). Absent or stale -> null, and
   // humanSide falls back to the turn as a pre-0352 save did.
   ui.localSide = loadLocalSide(st);
+  // 0353: Continue resumes the shelf slot this save belongs to, so the next
+  // saveGame() updates that row instead of creating a duplicate.
+  ui.activeId = (function () {
+    var rec = shelfRead();
+    var a = shelfFind(rec, rec.activeId);
+    return a && a.state === raw ? a.id : null;
+  })();
+  // 0353: the mode the game was saved in travels in pc-mode-v1. Without it a
+  // reload of a friend game came back labelled as a computer game (and the
+  // Friend card then went looking for a different game).
+  var savedMode = storageGet(MODE_KEY);
+  if (savedMode === "computer" || savedMode === "juno" || savedMode === "agent" || savedMode === "friend") {
+    ui.mode = savedMode;
+  }
   // A finished game resumes on its final position without replaying the fall.
   ui.fallKey = S.winner ? S.winner + "|" + S.ply : null;
   markModePanes();
@@ -4897,6 +4967,10 @@ async function onlineStart() {
     var data = await res.json();
     if (!data || !data.id || !data.tokens || !data.tokens.nord) throw new Error("no game id in the reply");
     if (!data.invite) throw new Error("no invite in the reply");
+    // 0353: a new online game is a new shelf slot -- never an edit of whichever
+    // game happened to be live (that is how one session used to overwrite the
+    // other). The live board's own slot, if any, stays parked.
+    ui.activeId = null;
     ui.online = { base: base, id: data.id, token: data.tokens.nord, side: "nord", ply: data.ply || 1 };
     saveOnlineSession();
     $("onlineLink").value = onlineJoinLink(ui.online, data.invite);
@@ -4928,6 +5002,8 @@ async function onlineJoin(id, invite, base) {
     if (!applyOnlineState(data.state || data)) throw new Error("the bridge sent no usable board");
     var side = data.side === "nord" ? "nord" : "ember";
     ui.mode = "friend";
+    // 0353: a joined game is a new shelf slot of its own.
+    ui.activeId = null;
     ui.online = { base: base, id: id, token: data.token, side: side, ply: (data.ply | 0) || 1 };
     saveOnlineSession();
     ui.sel = null; ui.pendingAttack = null; ui.assault = null; ui.supportPicked = [];
@@ -5050,6 +5126,297 @@ $("onlineCopyBtn").addEventListener("click", function () {
     navigator.clipboard.writeText(el.value).then(done, function () { el.select(); });
   } else { el.select(); try { document.execCommand("copy"); done(); } catch (e) { /* select only */ } }
 });
+
+/* ============ 0353: the games shelf ============
+   Stephen's standard: a game is a tidy package you can put down and pick back
+   up. Every game in progress is a slot in one list (localStorage
+   pc-shelf-v1); the engine still plays one board at a time, so resuming a slot
+   swaps that game's save into S -- slots are save files, not parallel boards.
+   The active game's encoded state is mirrored into pc-save-v1 exactly as
+   before, which keeps Continue, the #/game reload and every pre-0353 path
+   working unchanged. A finished game leaves the shelf (0314: persistence ends
+   when the game does); a parked one stays until the player removes it.
+
+   A slot: { id, kind:"local"|"online", mode, side, diff, label, ply, turn,
+   updated, state (encoded PC3 string), junoGameId, online }. Local saves are
+   self-contained in `state`. An online slot also carries its bridge session;
+   `state` is the last board the bridge gave us, so the shelf row is honest
+   offline and the resume path re-fetches before play. */
+var SHELF_KEY = "pc-shelf-v1";
+var MODE_KEY = "pc-mode-v1";
+var SHELF_MAX = 12;
+
+function shelfEsc(s) {
+  return String(s == null ? "" : s)
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+function shelfRead() {
+  var rec = null;
+  try { rec = JSON.parse(storageGet(SHELF_KEY) || "null"); } catch (e) { rec = null; }
+  if (!rec || typeof rec !== "object") rec = {};
+  if (!Array.isArray(rec.games)) rec.games = [];
+  rec.games = rec.games.filter(function (g) {
+    return g && g.id && (g.state || (g.online && g.online.id));
+  });
+  if (rec.activeId && !rec.games.some(function (g) { return g.id === rec.activeId; })) rec.activeId = null;
+  return rec;
+}
+function shelfWrite(rec) { return storageSet(SHELF_KEY, JSON.stringify(rec)); }
+function shelfFind(rec, id) {
+  if (!id) return null;
+  for (var i = 0; i < rec.games.length; i++) if (rec.games[i].id === id) return rec.games[i];
+  return null;
+}
+function shelfNewId() { return "g" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
+function shelfLabelFor(g) {
+  if (g.label) return g.label;
+  if (g.kind === "online") return "vs Friend \u2014 online";
+  if (g.mode === "computer") return "vs Computer" + (g.diff && DIFF_NAME[g.diff] ? " \u2014 " + DIFF_NAME[g.diff] : "");
+  if (g.mode === "juno") return "vs Juno";
+  if (g.mode === "agent") return "vs Agent";
+  return "vs Friend \u2014 code";
+}
+function shelfWhen(ts) {
+  var t = Number(ts) || 0;
+  if (!t) return "not played yet";
+  var d = Date.now() - t;
+  if (d < 60000) return "just now";
+  if (d < 3600000) return Math.max(1, Math.round(d / 60000)) + " min ago";
+  if (d < 86400000) return Math.round(d / 3600000) + " h ago";
+  if (d < 172800000) return "yesterday";
+  try { return new Date(t).toLocaleDateString(); } catch (e) { return ""; }
+}
+function shelfYourTurn(g) {
+  if (!g.turn) return true;
+  if (g.kind === "online" || g.mode === "friend") return g.turn === (g.side || "nord");
+  return g.turn === "nord";
+}
+function shelfRowHtml(g, activeId) {
+  var who = shelfYourTurn(g) ? "Your turn" : "Waiting";
+  var side = SIDE_NAME[g.side || "nord"] || "Nordhold";
+  var sub = "You play " + side + " \u00b7 ply " + (g.ply | 0) + " \u00b7 " + who + " \u00b7 " + shelfWhen(g.updated);
+  var label = shelfLabelFor(g);
+  return '<div class="shelf-row">' +
+    '<button type="button" class="shelf-main" data-slot="' + shelfEsc(g.id) + '"' +
+      (g.id === activeId ? ' aria-current="true"' : "") + '>' +
+      '<b>' + shelfEsc(label) + '</b><span>' + shelfEsc(sub) + '</span></button>' +
+    '<button type="button" class="shelf-del" data-del="' + shelfEsc(g.id) +
+      '" aria-label="Remove ' + shelfEsc(label) + '">\u00d7</button>' +
+    '</div>';
+}
+function renderShelf() {
+  var rec = shelfRead();
+  var list = $("shelfList");
+  if (list) {
+    list.innerHTML = rec.games.length
+      ? rec.games.map(function (g) { return shelfRowHtml(g, rec.activeId); }).join("")
+      : '<p class="shelf-empty">No parked games yet. Start one from Play and it waits here when you leave it.</p>';
+  }
+  var btn = $("introShelfBtn");
+  if (btn) btn.classList.toggle("hidden", rec.games.length === 0);
+  return rec;
+}
+// The live board -> its slot. Called from saveGame(), so every path that
+// already persisted the game (render, End turn, a fog flip, a bg turn) keeps
+// the shelf current with no second call site to forget.
+function shelfStoreCurrent() {
+  if (!S || !S.tiles || !ui.started) return false;
+  var rec = shelfRead();
+  if (S.winner) { shelfRetireActive(); return false; }
+  // 0353: an untouched fresh board is not a game yet -- otherwise every mode
+  // switch and every New game would mint a ply-1 row nobody played. An online
+  // session is real from the moment the bridge mints it, so it always gets a row.
+  if (!ui.activeId && !ui.online && !boardTouched()) return false;
+  var id = ui.activeId || shelfNewId();
+  var g = shelfFind(rec, id) || { id: id, updated: 0 };
+  g.kind = ui.online ? "online" : "local";
+  g.mode = ui.mode || "computer";
+  g.diff = g.mode === "computer" ? botDifficulty() : null;
+  g.side = (ui.online && ui.online.side) || (g.mode === "friend" ? (ui.localSide || S.turn) : "nord");
+  g.ply = S.ply | 0;
+  g.turn = S.turn;
+  g.junoGameId = ui.junoGameId || null;
+  g.online = ui.online ? {
+    base: ui.online.base, id: ui.online.id, token: ui.online.token,
+    side: ui.online.side, ply: ui.online.ply | 0
+  } : null;
+  g.state = encodeState();
+  g.label = g.kind === "online" && g.online && g.online.label ? g.online.label : null;
+  g.updated = Date.now();
+  ui.activeId = id;
+  rec.activeId = id;
+  rec.games = rec.games.filter(function (x) { return x.id !== id; });
+  rec.games.unshift(g);
+  if (rec.games.length > SHELF_MAX) {
+    var drop = rec.games.slice(SHELF_MAX);
+    rec.games = rec.games.slice(0, SHELF_MAX);
+    if (drop.some(function (x) { return x.id === rec.activeId; })) rec.activeId = rec.games[0].id;
+  }
+  shelfWrite(rec);
+  return true;
+}
+function shelfRetireActive() {
+  var rec = shelfRead();
+  var id = ui.activeId || rec.activeId;
+  if (id) {
+    rec.games = rec.games.filter(function (g) { return g.id !== id; });
+    if (rec.activeId === id) rec.activeId = rec.games.length ? rec.games[0].id : null;
+    shelfWrite(rec);
+  }
+  ui.activeId = null;
+}
+function shelfRemove(id) {
+  var rec = shelfRead();
+  rec.games = rec.games.filter(function (g) { return g.id !== id; });
+  if (rec.activeId === id) rec.activeId = rec.games.length ? rec.games[0].id : null;
+  shelfWrite(rec);
+  if (ui.activeId === id) ui.activeId = null;
+  renderShelf();
+}
+// Move a parked game back into the engine. `state` is decoded exactly like a
+// share code (adopt:true), so a saved fog switch becomes this device's again.
+function shelfResume(id) {
+  var rec = shelfRead(), g = shelfFind(rec, id);
+  if (!g) return false;
+  var st = null;
+  if (g.state) {
+    try { st = decodeState(g.state, { adopt: true }); } catch (e) { st = null; }
+  }
+  if (!st && !(g.kind === "online" && g.online)) { shelfRemove(id); return false; }
+  var noBoard = !st;
+  // An online slot with no saved board (a pre-0353 session adopted into the
+  // shelf) has nothing to put in S yet; a placeholder keeps the screen
+  // renderable for the one round-trip, and the fetch replaces it wholesale.
+  if (noBoard) S = newState();
+  stopOnlinePolling();
+  if (ui.junoPollTimer) { clearInterval(ui.junoPollTimer); ui.junoPollTimer = null; }
+  if (ui.fallTimer) { clearTimeout(ui.fallTimer); ui.fallTimer = null; }
+  ui.fallKey = null;
+  if ($("fallOverlay")) $("fallOverlay").classList.add("hidden");
+  if (st) S = st;
+  ui.mode = g.mode || "computer";
+  ui.online = (g.kind === "online" && g.online)
+    ? { base: g.online.base, id: g.online.id, token: g.online.token, side: g.online.side, ply: g.online.ply | 0 }
+    : null;
+  ui.localSide = (ui.mode === "friend" && (g.side === "nord" || g.side === "ember")) ? g.side : null;
+  ui.junoGameId = g.junoGameId || null;
+  ui.activeId = g.id;
+  rec.activeId = g.id;
+  shelfWrite(rec);
+  ui.sel = null; ui.pendingAttack = null; ui.assault = null; ui.supportPicked = [];
+  ui.busy = false; ui.locked = false; ui.started = true;
+  ui.fallKey = (S && S.winner) ? S.winner + "|" + S.ply : null;
+  var sel = $("modeSel"); if (sel) sel.value = ui.mode;
+  markModePanes();
+  if (ui.online) {
+    ui.locked = !!S && S.turn !== ui.online.side;
+    saveOnlineSession();
+    onlineStatus("Online game " + ui.online.id + ". You play " + SIDE_NAME[ui.online.side] + ".", "ok");
+    nav("game");
+    // 0353: re-fetch straight away, not only when the opponent's ply advances
+    // -- the board on screen must be the friend game's, never a leftover local
+    // one (the hazard this task exists to remove).
+    onlineRefreshNow(noBoard);
+    startOnlinePolling();
+    return true;
+  }
+  onlineStatus("");
+  if (ui.mode === "friend" && !ui.localSide) ui.localSide = loadLocalSide(S);
+  nav("game");
+  if (!S && !ui.online) return false;
+  if ((ui.mode === "computer" || ui.mode === "agent") && S.turn === "ember" && !S.winner) {
+    if (ui.mode === "computer") runComputerTurn(); else runAgentTurn();
+  }
+  return true;
+}
+// 0353: the immediate online re-fetch a resume does. Deliberately ignores the
+// ply comparison the 5 s poll uses: on a resume we adopt whatever the bridge
+// holds, including the same ply, because the local copy may be a stale board.
+async function onlineRefreshNow(force) {
+  var s = ui.online;
+  if (!s) return false;
+  try {
+    var res = await fetchWithTimeout(s.base + "/friends/" + encodeURIComponent(s.id), { method: "GET" }, 12000);
+    if (!res.ok) {
+      onlineStatus("Showing the last known board \u2014 the bridge answered HTTP " + res.status + ".", "err");
+      return false;
+    }
+    var data = await res.json();
+    if (!data) return false;
+    // `force` is for a slot with no saved board (a pre-0353 session adopted into
+    // the shelf): there is nothing to "adopt into", so the bridge's board is
+    // built fresh rather than merged onto a placeholder.
+    var ok = force ? applyOnlineState(data.state || data) : adoptOnline(data.state || data);
+    if (!ok) return false;
+    if (data.ply) s.ply = data.ply;
+    saveOnlineSession();
+    ui.locked = S.turn !== s.side;
+    ui.activeId = ui.activeId || null;
+    shelfStoreCurrent();
+    render();
+    onlineStatus("Online game " + s.id + " \u2014 you play " + SIDE_NAME[s.side] + ".", "ok");
+    return true;
+  } catch (e) {
+    onlineStatus("Showing the last known board \u2014 couldn't reach the bridge.", "err");
+    return false;
+  }
+}
+// Turn badges on parked online games go stale while they sit. Refresh them when
+// the shelf is opened, capped and fire-and-forget: no background polling storm,
+// and a bridge that is down just leaves its last known badge in place.
+function shelfRefreshOnline() {
+  var rec = shelfRead();
+  var parked = rec.games.filter(function (g) { return g.kind === "online" && g.online; }).slice(0, 4);
+  parked.forEach(function (g) {
+    var url = g.online.base + "/friends/" + encodeURIComponent(g.online.id);
+    fetchWithTimeout(url, { method: "GET" }, 8000).then(function (res) {
+      return res.ok ? res.json() : null;
+    }).then(function (data) {
+      if (!data) return;
+      var r2 = shelfRead(), g2 = shelfFind(r2, g.id);
+      if (!g2 || !g2.online) return;
+      var changed = false;
+      if (data.ply && (data.ply | 0) !== (g2.ply | 0)) { g2.ply = data.ply | 0; g2.online.ply = data.ply | 0; changed = true; }
+      var turn = (data.state && data.state.turn) || data.side_to_move;
+      if ((turn === "nord" || turn === "ember") && turn !== g2.turn) { g2.turn = turn; changed = true; }
+      if (changed) { shelfWrite(r2); renderShelf(); }
+    }).catch(function () { /* keep the last known badge */ });
+  });
+}
+// First load after 0353: the one save and the one online session today become
+// shelf entries. Nothing in progress is lost; a legacy save's mode was never
+// recorded, so it is labelled honestly as a saved game.
+function shelfMigrate() {
+  var rec = shelfRead();
+  if (rec.games.length) return false;
+  var made = false;
+  var raw = storageGet(SAVE_KEY);
+  var st = null;
+  if (raw) { try { st = decodeState(raw); } catch (e) { st = null; } }
+  if (st && st.tiles && !st.winner) {
+    rec.games.push({
+      id: shelfNewId(), kind: "local", mode: storageGet(MODE_KEY) || "computer",
+      side: "nord", diff: botDifficulty(), ply: st.ply | 0, turn: st.turn,
+      updated: Date.now(), state: raw, junoGameId: null, online: null,
+      label: storageGet(MODE_KEY) ? null : "Saved game"
+    });
+    made = true;
+  }
+  var onl = loadOnlineSession();
+  if (onl) {
+    rec.games.push({
+      id: shelfNewId(), kind: "online", mode: "friend", side: onl.side,
+      ply: (onl.ply | 0) || 1, turn: (st && st.tiles) ? st.turn : onl.side,
+      updated: Date.now() + 1, state: (st && st.tiles && !st.winner) ? raw : null,
+      junoGameId: null,
+      online: { base: onl.base, id: onl.id, token: onl.token, side: onl.side, ply: (onl.ply | 0) || 1 }
+    });
+    made = true;
+  }
+  if (made) shelfWrite(rec);
+  return made;
+}
 
 /* ============ Friend mode: share codes ============ */
 function encodeState() {
@@ -5245,6 +5612,9 @@ function resetGame() {
   // 0352: a new game has no pinned friend side yet.
   ui.localSide = null;
   storageRemove(LOCAL_SIDE_KEY);
+  // 0353: a new game starts a NEW slot; the parked games (and their rows) stay
+  // exactly as they are. saveGame() mints the id on the first render.
+  ui.activeId = null;
   logLine("note", "New game. Nordhold starts with 3 armies, the Ember Court with 4, and 10 gold each. Nordhold moves first; Emberhold's extra army is the second player's compensation.");
   $("friendOut").value = "";
   $("friendStatus").textContent = "";
@@ -5262,36 +5632,48 @@ $("newGameBtn").addEventListener("click", function () {
   ui.newGameArmed = false; $("newGameHint").textContent = "";
   resetGame();
 });
-$("modeSel").addEventListener("change", function () {
-  ui.mode = this.value;
-  document.querySelectorAll(".modepane").forEach(function (p) { p.classList.add("hidden"); });
-  $("mode-" + ui.mode).classList.remove("hidden");
+/* 0353: entering an opponent. The live game is saved to its slot first; then
+   that opponent's most recent parked game is resumed, or a fresh one is dealt.
+   It NEVER reuses the live board for a different opponent -- that is how a
+   friend game's position used to be handed to the computer, and how one save
+   slot overwrote the parked game. A finished or untouched board is not "live"
+   and is simply replaced. */
+function enterMode(mode) {
+  mode = mode || "computer";
+  if (S && S.tiles && ui.started && !S.winner) saveGame();
   if (ui.assault) { finishAssault(ui.assault, false); ui.assault = null; }
-  ui.locked = false; ui.pendingAttack = null;
-  if (ui.mode === "friend") {
-    if (ui.online) {
-      // 0340: back in an online game -- resume polling and the turn lock.
-      startOnlinePolling();
-      ui.locked = S.turn !== ui.online.side;
-      onlineStatus("Online game " + ui.online.id + ". You play " + SIDE_NAME[ui.online.side] + ".", "ok");
-    } else {
-      stopOnlinePolling();
-      // 0352: pin the rendered view to the local side for code play. Only a
-      // game that has not been played yet can be pinned from the state alone
-      // (the side to move on ply 1 IS the creator's side -- there is no side
-      // choice). A game already in progress with no pinned side is a save from
-      // before 0352: it keeps the old turn-following view until the next code
-      // load pins it, rather than guessing a side and hiding the wrong fog.
-      if (!ui.localSide && S.ply <= 1) setLocalSide(S.turn);
-      logLine("note", "Friend mode: whoever's turn it is plays on this phone, then sends the code on. Each player uses their own device.");
-    }
+  ui.sel = null; ui.pendingAttack = null; ui.supportPicked = []; ui.busy = false;
+  var rec = shelfRead();
+  // Same opponent, same game: stay in it (a re-tap must not shuffle the board,
+  // and a game resumed from its own save is already "this opponent's game").
+  if (ui.mode === mode && S && S.tiles && !S.winner && ui.started && (ui.online || boardTouched())) {
+    ui.locked = ui.online ? S.turn !== ui.online.side : false;
+    if (ui.online) startOnlinePolling(); else stopOnlinePolling();
+    render();
+    return;
+  }
+  var target = mode === "friend"
+    ? (rec.games.filter(function (g) { return g.kind === "online"; })[0] || null)
+    : (rec.games.filter(function (g) { return g.kind === "local" && g.mode === mode; })[0] || null);
+  if (target && shelfResume(target.id)) return;
+  // Nothing parked for this opponent: deal a new game in this mode.
+  resetGame();
+  ui.mode = mode;
+  var sel = $("modeSel");
+  if (sel) sel.value = mode;
+  markModePanes();
+  if (mode === "friend") {
+    stopOnlinePolling();
+    if (!ui.localSide && S.ply <= 1) setLocalSide(S.turn);
+    logLine("note", "Friend mode: whoever's turn it is plays on this phone, then sends the code on. Each player uses their own device.");
   } else { stopOnlinePolling(); }
   render();
   // If it's Ember's turn and a machine opponent was just picked, let it play.
-  if ((ui.mode === "computer" || ui.mode === "agent") && S.turn === "ember" && !S.winner) {
-    if (ui.mode === "computer") runComputerTurn(); else runAgentTurn();
+  if ((mode === "computer" || mode === "agent") && S.turn === "ember" && !S.winner) {
+    if (mode === "computer") runComputerTurn(); else runAgentTurn();
   }
-});
+}
+$("modeSel").addEventListener("change", function () { enterMode(this.value); });
 $("junoStartBtn").addEventListener("click", junoStart);
 $("junoFallbackBtn").addEventListener("click", function () {
   if (ui.junoPollTimer) { clearInterval(ui.junoPollTimer); ui.junoPollTimer = null; }
@@ -5342,7 +5724,7 @@ $("friendCopyBtn").addEventListener("click", function () {
 /* 0315: the flat #/menu screen is retired. The MENU is the title screen
    (#/intro); "#/menu" stays a working link that lands there, so old URLs and
    any in-page reference keep resolving. */
-var ROUTES = ["intro", "play", "settings", "docs", "game"];
+var ROUTES = ["intro", "play", "games", "settings", "docs", "game"];
 var LEGACY_ROUTE = { menu: "intro" };
 function routeOf() {
   var h = (location.hash || "").replace(/^#\/?/, "").split("?")[0];
@@ -5363,6 +5745,9 @@ function syncChrome(name) {
   // promise to resume it is withdrawn).
   var started = (!!ui.started && !(S && S.winner)) || hasSavedGame();
   $("introContinueBtn").classList.toggle("hidden", !started);
+  // 0353: the shelf button only exists when there is a shelf to open.
+  var shelfBtn = $("introShelfBtn");
+  if (shelfBtn) shelfBtn.classList.toggle("hidden", shelfRead().games.length === 0);
   var cards = document.querySelectorAll(".opp-card");
   for (var i = 0; i < cards.length; i++) {
     cards[i].setAttribute("aria-pressed", cards[i].getAttribute("data-mode") === ui.mode ? "true" : "false");
@@ -5443,6 +5828,10 @@ function showScreen(name) {
   // 0331: the Settings blurb depends on the game in play ("fog is off in this
   // game"), so it is refreshed each time the screen is opened, not only at boot.
   if (name === "settings") renderFogControl();
+  // 0353: the shelf is rebuilt on every arrival, and open online games get a
+  // light turn-badge refresh (capped, fire-and-forget).
+  if (name === "games") { renderShelf(); shelfRefreshOnline(); }
+  if (name === "intro") renderShelf();
   if (name === "intro" && !splashPlayed) runSplashSequence();
   syncChrome(name);
 }
@@ -5452,34 +5841,22 @@ function nav(name) {
   else location.hash = target;
 }
 function pickMode(mode) {
-  // 0314: the opponent cards are a start-a-game control. Picked after a finished
-  // game they used to drop the player onto the finished, fully-revealed board;
-  // now they start fresh. A mid-game switch (no winner) keeps the board as-is.
-  // 0347: "untouched" counts as no game at all — the boot board (and any board
-  // the player has only looked at) is re-dealt, so MENU New Game -> opponent
-  // card gives a new random spot instead of reusing the same capitals.
-  if (S && (S.winner || !boardTouched())) resetGame();
-  var sel = $("modeSel");
-  var changed = sel.value !== mode;
-  sel.value = mode;
-  if (changed) {
-    sel.dispatchEvent(new Event("change"));
-  } else {
-    ui.mode = mode;
-    // 0352: re-picking the same card skips the change handler; pin the friend
-    // view here too, so the very first friend game is pinned either way.
-    if (ui.mode === "friend" && !ui.online && !ui.localSide && S.ply <= 1) setLocalSide(S.turn);
-    markModePanes();
-    render();
-  }
+  // 0353: an opponent card enters that opponent's game -- the shelf's parked
+  // one if there is one, a fresh deal otherwise. enterMode() saves the live
+  // game first, so no parked game is ever handed to another opponent or
+  // overwritten.
   ui.started = true;
+  var sel = $("modeSel");
+  if (sel) sel.value = mode;
+  enterMode(mode);
   nav("game");
 }
 (function bindScreens() {
   var pairs = [
-    ["introPlayBtn", "play"], ["introSettingsBtn", "settings"], ["introDocsBtn", "docs"],
+    ["introPlayBtn", "play"], ["introShelfBtn", "games"], ["introSettingsBtn", "settings"], ["introDocsBtn", "docs"],
     /* 0315: every back/home control lands on the menu (the title screen). */
-    ["playBackBtn", "intro"], ["settingsBackBtn", "intro"], ["docsBackBtn", "intro"],
+    ["playBackBtn", "intro"], ["playShelfBtn", "games"], ["gamesBackBtn", "intro"], ["shelfNewBtn", "play"],
+    ["settingsBackBtn", "intro"], ["docsBackBtn", "intro"],
     ["gameMenuBtn", "intro"]
   ];
   for (var i = 0; i < pairs.length; i++) {
@@ -5488,6 +5865,23 @@ function pickMode(mode) {
       if (el) el.addEventListener("click", function () { nav(dest); });
     })(pairs[i][0], pairs[i][1]);
   }
+  // 0353: one delegated handler for the shelf rows (resume) and their remove
+  // buttons -- rows are re-rendered, so per-row listeners would leak.
+  var shelfList = $("shelfList");
+  if (shelfList) shelfList.addEventListener("click", function (ev) {
+    var t = ev.target;
+    var del = t && t.closest ? t.closest("[data-del]") : null;
+    if (del) { ev.preventDefault(); shelfRemove(del.getAttribute("data-del")); return; }
+    var main = t && t.closest ? t.closest("[data-slot]") : null;
+    if (main) { ev.preventDefault(); shelfResume(main.getAttribute("data-slot")); }
+  });
+  // Finishing a game now leads somewhere useful: the shelf of everything else.
+  if ($("fallShelfBtn")) $("fallShelfBtn").addEventListener("click", function () {
+    if (ui.fallTimer) { clearTimeout(ui.fallTimer); ui.fallTimer = null; }
+    $("fallOverlay").classList.add("hidden");
+    ui.fallKey = null;
+    nav("games");
+  });
   // Continue resumes the saved game; when there is none it is not shown at all
   // (syncChrome), so there is never a dead control on the title screen.
   $("introContinueBtn").addEventListener("click", function () {
@@ -5627,6 +6021,10 @@ function applyJunoBaseDefault() {
 
 applyJunoBaseDefault();
 applyProductVersion();
+// 0353: adopt a pre-shelf save/session into the shelf before the first screen
+// decides whether to offer Continue or Your games.
+shelfMigrate();
+renderShelf();
 bootScreens();
 </script>
 </body>

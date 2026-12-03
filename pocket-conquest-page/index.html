@@ -467,6 +467,13 @@
       .techbar .techbtn .cost { margin-left: 6px; color: var(--gold-ink); font-weight: 700; }
       .techbar .techbtn .short { color: var(--danger-ink); font-weight: 600; font-size: .72rem; }
       .techbar .tresearch .why { font-style: italic; }
+      /* 0354: the armed research confirmation -- question + Research + Cancel. */
+      .techbar .tresearch .tconfirm {
+        display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap;
+        border: 1px solid var(--gold); border-radius: 9px; padding: 4px 8px;
+        background: var(--panel-2);
+      }
+      .techbar .tresearch .tconfirm .btn { padding: 3px 10px; font-size: .8rem; }
 
       details.rules { margin-top: 10px; }
       details.rules summary { cursor: pointer; font-family: "Marcellus", Georgia, serif; font-size: 1.05rem; padding: 6px 0; }
@@ -1534,6 +1541,7 @@
               <li>Do any of these, in any order: research (at most one tech per turn), build at your capital or an owned town, move stacks and fight assaults.</li>
               <li>End your turn: collect income, then revealed barbarians move, then the other side begins.</li>
             </ol>
+            <p>Moves and builds can be taken back with Undo. Attacks and research are final.</p>
             <h3>Income and building</h3>
             <ul>
               <li>Income at the end of your turn: capital 5, each town you own 4, every other tile you own 2 &mdash; including tiles you have left empty.</li>
@@ -1792,6 +1800,7 @@
         <div class="panel" id="turnPanel">
           <div class="row">
             <button class="btn primary big" id="endTurnBtn">End turn</button>
+            <button class="btn big" id="undoBtn" type="button" disabled>Undo</button>
           </div>
           <div class="row">
             <button class="btn" id="newGameBtn">New game</button>
@@ -2170,7 +2179,12 @@ var ui = {
   fallTimer: null,
   audioUnlocked: false, // set by the first real user gesture; no sound before it
   muted: false,         // persisted in localStorage
-  soundLog: []          // cues that actually played, for the proof harness
+  soundLog: [],         // cues that actually played, for the proof harness
+  // 0354: Undo is UI-layer state. The stack holds PC3 snapshots of the state
+  // BEFORE each undoable action (move/build), capped at 50; researchConfirm is
+  // the tech a tap has armed and not yet committed. The engine never reads either.
+  undoStack: [],
+  researchConfirm: null
 };
 
 function newState(layout) {
@@ -3267,6 +3281,62 @@ function saveGame() {
   storageSet(MODE_KEY, ui.mode);
   return ok;
 }
+
+/* ============ 0354: Undo (UI layer only) ============
+   Each undoable action (a move -- split, merge or pincer-free -- and a build)
+   pushes a PC3 snapshot of the state BEFORE it ran. The share-code format does
+   not carry `immobile` (armies built this turn) or the war log, so both travel
+   beside the string: restoring a move must not hand a just-built army a second
+   move, and the log must not lose the history the player just read. Attacks and
+   research are COMMITTED -- committing one empties the stack -- so Undo can
+   never reach back past them, and every state adoption (load, online adopt,
+   shelf resume, new game, mode switch, end of turn) empties it too. */
+var UNDO_MAX = 50;
+function undoReset() {
+  ui.undoStack = [];
+  ui.researchConfirm = null;
+}
+function undoSnapshot() {
+  if (!S || !S.tiles || S.winner) return false;
+  var snap;
+  try { snap = encodeState(); } catch (e) { return false; }
+  var imm = {};
+  Object.keys(S.tiles).forEach(function (id) {
+    if ((S.tiles[id].immobile | 0) > 0) imm[id] = S.tiles[id].immobile;
+  });
+  ui.undoStack.push({
+    state: snap,
+    imm: imm,
+    log: S.log ? S.log.slice() : [],
+    moveCount: ui.moveCount | 0 || 1
+  });
+  if (ui.undoStack.length > UNDO_MAX) ui.undoStack.shift();
+  ui.researchConfirm = null;
+  return true;
+}
+// Enabled only in the human's own turn, with something to take back, and never
+// while the board is busy, locked, staging an assault, or an assault is running.
+function undoAvailable() {
+  return !!(S && S.tiles && !S.winner && ui.undoStack.length &&
+    !ui.busy && !ui.locked && !ui.assault && !ui.pendingAttack && isHumanTurn());
+}
+function doUndo() {
+  if (!undoAvailable()) return false;
+  var snap = ui.undoStack.pop();
+  var st;
+  try { st = decodeState(snap.state, { adopt: false }); } catch (e) { return false; }
+  for (var id in snap.imm) {
+    if (st.tiles[id]) st.tiles[id].immobile = snap.imm[id];
+  }
+  if (snap.log && snap.log.length) st.log = snap.log;
+  S = st;
+  ui.sel = null; ui.pendingAttack = null; ui.assault = null; ui.supportPicked = [];
+  ui.moveCount = Math.max(1, snap.moveCount);
+  ui.researchConfirm = null;
+  render(); // render() -> saveGame(): the undone board is what a reload shows
+  return true;
+}
+
 function hasSavedGame() {
   // 0314: a save carrying a winner counts as NO save everywhere it is consulted
   // (Continue, Resume, the #/game reload). This is the "treat-as-no-save"
@@ -3286,6 +3356,7 @@ function resumeSavedGame() {
   try { st = decodeState(raw, { adopt: true }); } catch (e) { return false; }
   if (st.winner) { storageRemove(SAVE_KEY); return false; }
   S = st;
+  undoReset(); // 0354: a loaded game starts with nothing to take back
   ui.sel = null; ui.pendingAttack = null; ui.assault = null; ui.supportPicked = [];
   ui.busy = false; ui.locked = false; ui.junoGameId = null;
   ui.started = true;
@@ -3431,6 +3502,13 @@ function render() {
     ui.busy ? "Opponent is playing…" :
     ui.locked ? "Waiting…" :
     "End turn — " + SIDE_NAME[S.turn];
+  var ub = $("undoBtn");
+  if (ub) {
+    ub.disabled = !undoAvailable();
+    ub.title = ui.undoStack.length
+      ? "Take back the last move or build (" + ui.undoStack.length + " to take back)"
+      : "Nothing to undo";
+  }
   saveGame();
 }
 
@@ -3517,9 +3595,23 @@ function renderTech() {
     // 0335: the map's effect text sits beside the card, not in a tooltip only.
     var capLine = (open.indexOf("cartography") >= 0)
       ? '<span class="why">Cartography \u2014 reveal the foe capital and all fixed terrain.</span>' : "";
+    // 0354: a tap ARMS a confirmation; it never researches on its own. The
+    // question, the Research button and Cancel sit beside the tech buttons, so a
+    // tap on a different tech re-arms for that tech. Research is committed: the
+    // stack is emptied the moment doResearch actually runs.
+    var confirmHtml = "";
+    if (ui.researchConfirm && open.indexOf(ui.researchConfirm) >= 0) {
+      var ct = TECHS[ui.researchConfirm];
+      confirmHtml = '<span class="tconfirm" id="researchConfirm">' +
+        '<span class="why">Research ' + ct.name + ' for ' + ct.cost +
+        ' gold? Research can\u2019t be undone.</span>' +
+        '<button type="button" class="btn" id="researchGo" data-tech="' + ui.researchConfirm + '">Research ' +
+        ct.name + ' \u2212' + ct.cost + 'g</button>' +
+        '<button type="button" class="btn" id="researchCancel">Cancel</button></span>';
+    }
     html += '<div class="tresearch"><span class="tlabel"><span class="tmark" aria-hidden="true">\u2726</span>Research ' +
       SIDE_NAME[side] + '</span>' +
-      (btns || '<span class="why">all ' + offered.length + ' techs researched</span>') + capLine +
+      (btns || '<span class="why">all ' + offered.length + ' techs researched</span>') + capLine + confirmHtml +
       (why ? '<span class="why">' + why + '</span>'
         : (open.length ? '<span class="why">any time in your turn</span>' : '')) + '</div>';
   }
@@ -3527,11 +3619,27 @@ function renderTech() {
   Array.prototype.forEach.call(el.querySelectorAll("button.techbtn"), function (b) {
     b.addEventListener("click", function () {
       if (ui.busy || ui.locked || !isHumanTurn() || ui.assault) return;
-      if (doResearch(side, b.getAttribute("data-tech"))) {
-        ui.sel = null;
-        render();
-      }
+      // 0354: arming is all a tech tap does now; the confirm executes it.
+      ui.researchConfirm = b.getAttribute("data-tech");
+      render();
     });
+  });
+  var goBtn = $("researchGo");
+  if (goBtn) goBtn.addEventListener("click", function () {
+    var tech = ui.researchConfirm;
+    if (!tech) return;
+    if (ui.busy || ui.locked || !isHumanTurn() || ui.assault) return;
+    ui.researchConfirm = null;
+    if (doResearch(side, tech)) {
+      undoReset(); // research is final: nothing before it can be taken back
+      ui.sel = null;
+    }
+    render();
+  });
+  var cancelBtn = $("researchCancel");
+  if (cancelBtn) cancelBtn.addEventListener("click", function () {
+    ui.researchConfirm = null;
+    render();
   });
 }
 
@@ -3666,9 +3774,17 @@ function renderSel() {
   if (minus) minus.addEventListener("click", function () { ui.moveCount = Math.max(1, ui.moveCount - 1); render(); });
   if (plus) plus.addEventListener("click", function () { ui.moveCount = Math.min(movable(t), ui.moveCount + 1); render(); });
   var bb = $("buildBtn");
-  if (bb) bb.addEventListener("click", function () { doBuild(side, ui.sel, 1); render(); });
+  if (bb) bb.addEventListener("click", function () {
+    undoSnapshot(); // 0354: a build is undoable
+    if (!doBuild(side, ui.sel, 1)) ui.undoStack.pop();
+    render();
+  });
   var bm = $("buildMaxBtn");
-  if (bm) bm.addEventListener("click", function () { doBuild(side, ui.sel, 99); render(); });
+  if (bm) bm.addEventListener("click", function () {
+    undoSnapshot(); // 0354: a build is undoable
+    if (!doBuild(side, ui.sel, 99)) ui.undoStack.pop();
+    render();
+  });
 }
 
 function strongholdChips(side) {
@@ -3750,6 +3866,7 @@ function renderAttack() {
   $("attackGo").addEventListener("click", function () {
     var sups = ui.supportPicked.slice();
     ui.pendingAttack = null;
+    undoReset(); // 0354: an assault is committed -- Undo cannot reach past it
     beginAssault(a.from, a.to, a.count, sups);
   });
   $("attackCancel").addEventListener("click", function () { ui.pendingAttack = null; render(); });
@@ -3868,7 +3985,9 @@ function onTileTap(id) {
       return;
     }
     var fromId = ui.sel;
-    doMove(S.turn, fromId, id, count, null);
+    // 0354: snapshot BEFORE the move; a refused move discards its snapshot.
+    undoSnapshot();
+    if (!doMove(S.turn, fromId, id, count, null)) ui.undoStack.pop();
     ui.sel = S.tiles[id].owner === S.turn ? id : fromId;
     if (S.tiles[ui.sel] && movable(S.tiles[ui.sel]) === 0) {
       // Keep selection on the source if it still has ready armies, else the destination.
@@ -4946,6 +5065,7 @@ function applyOnlineState(remote) {
 }
 function adoptOnline(remote) {
   if (!remote || !remote.tiles) return false;
+  undoReset(); // 0354: adopting the bridge's board is a state adoption
   var same = !!S && !!S.tiles &&
     Object.keys(remote.tiles).length === Object.keys(S.tiles).length &&
     Object.keys(remote.tiles).every(function (id) { return !!S.tiles[id]; });
@@ -5304,6 +5424,7 @@ function shelfResume(id) {
   ui.activeId = g.id;
   rec.activeId = g.id;
   shelfWrite(rec);
+  undoReset(); // 0354: a resumed game starts with nothing to take back
   ui.sel = null; ui.pendingAttack = null; ui.assault = null; ui.supportPicked = [];
   ui.busy = false; ui.locked = false; ui.started = true;
   ui.fallKey = (S && S.winner) ? S.winner + "|" + S.ply : null;
@@ -5570,6 +5691,7 @@ async function onEndTurn() {
   if (!isHumanTurn()) return;
   if (ui.assault) return; // press on or break off first
   ui.pendingAttack = null;
+  undoReset(); // 0354: the stack never crosses a turn boundary
   var mode = ui.mode;
   endPly(); // income for the side that just played; turn flips
   if (S.winner) { render(); return; }
@@ -5608,6 +5730,7 @@ function resetGame() {
   var fallEl = $("fallOverlay");
   if (fallEl) fallEl.classList.add("hidden");
   S = newState();
+  undoReset(); // 0354: a new game has no history from the old one
   ui.sel = null; ui.pendingAttack = null; ui.assault = null; ui.supportPicked = []; ui.busy = false; ui.locked = false; ui.junoGameId = null;
   // 0352: a new game has no pinned friend side yet.
   ui.localSide = null;
@@ -5622,6 +5745,7 @@ function resetGame() {
   render();
 }
 $("endTurnBtn").addEventListener("click", onEndTurn);
+$("undoBtn").addEventListener("click", function () { doUndo(); });
 $("newGameBtn").addEventListener("click", function () {
   if (!ui.newGameArmed) {
     ui.newGameArmed = true;
@@ -5640,6 +5764,7 @@ $("newGameBtn").addEventListener("click", function () {
    and is simply replaced. */
 function enterMode(mode) {
   mode = mode || "computer";
+  undoReset(); // 0354: a mode switch never carries history across
   if (S && S.tiles && ui.started && !S.winner) saveGame();
   if (ui.assault) { finishAssault(ui.assault, false); ui.assault = null; }
   ui.sel = null; ui.pendingAttack = null; ui.supportPicked = []; ui.busy = false;
@@ -5690,6 +5815,7 @@ $("friendLoadBtn").addEventListener("click", function () {
   if (!code.trim()) { $("friendStatus").textContent = "Paste a code first."; $("friendStatus").className = "statusline err"; return; }
   try {
     S = decodeState(code, { adopt: true });
+    undoReset(); // 0354: a code load is a state adoption
     ui.sel = null; ui.pendingAttack = null; ui.assault = null; ui.locked = false; ui.busy = false;
     // 0352: the side to move after a load IS this device's side -- pin the view
     // to it, so the board never renders the opponent's fog from here on.
@@ -5931,6 +6057,7 @@ function bootScreens() {
   if (code) {
     try {
       S = decodeState(code, { adopt: true });
+      undoReset(); // 0354: a share link is a state adoption
       ui.mode = "friend";
       // 0352: a share link is a code load -- the side to move here is this
       // device's side, and the view pins to it.

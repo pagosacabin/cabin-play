@@ -64,7 +64,8 @@ other tile you own 2 (a plain or a hill you have claimed).
 An assault is fought in rounds. Each round:
 
 - attacker total = attacking armies + 1d6 (+2 with an attack relic held on the
-  attacking tile) (+1 with Smithing)
+  attacking tile) (+1 with Smithing) (+2 with Siege when the target is a town or
+  a capital)
 - defender total = defending armies + 1d6 (+1 on a hill) (+2 with a defense
   relic on the defended tile) (+1 with Fortification)
 
@@ -101,7 +102,7 @@ from every capital and town, and only one kind of hidden content per tile.
 
 ## Tech tree
 
-Four flat techs, no prerequisites. At most one research per turn, at any point
+Six flat techs, no prerequisites. At most one research per turn, at any point
 during your own turn before you end it — after moving or building is fine. Its
 cost is paid at once, and both sides may research.
 
@@ -111,6 +112,8 @@ cost is paid at once, and both sides may research.
 | Fortification | 10 gold | +1 on every assault round your stacks defend |
 | Logistics | 15 gold | your stacks may move 2 tiles (but then may not attack) |
 | Banking | 15 gold | each town you own pays 5 instead of 4 |
+| Siege | 10 gold | +2 on every assault round against a town or a capital (never against armies in the open or a barbarian camp) |
+| Cartography | 10 gold | fog-on 7×7 games only: reveal the enemy capital and every fixed feature — towns, camps and treasures (never an army count) |
 
 Tech bonuses add to relic bonuses (a relic +2 and Smithing +1 is +3). On paper,
 keep a token per tech beside your gold.

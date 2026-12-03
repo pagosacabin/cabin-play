@@ -8,28 +8,29 @@ import sys
 import pocket_conquest as pc
 
 _RULES_CONDENSED = (
-    "SETUP: Nordhold moves first; in v1.1 Emberhold starts with 4 armies to Nordhold's 3, the second "
-    "player's compensation. RULES: {grid} grid ({cols},{rows}), orthogonal moves. Build: 5g/army at your "
+    "SETUP: Nordhold moves first; Emberhold starts with 4 armies to Nordhold's 3 (second-player "
+    "compensation). RULES: {grid} grid ({cols},{rows}), orthogonal moves. Build: 5g/army at your "
     "capital or owned town (not captured this turn); built armies cannot move this turn (the rest of the "
     "stack can). Move: 1 tile; each army once/turn: a split remainder may move, a merge only its fresh "
     "count (~=spent/built). Empty tile claimed. ASSAULT (enemy tile or militia town): each round atk+1d6 "
     "vs def+1d6(+1 hill H), ties to def; the loser loses 1 army plus 1 more per 3 points of margin, the "
     "winner loses none. Fight rounds until the defenders are wiped (you move in) or you break off: keep "
     "fighting only while strictly outnumbering; otherwise it ends where it stands (armies that fought are "
-    "spent). Pincer (+): an adjacent stack adds its armies every round, stays put, and takes losses after "
-    "the main stack. END collects gold (cap 5, town 4, plain/hill 2). Win by occupying enemy capital. "
-    "TREASURE: 3-4 plain tiles carry one (2-3 in a v1.0 game); moving a stack onto it claims it -- a gold "
-    "cache pays +10 gold, reinforcements add +3 armies, then either is gone. A relic stays on its tile "
+    "spent). Pincer (+): an adjacent stack adds its armies every round and takes losses after the main "
+    "stack. END collects gold (cap 5, town 4, plain/hill 2). Win by occupying enemy capital. "
+    "TREASURE: 3-4 plain tiles carry one (2-3 in v1.0); moving onto it claims it: a gold cache pays "
+    "+10 gold, reinforcements add +3 armies, then either is gone. A relic stays on its tile "
     "and belongs to its owner: an attack relic adds +2 when its holder attacks from that tile, a defense "
-    "relic adds +2 when its holder defends it, and capturing the tile hands it to the taker. TECH: 4 flat "
-    "techs, no prerequisites; at most ONE per turn, any time before you end it (after a move or build), "
-    "paying at once (both sides may research). smithing 10g: your stacks +1 in assault rounds. "
-    "fortification 10g: your stacks +1 when defending. logistics 15g: your stacks may move 2 tiles along "
-    "an unblocked path, and a stack that moves 2 tiles cannot attack that turn. banking 15g: each town "
-    "you own pays 5 instead of 4 at income. Tech bonuses add to relic bonuses. Research is the move 'T "
-    "<tech>'. FOG: towns, treasures and barbarian camps start face-down; capitals, hills and plains are "
-    "visible. A tile flips (and stays revealed) when your stack is on it or moves adjacent to it, and "
-    "both capitals' neighbours start revealed. '?' = unrevealed: maybe a town, treasure or camp; do not "
+    "relic adds +2 when its holder defends it, and capturing the tile hands it to the taker. TECH: 6 flat "
+    "techs, no prerequisites; one per turn, any time before you end it, paid at once (both sides may). "
+    "smithing 10g: +1 your assault rounds. fortification 10g: +1 defending. logistics 15g: move 2 tiles on "
+    "an unblocked path (no attack that turn). banking 15g: towns pay 5 not 4. siege 10g: +2 your "
+    "assault rounds vs a town or capital only (not open armies, camps, or barbarians holding a town). "
+    "cartography 10g (fog-on only): reveal the foe capital and all fixed terrain as a map, no counts. "
+    "Tech and relic bonuses stack. Research: 'T <tech>'. FOG: towns, treasures and barbarian camps start "
+    "face-down; capitals, hills and plains are visible. A tile flips (and stays revealed) when your stack is "
+    "on it or moves adjacent to it, and both capitals' neighbours start revealed. '?' = unrevealed: maybe a "
+    "town, treasure or camp; do not "
     "plan on its contents. BARBARIANS: three hidden camps hold 2 barbarian armies each. After each "
     "player's turn every REVEALED barbarian stack steps 1 tile toward the nearest player stack or town "
     "(ties to the lower tile name) and attacks as the attacker under the same rules if it lands there; "
@@ -47,7 +48,7 @@ _CANDIDATE_RE = re.compile(
     r"M [A-G][1-7] [A-G][1-7] [1-9][0-9]* \+ [A-G][1-7] [1-9][0-9]*"
     r"|M [A-G][1-7] [A-G][1-7] [1-9][0-9]*"
     r"|B [A-G][1-7] [1-9][0-9]*"
-    r"|T (?:smithing|fortification|logistics|banking)"
+    r"|T (?:smithing|fortification|logistics|banking|siege|cartography)"
     r"|END"
     r")(?![A-Za-z0-9_+])"
 )
@@ -97,15 +98,24 @@ def _tactics(position: dict, legal: list[str]) -> list[str]:
         militia = tile["town"]["militia"] if tile["town"] else 0
         defenders = militia if militia > 0 else (tile.get("barbarians", 0) or tile["armies"])
         bonus = 1 if tile["terrain"] == "hill" else 0
+        # 0336: the same tech bonuses the assault resolves with. Siege is
+        # town/capital only and never applies to barbarians holding a town.
+        atk_tech = pc.TECH_SMITHING_BONUS if pc.has_tech(position, side, "smithing") else 0
+        if (tile["terrain"] in ("town", "capital")
+                and not (tile.get("barbarians", 0) or 0)
+                and pc.has_tech(position, side, "siege")):
+            atk_tech += pc.TECH_SIEGE_BONUS
+        effective = attackers + atk_tech
+        tech_note = f" with +{atk_tech} tech" if atk_tech else ""
         if tile["capital"] not in (None, side) and tile["owner"] != side:
-            if attackers >= defenders:
-                fatal.append(f"{move} takes their capital and WINS the game")
-        elif attackers >= defenders + 6 + bonus:
+            if effective >= defenders:
+                fatal.append(f"{move} takes their capital and WINS the game{tech_note}")
+        elif effective >= defenders + 6 + bonus:
             what = "militia town" if militia else "stack"
-            good.append(f"{move} overwhelms the {what} ({attackers} vs {defenders}, likely one round)")
-        elif attackers >= defenders + 2 + bonus:
+            good.append(f"{move} overwhelms the {what} ({effective} vs {defenders}{tech_note}, likely one round)")
+        elif effective >= defenders + 2 + bonus:
             what = "militia town" if militia else "stack"
-            good.append(f"{move} is a favourable attack ({attackers} vs {defenders} {what})")
+            good.append(f"{move} is a favourable attack ({effective} vs {defenders} {what}{tech_note})")
     # Treasure is claimed by moving onto the tile (no combat needed), so it gets
     # its own hint list: the model otherwise walks past a free +10 gold.
     treasure_best: dict[tuple[str, str], tuple[int, str]] = {}

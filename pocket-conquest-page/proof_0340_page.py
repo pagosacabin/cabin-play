@@ -22,6 +22,7 @@ online game button, the join link, End turn, and the 5 s poll. No codes.
 Usage: /usr/bin/python3 proof_0340_page.py [page_url] [bridge_url] [state_file]
 """
 import json
+import os
 import subprocess
 import sys
 import time
@@ -33,7 +34,9 @@ from playwright.sync_api import sync_playwright
 PAGE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8994/index.html"
 BRIDGE = sys.argv[2] if len(sys.argv) > 2 else "http://127.0.0.1:8770"
 STATE = sys.argv[3] if len(sys.argv) > 3 else "/tmp/bridge8770-state.json"
-BRIDGE_CWD = "/home/astroboy/wt/0338/pocket-conquest-bridge"
+# 0344: the bridge under test is the tree the proofs run from; the old fixed
+# path stays the default so a run on 0338/0340 keeps its old behaviour.
+BRIDGE_CWD = os.environ.get("PC_BRIDGE_CWD", "/home/astroboy/wt/0338/pocket-conquest-bridge")
 
 fails = []
 

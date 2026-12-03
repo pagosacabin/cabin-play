@@ -2174,6 +2174,20 @@ function isKnown(side, id) { return isRevealed(side, id) || isMapped(side, id); 
 function movable(t) { return Math.max(0, t.armies - (t.immobile || 0) - (t.spent || 0)); }
 // Every army that fought is spent.
 function spendAll(t) { t.spent = t.armies; t.immobile = 0; }
+// 0344: a loss can shrink `armies` under a spent/immobile count that was set
+// before it -- a stack that fought is spent to its full strength, and then a
+// barbarian round (after its turn ended) or a defence loss takes armies off
+// it. The bridge is the referee and requires 0 <= spent <= armies and
+// immobile + spent <= armies per tile (game_state.py), so every loss site
+// clamps: the survivors keep the spent state they had, capped at what is left,
+// and the armies raised this turn take only what the spent count does not.
+function clampStack(t) {
+  if (!t) return t;
+  var armies = Math.max(0, t.armies | 0);
+  t.spent = Math.min(Math.max(0, t.spent | 0), armies);
+  t.immobile = Math.min(Math.max(0, t.immobile | 0), armies - t.spent);
+  return t;
+}
 // A town's militia is its own garrison: while any is left it fights instead
 // of the owner's stack (v1.1 town growth, and the engine's rule).
 function defenseOf(t) {
@@ -2203,14 +2217,17 @@ function isAttackTarget(t, side) {
 function applyDefenseLoss(t, n) {
   if (t.barbarians > 0) {
     t.barbarians = Math.max(0, t.barbarians - n);
-    return;
+    return clampStack(t);
   }
   if (t.terrain === "town" && t.militia > 0) {
     t.militia = Math.max(0, t.militia - n);
     if (t.owner === "neutral") t.armies = t.militia;
-    return;
+    return clampStack(t);
   }
   t.armies -= n;
+  // 0344: the defender's stack can already be spent (it acted on its own
+  // turn), so a loss here can take armies below that count.
+  return clampStack(t);
 }
 // v1.1 town growth: at the start of every third turn (ply 3, 6, 9 ...), every
 // town on the board adds one militia, capped at TOWN_GROWTH_MAX. A v1.0 6x5
@@ -2447,7 +2464,7 @@ function finishAssault(a, captured) {
       if (take <= 0) return;
       var t = S.tiles[p.id];
       t.armies -= take;
-      t.immobile = Math.min(t.immobile, t.armies);
+      clampStack(t); // 0344: the loss can take this stack under its spent count
       emptyTileOwnership(t);
       p.left -= take; need -= take;
     });
@@ -2477,7 +2494,7 @@ function finishAssault(a, captured) {
     if (p.left > 0) { S.tiles[p.id].immobile += p.left; p.left = 0; }
     var t = S.tiles[p.id];
     spendAll(t);
-    if (t.immobile > t.armies) t.immobile = t.armies;
+    clampStack(t);
     emptyTileOwnership(t);
   });
   flavorLine("combatHold", a.side);
@@ -2641,6 +2658,7 @@ function barbarianPhase() {
     t.barbarians = 0; t.camp = false;
     dst.barbarians = count; dst.camp = false;
     dst.owner = null; dst.armies = 0; dst.militia = 0;
+    clampStack(dst); // 0344: emptied by a march, so nothing is spent there
     logLine("barbarians", "Barbarians march " + id + " → " + step + " (" + count + " armies).");
     moved++;
   });
@@ -2662,6 +2680,10 @@ function barbarianAssault(fromId, toId) {
       if (to.barbarians > 0) to.barbarians = Math.max(0, to.barbarians - loss);
       else if (to.terrain === "town" && to.militia > 0) { to.militia = Math.max(0, to.militia - loss); if (to.owner === "neutral") to.armies = to.militia; }
       else to.armies = Math.max(0, to.armies - loss);
+      // 0344: this is the loss that used to leave spent > armies -- the
+      // barbarian phase runs inside endPly(), after the player's stacks were
+      // marked spent and after endPly() stopped resetting them.
+      clampStack(to);
       def = defenseOf(to);
       if (def <= 0) break;
     } else {
@@ -2673,7 +2695,8 @@ function barbarianAssault(fromId, toId) {
   src.barbarians = atk;
   if (atk === 0) src.camp = false;
   if (def <= 0 && atk > 0) {
-    to.owner = null; to.armies = 0; to.immobile = 0; to.militia = 0;
+    to.owner = null; to.armies = 0; to.militia = 0;
+    clampStack(to); // 0344: no stack is left to be spent or immobile
     to.barbarians = atk; to.camp = false;
     src.barbarians = 0; src.camp = false;
     logLine("barbarians", "Barbarians take " + label(toId) + " with " + atk + " armies" + (to.terrain === "town" ? " — the town pays no income until it is retaken." : "."));
@@ -4231,6 +4254,8 @@ function legalSummary(side, view) {
 // payload the Juno bridge has always received: the bridge is the referee, needs
 // the true state to adjudicate, and masks server-side (proof_bridge_fog).
 function viewTile(side, id, t) {
+  // 0344: a masked view must obey the same invariants as the true payload.
+  clampStack(t);
   var full = { terrain: t.terrain, name: t.name, owner: t.owner, armies: t.armies, militia: t.militia || 0, immobile: t.immobile || 0, spent: t.spent || 0, defenders: defenseOf(t), ready: movable(t), treasure: t.treasure ? { kind: t.treasure.kind, bonus: t.treasure.bonus } : null, camp: !!t.camp, barbarians: t.barbarians || 0 };
   if (t.owner === side || isRevealed(side, id)) return full;
   // 0335: a Cartography map shows the FIXED feature and nothing that moves --
@@ -4245,6 +4270,10 @@ function statePayload(side, opts) {
   var tiles = {};
   Object.keys(S.tiles).forEach(function (id) {
     var t = S.tiles[id];
+    // 0344 belt-and-braces: every loss site clamps, and this repairs any tile
+    // that reached a send without one -- the count is only ever reduced here,
+    // to what the tile's armies can support, so a valid position is unchanged.
+    clampStack(t);
     tiles[id] = mask ? viewTile(side, id, t) : { terrain: t.terrain, name: t.name, owner: t.owner, armies: t.armies, militia: t.militia || 0, immobile: t.immobile || 0, spent: t.spent || 0, defenders: defenseOf(t), ready: movable(t), treasure: t.treasure ? { kind: t.treasure.kind, bonus: t.treasure.bonus } : null, camp: !!t.camp, barbarians: t.barbarians || 0 };
   });
   return {

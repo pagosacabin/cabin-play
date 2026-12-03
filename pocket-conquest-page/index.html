@@ -1522,6 +1522,7 @@
               <li>Three camps sit face-down on plain tiles, each with 2 barbarian armies, hidden until revealed.</li>
               <li>After each player's turn, every revealed barbarian stack moves one tile toward the nearest player stack or town. Destroying one clears the camp.</li>
             </ul>
+            <p><b>Herding is a tactic.</b> A barbarian stack is not random: it steps one tile toward the nearest target &mdash; any town, or any tile held by either side that has armies on it &mdash; and an equal distance always goes to the lower tile name. Capitals are never targets and are never entered, and barbarian stacks never fight each other. Because the move is deterministic, position decides their route: keep your own stacks and towns farther from a camp than the opponent's and the herd walks toward them instead of you. Pulling barbarians off a town, or steering them into the opponent's lane, is a real move rather than luck.</p>
             <h3>Treasures</h3>
             <ul>
               <li>Move onto a treasure tile to claim it: a gold cache (10 gold, then gone), reinforcements (3 armies, then gone), or a relic.</li>
@@ -1542,6 +1543,9 @@
                 <tr><td>Cartography</td><td>10</td><td>Reveal the foe capital and all fixed terrain: towns, camps, treasures. Never the enemy armies.</td></tr>
               </tbody>
             </table>
+            <h3>Logistics in practice</h3>
+            <p>Logistics adds exactly one option: a stack may cross two tiles in a single move, and then cannot attack that turn. Say your stack of 4 stands on B2. It can march B2 &rarr; B3 &rarr; B4, and that is its whole turn &mdash; no assault out of B4, and no support stack can join a two-tile march. A one-tile move is unchanged: from B2 the stack may still step onto B3 and fight there as usual.</p>
+            <p>Two edges decide most marches. The middle tile must be clear of a fight: if B3 holds an enemy stack, or is a town still holding militia, the two-tile move is illegal &mdash; the stack can still take that one step, by assaulting B3. And merging only carries what was already unspent: an army that arrives is spent by the move itself, so it cannot move again from the tile it joined. A tile holding 5 armies with 3 of them already spent this turn may still march its other 2; moving a fresh stack onto it does not refresh the 3, it spends the arrivals too.</p>
             <h3>Playing a friend</h3>
             <ul>
               <li><b>Join link</b> &mdash; the host creates an online game and shares its link; the guest opens it to take the Ember Court.</li>

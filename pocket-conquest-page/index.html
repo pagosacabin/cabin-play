@@ -143,7 +143,11 @@
         border: 2px solid var(--wood-3); border-radius: 12px; padding: 9px;
         box-shadow: inset 0 0 0 1px rgba(255, 232, 190, .22), 0 4px 10px rgba(45, 28, 10, .35);
       }
-      .colheads, .board { display: grid; grid-template-columns: repeat(var(--cols, 7), 1fr); gap: 5px; }
+      /* 0346: minmax(0, 1fr) rather than 1fr — a tile's min-content width was
+         forcing the 7-column grid ~8 px wider than its plate at 360 px, which
+         clipped the last column. Zero minimum lets the track take the width the
+         plate actually has. */
+      .colheads, .board { display: grid; grid-template-columns: repeat(var(--cols, 7), minmax(0, 1fr)); gap: 5px; }
       .colheads { margin: 0 2px 5px; }
       .colheads span { text-align: center; font-size: .75rem; font-weight: 700; color: #f4e3c0; letter-spacing: .1em; text-shadow: 0 1px 0 rgba(0, 0, 0, .45); }
       .board {
@@ -157,7 +161,11 @@
         background-color: var(--tile-plains);
         color: var(--ink); padding: 3px; cursor: pointer;
         display: flex; flex-direction: column; align-items: center; justify-content: space-between;
-        min-height: 52px; overflow: hidden; text-align: center;
+        /* 0346: min-height 52 plus aspect-ratio gave the tile an automatic
+           min-width of ~51 px, so on a 360 px phone the 7 columns overlapped each
+           other. Allowing the tile to shrink to its track keeps the whole board
+           inside the plate; the height keeps its 52 px tap floor. */
+        min-width: 0; width: 100%; min-height: 52px; overflow: hidden; text-align: center;
         box-shadow: inset 0 1px 0 rgba(255, 255, 255, .55), inset 0 -2px 3px rgba(90, 65, 30, .14), 0 1px 2px rgba(0, 0, 0, .25);
         transition: transform .08s ease-out;
       }
@@ -418,7 +426,12 @@
         background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
         box-shadow: var(--shadow);
       }
-      .techbar .tside { display: flex; align-items: center; gap: 6px; font-size: .82rem; }
+      /* 0346: a side owning 4-5 techs made this row wider than the phone, which
+         widened the whole page (the board sat half off-screen). The row wraps
+         now, and it may shrink below its content width, so a late-game tech
+         list stays inside the bar at 360-412 px. */
+      .techbar .tside { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: .82rem; min-width: 0; max-width: 100%; }
+      .techbar .tside .tname { flex: none; }
       .techbar .tname { font-weight: 700; color: var(--ink-soft); }
       /* Owned techs are a display list, deliberately NOT pills or buttons: a
          squared, dashed, flat marker with a tick and no pointer/gesture states.

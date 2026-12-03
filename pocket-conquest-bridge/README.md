@@ -209,10 +209,36 @@ Details that matter:
 
 - **State conversion is one-way per request, page-authoritative.** `game_state.py`
   rebuilds the engine position from the posted board every time (the page holds
-  the truth), so a service restart cannot corrupt a game; a move for an unknown
-  id re-adopts the caller's id instead of 404ing the game, and a state whose
-  `ply` is older than the stored game is refused with 400 (no rewinding a known
-  id).
+  the truth), so replaying a move cannot corrupt a game from the engine's side; a
+  move for an unknown id re-adopts the caller's id instead of 404ing the game, and
+  a state whose `ply` is older than the stored game is refused with 400 (no
+  rewinding a known id).
+- **A restart keeps the table (0328).** The `GameStore` writes the whole table —
+  every game plus its creation-time capital map — to `games.json` in the unit's
+  `StateDirectory` (`~/.local/state/pocket-conquest-bridge/`, mode 600) on every
+  create and every move, and loads it at startup. Writes are atomic (temp file in
+  the same directory, `fsync`, `os.replace`), so a kill mid-write leaves the old
+  file intact; a temp file a killed writer left behind is swept on the next start.
+  A redeploy or restart therefore continues every live game, randomised boards
+  included — proven end to end against the real service: create a v1.1 game, move,
+  `systemctl --user restart`, move again (proof_0328.py, Part B).
+- **A missing state file starts empty; a corrupt one is preserved aside.** No file
+  is the first-run case (and what an older deployment looks like after its first
+  restart on this code): the store starts empty and new games work. An unparseable
+  or malformed file is renamed to `games.json.corrupt-<epoch>` and the service
+  starts empty — it never crash-loops on it, and the bad file is kept for
+  inspection rather than overwritten.
+- **The two instances cannot see each other's games.** The live and preview units
+  name different `StateDirectory` values (`pocket-conquest-bridge` /
+  `pocket-conquest-preview`), and `PC_BRIDGE_STATE_FILE` overrides the path for a
+  one-off instance. Without a state path the store is purely in memory, as before.
+- **An adopted id still works.** A move for an unknown id (an older deployment's
+  game, or a file that was thrown away as corrupt) is re-adopted from the page's
+  own payload: on the fixed board the capital tiles are the board's own, and a
+  capital captured *before* that restart is the one thing that cannot be
+  re-labelled (its owner no longer says which side it belongs to). On a randomised
+  board with no stored map the move is still refused with 400 ("a randomised board
+  needs its capital map") — that is the fallback path, not the normal one.
 - **`ready` is a count, not a flag.** The page sends movable armies per tile, so a
   partially spent stack (5 armies, 3 of them just built) stays partly movable.
 - **Terrain and owner vocabulary differ**: page `plains`/`hills`/`neutral` ↔
@@ -224,10 +250,10 @@ Details that matter:
   creation a capital's owner *is* its original side) and the `GameStore` keeps it
   beside the position. Later moves resolve capital tiles through that map, and
   towns are derived from each tile's own `terrain` + `name`, so no layout is
-  hardcoded. A game id the service did **not** create (adopted after a restart)
-  has no map and falls back to the default `B5`/`E1` board, which is what keeps
-  pre-0283 games working. A capital outside the stored map is refused with 400
-  rather than silently mislabelled.
+  hardcoded. An adopted id has no map, so the capital sides are derived from the
+  owners in that request and accepted only when the capital set is one of the
+  fixed layouts; anything else (a randomised board) is refused with 400 rather
+  than silently mislabelled.
 - **The table is bounded** (500 games, 6 h idle TTL) and creation draws from its
   own bucket (20/min, burst 5) so a burst cannot evict live games.
 - **The prompt is bounded.** A maximal board offers thousands of legal moves; at

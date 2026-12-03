@@ -2106,6 +2106,10 @@ var ui = {
   junoPollTimer: null,
   // 0340: the online friend session {base, id, token, side, ply}, or null.
   online: null,
+  // 0352: in friend code play, the side THIS device pins its view to. Set on
+  // creation (the side to move first) and on every code load (the side to move
+  // after decode); null in computer/juno/agent games and in legacy saves.
+  localSide: null,
   onlineTimer: null,
   newGameArmed: false,
   started: false,     // 0303: has the player entered a game on this page load?
@@ -2881,7 +2885,54 @@ function barbarianAssault(fromId, toId) {
   }
 }
 
-function humanSide() { return ui.mode === "friend" ? S.turn : "nord"; }
+/* 0352: friend play is one player per device -- there is no pass-and-play and no
+   swap-the-phone step, so the rendered view is pinned to the side THIS device
+   plays. Following S.turn (as this did) mirrored the opponent's world after End
+   turn: their fog, their revealed tiles, their capital. Everything visual --
+   fog (renderBoard), the tech bar (renderTech), tap inspection (onTileTap) --
+   routes through here, so pinning it here fixes them all at once. Input gating
+   is separate (isHumanTurn) and was already correct. */
+var LOCAL_SIDE_KEY = "pc-localside-v1";
+function humanSide() {
+  if (ui.mode !== "friend") return "nord";
+  // Online: the session records which side this device plays.
+  if (ui.online && (ui.online.side === "nord" || ui.online.side === "ember")) return ui.online.side;
+  if (ui.localSide === "nord" || ui.localSide === "ember") return ui.localSide;
+  // A save from before 0352 carries no pinned side: keep its old behaviour
+  // (view follows the turn) until the next code load pins it.
+  return S.turn;
+}
+function setLocalSide(side) {
+  ui.localSide = side === "ember" ? "ember" : "nord";
+  saveLocalSide();
+}
+// The pinned side is saved beside the game, never inside the share code: the
+// opponent's phone must pin from its own decode, not from ours.
+function saveLocalSide() {
+  if (!S) return false;
+  if (!ui.localSide) { storageRemove(LOCAL_SIDE_KEY); return true; }
+  // ply + the capitals pair identify the game the side belongs to, so a stale
+  // record from an earlier game cannot pin a new one.
+  var cap = (S.layout && S.layout.capitals) ? S.layout.capitals : null;
+  return storageSet(LOCAL_SIDE_KEY, JSON.stringify({ side: ui.localSide, ply: S.ply | 0, cap: cap }));
+}
+function loadLocalSide(st) {
+  var rec;
+  try { rec = JSON.parse(storageGet(LOCAL_SIDE_KEY) || "null"); } catch (e) { return null; }
+  if (!rec || (rec.side !== "nord" && rec.side !== "ember")) return null;
+  if (!st || (rec.ply | 0) !== (st.ply | 0)) return null;
+  var cap = (st.layout && st.layout.capitals) ? st.layout.capitals : null;
+  if (JSON.stringify(rec.cap || null) !== JSON.stringify(cap || null)) return null;
+  return rec.side;
+}
+// The local seat's win/lose, or null when the side is not known (a legacy save,
+// or a friend game before a code is loaded). Endgame copy keys off this only for
+// the win/lose dressing; the banner always names the actual winner.
+function localSeatWon() {
+  if (ui.mode !== "friend") return S.winner === "nord";
+  var side = (ui.online && ui.online.side) || ui.localSide || null;
+  return side ? S.winner === side : null;
+}
 function isHumanTurn() {
   if (S.winner) return false;
   // 0340: an online friend game has one human per side, so the board is only
@@ -3152,8 +3203,13 @@ function saveGame() {
   // game end was resumed as if playable. Persistence ends when the game does; the
   // live board, the fall overlay and "View the field" are untouched (they read S,
   // not the save).
-  if (S.winner) { storageRemove(SAVE_KEY); return false; }
-  try { return storageSet(SAVE_KEY, encodeState(S)); } catch (e) { return false; }
+  if (S.winner) { storageRemove(SAVE_KEY); storageRemove(LOCAL_SIDE_KEY); return false; }
+  var ok;
+  try { ok = storageSet(SAVE_KEY, encodeState(S)); } catch (e) { ok = false; }
+  // 0352: the pinned view travels beside the save, never inside it (and never
+  // inside a share code -- the opponent pins from their own decode).
+  saveLocalSide();
+  return ok;
 }
 function hasSavedGame() {
   // 0314: a save carrying a winner counts as NO save everywhere it is consulted
@@ -3177,6 +3233,10 @@ function resumeSavedGame() {
   ui.sel = null; ui.pendingAttack = null; ui.assault = null; ui.supportPicked = [];
   ui.busy = false; ui.locked = false; ui.junoGameId = null;
   ui.started = true;
+  // 0352: restore the pinned friend view (only when it belongs to THIS game --
+  // loadLocalSide checks the ply and capitals). Absent or stale -> null, and
+  // humanSide falls back to the turn as a pre-0352 save did.
+  ui.localSide = loadLocalSide(st);
   // A finished game resumes on its final position without replaying the fall.
   ui.fallKey = S.winner ? S.winner + "|" + S.ply : null;
   markModePanes();
@@ -3268,7 +3328,9 @@ function announceFall() {
   var el = $("fallOverlay");
   if (!el) return;
   var loser = S.winner === "nord" ? "ember" : "nord"; // the capital that fell
-  var won = ui.mode === "friend" ? null : S.winner === "nord";
+  // 0352: dress the fall from the LOCAL seat's view (win/lose styling and the
+  // sound cue), not from the turn. null when the side is unknown -> neutral.
+  var won = localSeatWon();
   el.className = "fall side-" + S.winner + (won === null ? "" : won ? " won" : " lost");
   // 0310: the fall overlay shows the capital that fell, in its own painted art.
   el.setAttribute("data-capital", CAPITAL_NAMES[loser].toLowerCase());
@@ -3626,7 +3688,9 @@ function renderAttack() {
 function renderBanner() {
   var b = $("banner");
   if (S.winner) {
-    var mine = ui.mode !== "friend" ? S.winner === "nord" : null;
+    // 0352: win/lose styling from the local seat; the banner text always names
+    // the actual winner, whichever side this device plays.
+    var mine = localSeatWon();
     var fallen = S.winner === "nord" ? "ember" : "nord";
     b.innerHTML = '<div class="banner ' + (mine === false ? "lose" : "win") + '">' +
       '<span class="banner-emblem" data-emblem="' + FACTION[S.winner].emblem + '" aria-hidden="true"></span>' +
@@ -5145,6 +5209,8 @@ async function onEndTurn() {
   if (mode === "friend") {
     // 0340: an online game posts the board to the bridge instead of a code.
     if (ui.online) { await onlineSendTurn(); return; }
+    // 0352: the turn flips here, but ui.localSide does NOT move -- the view
+    // stays this device's own (that is the whole bug this task fixes).
     ui.locked = true;
     $("friendOut").value = encodeState();
     $("friendStatus").textContent = "Code ready — send it to your opponent. The board unlocks when you load the code they send back.";
@@ -5176,6 +5242,9 @@ function resetGame() {
   if (fallEl) fallEl.classList.add("hidden");
   S = newState();
   ui.sel = null; ui.pendingAttack = null; ui.assault = null; ui.supportPicked = []; ui.busy = false; ui.locked = false; ui.junoGameId = null;
+  // 0352: a new game has no pinned friend side yet.
+  ui.localSide = null;
+  storageRemove(LOCAL_SIDE_KEY);
   logLine("note", "New game. Nordhold starts with 3 armies, the Ember Court with 4, and 10 gold each. Nordhold moves first; Emberhold's extra army is the second player's compensation.");
   $("friendOut").value = "";
   $("friendStatus").textContent = "";
@@ -5207,6 +5276,13 @@ $("modeSel").addEventListener("change", function () {
       onlineStatus("Online game " + ui.online.id + ". You play " + SIDE_NAME[ui.online.side] + ".", "ok");
     } else {
       stopOnlinePolling();
+      // 0352: pin the rendered view to the local side for code play. Only a
+      // game that has not been played yet can be pinned from the state alone
+      // (the side to move on ply 1 IS the creator's side -- there is no side
+      // choice). A game already in progress with no pinned side is a save from
+      // before 0352: it keeps the old turn-following view until the next code
+      // load pins it, rather than guessing a side and hiding the wrong fog.
+      if (!ui.localSide && S.ply <= 1) setLocalSide(S.turn);
       logLine("note", "Friend mode: whoever's turn it is plays on this phone, then sends the code on. Each player uses their own device.");
     }
   } else { stopOnlinePolling(); }
@@ -5233,6 +5309,9 @@ $("friendLoadBtn").addEventListener("click", function () {
   try {
     S = decodeState(code, { adopt: true });
     ui.sel = null; ui.pendingAttack = null; ui.assault = null; ui.locked = false; ui.busy = false;
+    // 0352: the side to move after a load IS this device's side -- pin the view
+    // to it, so the board never renders the opponent's fog from here on.
+    setLocalSide(S.turn);
     $("friendStatus").textContent = "Loaded. " + SIDE_NAME[S.turn] + " to move — that's you on this phone.";
     $("friendStatus").className = "statusline ok";
     $("friendOut").value = "";
@@ -5387,6 +5466,9 @@ function pickMode(mode) {
     sel.dispatchEvent(new Event("change"));
   } else {
     ui.mode = mode;
+    // 0352: re-picking the same card skips the change handler; pin the friend
+    // view here too, so the very first friend game is pinned either way.
+    if (ui.mode === "friend" && !ui.online && !ui.localSide && S.ply <= 1) setLocalSide(S.turn);
     markModePanes();
     render();
   }
@@ -5456,6 +5538,9 @@ function bootScreens() {
     try {
       S = decodeState(code, { adopt: true });
       ui.mode = "friend";
+      // 0352: a share link is a code load -- the side to move here is this
+      // device's side, and the view pins to it.
+      setLocalSide(S.turn);
       $("friendStatus").textContent = "Share link loaded. " + SIDE_NAME[S.turn] + " to move, on this phone.";
       $("friendStatus").className = "statusline ok";
       markModePanes();

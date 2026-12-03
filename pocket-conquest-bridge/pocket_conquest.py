@@ -92,6 +92,13 @@ TECHS = {
     "banking": {"cost": 15, "name": "Banking"},
 }
 TECH_NAMES = tuple(TECHS)
+# 0340: the page (0335) added Cartography -- a reveal aid with NO combat or
+# movement effect, so the engine models nothing for it and its AI never
+# researches it (TECH_NAMES above is what legal moves and the prompt offer).
+# A friend post from the page carries it, so the page->engine conversion must
+# accept and preserve it instead of rejecting the whole board.
+PAGE_ONLY_TECHS = frozenset({"cartography"})
+KNOWN_TECHS = frozenset(TECHS) | PAGE_ONLY_TECHS
 TECH_COST = {name: spec["cost"] for name, spec in TECHS.items()}
 TECH_SMITHING_BONUS = 1
 TECH_FORTIFICATION_BONUS = 1
@@ -624,7 +631,7 @@ def normalise_position(raw: object) -> dict:
             raise ValueError(f"techs for {s} must be a list")
         seen: list[str] = []
         for item in val:
-            if not isinstance(item, str) or item.strip().lower() not in TECHS:
+            if not isinstance(item, str) or item.strip().lower() not in KNOWN_TECHS:
                 raise ValueError(f"Unknown tech for {s}: {item!r}")
             name = item.strip().lower()
             if name in seen:
@@ -638,7 +645,7 @@ def normalise_position(raw: object) -> dict:
         raise ValueError("researched_this_turn must be a list")
     researched: list[str] = []
     for item in raw_researched:
-        if not isinstance(item, str) or item.strip().lower() not in TECHS:
+        if not isinstance(item, str) or item.strip().lower() not in KNOWN_TECHS:
             raise ValueError(f"Unknown tech in researched_this_turn: {item!r}")
         name = item.strip().lower()
         if name not in researched:

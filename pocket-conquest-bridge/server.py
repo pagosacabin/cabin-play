@@ -193,6 +193,9 @@ def route(path):
         if rest.endswith("/move"):
             gid = rest[:-len("/move")]
             return ("friend_move", gid) if gs.valid_game_id(gid) else (None, None)
+        if rest.endswith("/join"):
+            gid = rest[:-len("/join")]
+            return ("friend_join", gid) if gs.valid_game_id(gid) else (None, None)
         return (("friend", rest) if gs.valid_game_id(rest) else (None, None))
     if rel.startswith("/games/"):
         rest = rel[len("/games/"):]
@@ -603,7 +606,7 @@ class Handler(BaseHTTPRequestHandler):
         origin = self._origin()
         path = self._path()
         kind, gid = route(path)
-        if kind not in ("move", "games", "game_move", "friends", "friend_move"):
+        if kind not in ("move", "games", "game_move", "friends", "friend_move", "friend_join"):
             # The body has not been read: close, or HTTP/1.1 keep-alive would
             # parse it back as the next request line on this socket.
             self.close_connection = True
@@ -666,12 +669,25 @@ class Handler(BaseHTTPRequestHandler):
                 body = self._json_body(length)
                 capitals = self._game_capitals(body)
                 position = self._game_position(body, "S", capitals)
-                new_id, tokens = GAMES.create_friend(position, capitals)
+                new_id, creator_token, invite = GAMES.create_friend(position, capitals)
+                # Only the creator's own token comes back here; the opponent's is
+                # issued at /join from the single-use invite (Copilot 0340 f1).
                 self._send(201, {"id": new_id, "game": "pocket-conquest", "kind": "friend",
                                  "ply": 1, "side_to_move": gs.FRIEND_SIDES[0],
-                                 "tokens": tokens,
+                                 "tokens": {gs.FRIEND_SIDES[0]: creator_token}, "invite": invite,
                                  "state": gs.page_state_from_engine(position)}, origin)
                 log("POST", path, 201, "friend", started, " event=friend_create game=%s" % new_id)
+                return
+            elif kind == "friend_join":
+                body = self._json_body(length)
+                side, token, meta = GAMES.friend_join(gid, body.get("invite"))
+                position, _meta = GAMES.friend_state(gid)
+                self._send(200, {"id": gid, "game": "pocket-conquest", "kind": "friend",
+                                 "side": side, "token": token,
+                                 "ply": int(meta.get("ply", 1)),
+                                 "side_to_move": meta.get("side_to_move"),
+                                 "state": gs.page_state_from_engine(position) if position else None}, origin)
+                log("POST", path, 200, "friend", started, " event=friend_join game=%s side=%s" % (gid, side))
                 return
             elif kind == "friend_move":
                 body = self._json_body(length)
@@ -689,8 +705,12 @@ class Handler(BaseHTTPRequestHandler):
                 if ply != int(meta.get("ply", 0)) + 1:
                     raise gs.FriendError(409, "expected ply %d" % (int(meta.get("ply", 0)) + 1))
                 # The board the caller sent is validated against the same bounds the
-                # page's decodeState enforces, for the side the token belongs to.
-                engine_side = "S" if side == gs.FRIEND_SIDES[0] else "R"
+                # page's decodeState enforces. The engine's `side` is the side that
+                # is ABOUT TO ACT, and a friend post is always the end of the
+                # poster's turn -- so it is the OTHER side, not the poster. (Passing
+                # the poster made every polled state read "Nord to move, ply 1" even
+                # though the meta ply had advanced.)
+                engine_side = "R" if side == gs.FRIEND_SIDES[0] else "S"
                 position_new = self._game_position(body, engine_side, GAMES.get_capitals(gid))
                 next_side = GAMES.friend_move(gid, body.get("token"), ply, position_new)
                 self._send(200, {"id": gid, "game": "pocket-conquest", "kind": "friend",

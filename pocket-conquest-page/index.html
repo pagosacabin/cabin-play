@@ -1557,6 +1557,21 @@
 
         <!-- Friend mode: the share-code swap. Shown by the mode handler. -->
         <div id="mode-friend" class="panel modepane hidden">
+          <h3>Play online &mdash; Friend mode</h3>
+          <p>One link instead of a code every turn. The game lives on the bridge: start it here, send the join link once, and both phones see each other's moves. Working turns, then <b>End turn</b>, sends the board; the board updates when your opponent moves.</p>
+          <label class="flabel" for="onlineUrl">Bridge address</label>
+          <input type="url" id="onlineUrl" placeholder="https://&hellip;/pocket-conquest" autocomplete="off" />
+          <div class="row">
+            <button class="btn nordb" id="onlineStartBtn">Start online game</button>
+          </div>
+          <div id="onlineCreated" class="hidden">
+            <label class="flabel" for="onlineLink">Send this join link to your opponent</label>
+            <input type="text" id="onlineLink" readonly />
+            <div class="row">
+              <button class="btn" id="onlineCopyBtn">Copy link</button>
+            </div>
+          </div>
+          <div class="statusline" id="onlineStatus"></div>
           <h3>Share codes &mdash; Friend mode</h3>
           <p>Each player on their own phone. Play your turn, tap <b>End turn</b>, then send the code it gives you to your opponent. They paste it here, take their turn, and send a code back.</p>
           <label class="flabel" for="friendIn">Paste a game code from your opponent</label>
@@ -1930,6 +1945,9 @@ var ui = {
   locked: false,       // friend-mode lock or juno waiting
   junoGameId: null,
   junoPollTimer: null,
+  // 0340: the online friend session {base, id, token, side, ply}, or null.
+  online: null,
+  onlineTimer: null,
   newGameArmed: false,
   started: false,     // 0303: has the player entered a game on this page load?
   // 0308: the capital-fall moment and the in-page sound.
@@ -2431,6 +2449,8 @@ function finishAssault(a, captured) {
     if (to.terrain === "capital" && to.capitalSide !== a.side) {
       S.winner = a.side;
       logLine("win", SIDE_NAME[a.side] + " occupies " + to.name + " and wins the game!");
+      // 0340: a won online game must still reach the opponent's phone.
+      if (typeof onlineAfterWin === "function") onlineAfterWin();
     }
     return;
   }
@@ -2502,6 +2522,8 @@ function doMove(side, fromId, toId, count, supportId) {
     if (to.terrain === "capital" && to.capitalSide !== side) {
       S.winner = side;
       logLine("win", SIDE_NAME[side] + " occupies " + to.name + " and wins the game!");
+      // 0340: a won online game must still reach the opponent's phone.
+      if (typeof onlineAfterWin === "function") onlineAfterWin();
     }
     return true;
   }
@@ -2645,7 +2667,9 @@ function barbarianAssault(fromId, toId) {
 function humanSide() { return ui.mode === "friend" ? S.turn : "nord"; }
 function isHumanTurn() {
   if (S.winner) return false;
-  if (ui.mode === "friend") return !ui.locked;
+  // 0340: an online friend game has one human per side, so the board is only
+  // live for the side to move -- the code flow keeps its old swap-the-code rule.
+  if (ui.mode === "friend") return !ui.locked && (!ui.online || S.turn === ui.online.side);
   return S.turn === "nord" && !ui.busy && !ui.locked;
 }
 </script>
@@ -2805,9 +2829,12 @@ function renderModeBadge() {
   if (!el) return;
   var mode = (typeof ui !== "undefined" && ui.mode) || null;
   if (!mode || !S) { el.textContent = ""; return; }
+  // 0340: an online friend game says so, right on the badge.
   el.textContent = mode === "computer"
     ? "vs Computer \u00b7 " + DIFF_NAME[botDifficulty()]
-    : "vs " + (MODE_LABEL[mode] || mode);
+    : (mode === "friend" && ui.online)
+      ? "vs Friend \u00b7 online"
+      : "vs " + (MODE_LABEL[mode] || mode);
   el.setAttribute("data-mode", mode);
 }
 var AUDIO = { ctx: null };
@@ -2937,6 +2964,17 @@ function resumeSavedGame() {
   ui.fallKey = S.winner ? S.winner + "|" + S.ply : null;
   markModePanes();
   nav("game");
+  // 0340: a reload of an online game keeps its session -- resume polling and
+  // lock the board when it is not this side's move.
+  var online = loadOnlineSession();
+  if (online) {
+    ui.online = online;
+    ui.mode = "friend";
+    markModePanes();
+    ui.locked = S.turn !== online.side;
+    onlineStatus("Online game " + online.id + " resumed. You play " + SIDE_NAME[online.side] + ".", "ok");
+    startOnlinePolling();
+  }
   return true;
 }
 
@@ -3376,7 +3414,9 @@ function renderBanner() {
     b.innerHTML = '<div class="banner ' + (mine === false ? "lose" : "win") + '">' +
       '<span class="banner-emblem" data-emblem="' + FACTION[S.winner].emblem + '" aria-hidden="true"></span>' +
       SIDE_NAME[S.winner] + " wins — " + CAPITAL_NAMES[fallen] + " has fallen. " +
-      (ui.mode === "friend" ? "Send the final code to your opponent so they see the result." : "") +
+      (ui.mode === "friend"
+        ? (ui.online ? "The final board was sent to your opponent." : "Send the final code to your opponent so they see the result.")
+        : "") +
       (S.arch ? " Ember played " + (ARCH_NAMES[S.arch] || "Balanced") + "." : "") + "</div>";
     fillEmblems(b);
     return;
@@ -4447,6 +4487,259 @@ function adoptState(remote) {
   } catch (err) { /* malformed state: keep local game */ }
 }
 
+/* ============ 0340: friend sessions over the bridge ============
+   One link, no codes. The bridge stores the board and enforces whose turn it
+   is; this module only creates/joins a session, posts a turn, and polls for the
+   opponent's. Declared limit (trusted-friend v1): the bridge is a store with
+   turn/token enforcement, not a move-legality referee, and the board travels
+   unmasked -- a friend who inspects the wire can read the other side's stacks.
+   The page still masks the DISPLAY by its own fog view. */
+var ONLINE_KEY = "pc-online-v1";
+var ONLINE_BASE_KEY = "pc-online-base";
+function onlineBase() {
+  var el = $("onlineUrl");
+  var v = ((el && el.value) || "").trim().replace(/\/+$/, "");
+  if (v) { storageSet(ONLINE_BASE_KEY, v); return v; }
+  return (storageGet(ONLINE_BASE_KEY) || "").trim().replace(/\/+$/, "");
+}
+function onlineStatus(msg, cls) {
+  var el = $("onlineStatus");
+  if (!el) return;
+  el.textContent = msg || "";
+  el.className = "statusline" + (cls ? " " + cls : "");
+}
+function saveOnlineSession() {
+  var s = ui.online;
+  if (!s) { storageRemove(ONLINE_KEY); return; }
+  storageSet(ONLINE_KEY, JSON.stringify({ base: s.base, id: s.id, token: s.token, side: s.side, ply: s.ply }));
+}
+function loadOnlineSession() {
+  var raw = storageGet(ONLINE_KEY);
+  if (!raw) return null;
+  try {
+    var s = JSON.parse(raw);
+    if (!s || !s.base || !s.id || !s.token || (s.side !== "nord" && s.side !== "ember")) return null;
+    s.ply = Math.max(1, s.ply | 0 || 1);
+    return s;
+  } catch (e) { return null; }
+}
+// The link carries a single-use INVITE, never the opponent's play token: the
+// token is issued to whoever opens the link first, on POST /friends/{id}/join.
+function onlineJoinLink(s, invite) {
+  var where = location.origin + location.pathname;
+  return where + "?online=" + encodeURIComponent(s.id) +
+    "&invite=" + encodeURIComponent(invite || "") +
+    "&bridge=" + encodeURIComponent(s.base);
+}
+// Build the board the bridge's state describes. A joining phone never saw the
+// creator's random layout, so terrain, names and capitals come from the state.
+function onlineLayout(remote) {
+  var shape = shapeFromTiles(remote.tiles || {});
+  if (!shape.cols || !shape.rows) shape = V11_SHAPE;
+  var layout = { shape: shape, capitals: {}, towns: {} };
+  Object.keys(remote.tiles || {}).forEach(function (id) {
+    var t = remote.tiles[id];
+    if (!t) return;
+    if (t.terrain === "capital" && (t.owner === "nord" || t.owner === "ember") && !layout.capitals[t.owner]) layout.capitals[t.owner] = id;
+    if (t.terrain === "town") layout.towns[id] = { name: t.name || "Town", militia: Math.max(1, (t.armies | 0) || 1) };
+  });
+  if (!layout.capitals.nord || !layout.capitals.ember) return null;
+  return layout;
+}
+function applyOnlineState(remote) {
+  if (!remote || !remote.tiles) return false;
+  var layout = onlineLayout(remote);
+  if (!layout) return false;
+  S = newState(layout);
+  Object.keys(remote.tiles).forEach(function (id) {
+    var t = S.tiles[id], rt = remote.tiles[id];
+    if (!t || !rt) return;
+    if (rt.terrain && rt.terrain !== "capital") t.terrain = rt.terrain;
+    if (rt.name) t.name = rt.name;
+  });
+  // The bridge carries the fog sets only when the game has fog. No set means the
+  // game was created fog-off, so it must not come back with a fresh fog layout.
+  if (!remote.fog) { S.fog = null; S.fogOn = false; S.fogSnap = null; }
+  adoptState(remote);
+  S.log = [{ ply: S.ply, side: S.turn, kind: "note", text: "Online game loaded from the bridge. " + SIDE_NAME[S.turn] + " to move." }];
+  return true;
+}
+function adoptOnline(remote) {
+  if (!remote || !remote.tiles) return false;
+  var same = !!S && !!S.tiles &&
+    Object.keys(remote.tiles).length === Object.keys(S.tiles).length &&
+    Object.keys(remote.tiles).every(function (id) { return !!S.tiles[id]; });
+  return same ? (adoptState(remote), true) : applyOnlineState(remote);
+}
+async function onlineStart() {
+  var base = onlineBase();
+  if (!base) { onlineStatus("Paste the bridge address first.", "err"); return; }
+  // Like a Juno game: never create the next game out of a finished board.
+  if (S && S.winner) resetGame();
+  onlineStatus("Creating the game on the bridge…");
+  try {
+    var res = await fetchWithTimeout(base + "/friends", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ game: "pocket-conquest", mode: "friend", state: statePayload("nord") })
+    }, 30000);
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    var data = await res.json();
+    if (!data || !data.id || !data.tokens || !data.tokens.nord) throw new Error("no game id in the reply");
+    if (!data.invite) throw new Error("no invite in the reply");
+    ui.online = { base: base, id: data.id, token: data.tokens.nord, side: "nord", ply: data.ply || 1 };
+    saveOnlineSession();
+    $("onlineLink").value = onlineJoinLink(ui.online, data.invite);
+    $("onlineCreated").classList.remove("hidden");
+    ui.locked = false;
+    ui.started = true;
+    onlineStatus("Game " + data.id + " created. Send the link. Play Nord's turn, then End turn.", "ok");
+    saveGame();
+    startOnlinePolling();
+    render();
+  } catch (err) {
+    onlineStatus("Couldn't reach the bridge (" + err.message + "). Nothing was sent — the share-code flow below still works.", "err");
+  }
+}
+async function onlineJoin(id, invite, base) {
+  base = (base || "").trim().replace(/\/+$/, "");
+  if (!base) { onlineStatus("That join link is missing its bridge address.", "err"); return false; }
+  onlineStatus("Joining the online game…");
+  try {
+    // The invite is exchanged for this player's own token, once.
+    var res = await fetchWithTimeout(base + "/friends/" + encodeURIComponent(id) + "/join", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ invite: invite })
+    }, 20000);
+    var data = null;
+    try { data = await res.json(); } catch (parseErr) { data = null; }
+    if (!res.ok) throw new Error((data && data.error) || ("HTTP " + res.status));
+    if (!data.token) throw new Error("no player token in the reply");
+    if (!applyOnlineState(data.state || data)) throw new Error("the bridge sent no usable board");
+    var side = data.side === "nord" ? "nord" : "ember";
+    ui.mode = "friend";
+    ui.online = { base: base, id: id, token: data.token, side: side, ply: (data.ply | 0) || 1 };
+    saveOnlineSession();
+    ui.sel = null; ui.pendingAttack = null; ui.assault = null; ui.supportPicked = [];
+    ui.locked = S.turn !== side;
+    ui.busy = false;
+    ui.started = true;
+    markModePanes();
+    onlineStatus("Online game " + id + " loaded. You play " + SIDE_NAME[side] + ".", "ok");
+    saveGame();
+    startOnlinePolling();
+    render();
+    return true;
+  } catch (err) {
+    onlineStatus("Couldn't open that online game (" + err.message + ").", "err");
+    return false;
+  }
+}
+function stopOnlinePolling() {
+  if (ui.onlineTimer) { clearInterval(ui.onlineTimer); ui.onlineTimer = null; }
+}
+function startOnlinePolling() {
+  stopOnlinePolling();
+  if (!ui.online) return;
+  ui.onlineTimer = setInterval(function () { onlinePollOnce(); }, 5000);
+}
+async function onlinePollOnce() {
+  var s = ui.online;
+  if (!s) return;
+  if (typeof document !== "undefined" && document.hidden) return;
+  // A won game whose final publish failed retries it on the poll tick.
+  if (S && S.winner && S.winner === s.side && !s.finalSent) { onlinePublishFinal(); return; }
+  try {
+    var res = await fetchWithTimeout(s.base + "/friends/" + encodeURIComponent(s.id), { method: "GET" }, 12000);
+    if (!res.ok) return;
+    var data = await res.json();
+    if (!data || !data.ply || data.ply <= (s.ply || 1)) return;
+    if (!adoptOnline(data.state || data)) return;
+    s.ply = data.ply;
+    saveOnlineSession();
+    ui.locked = S.turn !== s.side;
+    if (S.winner) {
+      stopOnlinePolling();
+      onlineStatus("Game over — " + SIDE_NAME[S.winner] + " wins.", "ok");
+      storageRemove(ONLINE_KEY);
+    } else {
+      onlineStatus("Your opponent moved. Your turn.", "ok");
+      saveGame();
+    }
+    render();
+  } catch (e) { /* transient poll errors are ignored; the next tick retries */ }
+}
+async function onlineSendTurn() {
+  var s = ui.online;
+  if (!s) {
+    aiTakeTurn();
+    if (!S.winner) endPly();
+    ui.busy = false; ui.locked = false; render();
+    return;
+  }
+  ui.locked = true; ui.busy = true; render();
+  var next = (s.ply || 1) + 1;
+  try {
+    var res = await fetchWithTimeout(s.base + "/friends/" + encodeURIComponent(s.id) + "/move", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ game: "pocket-conquest", token: s.token, ply: next, state: statePayload(s.side) })
+    }, 30000);
+    var data = null;
+    try { data = await res.json(); } catch (parseErr) { data = null; }
+    if (!res.ok) throw new Error((data && data.error) || ("HTTP " + res.status));
+    s.ply = (data && data.ply) || next;
+    saveOnlineSession();
+    onlineStatus("Turn sent. Waiting for " + SIDE_NAME[s.side === "nord" ? "ember" : "nord"] + "…", "ok");
+    startOnlinePolling();
+  } catch (err) {
+    // The turn was not stored: unlock the board so the same position can be sent
+    // again (an out-of-turn or stale-ply refusal leaves the opponent's game as is).
+    ui.locked = false;
+    onlineStatus("Couldn't send your turn (" + err.message + "). Your move is still here — press End turn again.", "err");
+  }
+  ui.busy = false;
+  render();
+}
+// A won game is not "sent" by End turn (the button becomes "Game over"), so the
+// winner publishes the final board once, the moment the capital falls.
+function onlineAfterWin() {
+  if (!ui.online || !S || S.winner !== ui.online.side) return;
+  setTimeout(function () { onlinePublishFinal(); }, 0);
+}
+async function onlinePublishFinal() {
+  var s = ui.online;
+  if (!s || !S || !S.winner || S.winner !== s.side || s.finalSent) return;
+  s.finalSent = true;
+  try {
+    var res = await fetchWithTimeout(s.base + "/friends/" + encodeURIComponent(s.id) + "/move", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ game: "pocket-conquest", token: s.token, ply: (s.ply || 1) + 1, state: statePayload(s.side) })
+    }, 20000);
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    var data = null;
+    try { data = await res.json(); } catch (parseErr) { data = null; }
+    s.ply = (data && data.ply) || (s.ply || 1) + 1;
+    s.finalSent = false;
+    saveOnlineSession();
+    stopOnlinePolling();
+    onlineStatus("Game over — " + SIDE_NAME[s.side] + " wins. The final board was sent to your opponent.", "ok");
+    storageRemove(ONLINE_KEY);
+    render();
+  } catch (err) {
+    // Keep the session: the next poll retries the final publish.
+    s.finalSent = false;
+    onlineStatus("Game over — " + SIDE_NAME[s.side] + " wins. (Sending the final board failed: " + err.message + ".)", "ok");
+  }
+}
+$("onlineStartBtn").addEventListener("click", onlineStart);
+$("onlineCopyBtn").addEventListener("click", function () {
+  var el = $("onlineLink");
+  if (!el || !el.value) return;
+  var done = function () { onlineStatus("Join link copied — send it to your opponent.", "ok"); };
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(el.value).then(done, function () { el.select(); });
+  } else { el.select(); try { document.execCommand("copy"); done(); } catch (e) { /* select only */ } }
+});
+
 /* ============ Friend mode: share codes ============ */
 function encodeState() {
   var shape = boardShape();
@@ -4603,6 +4896,8 @@ async function onEndTurn() {
   endPly(); // income for the side that just played; turn flips
   if (S.winner) { render(); return; }
   if (mode === "friend") {
+    // 0340: an online game posts the board to the bridge instead of a code.
+    if (ui.online) { await onlineSendTurn(); return; }
     ui.locked = true;
     $("friendOut").value = encodeState();
     $("friendStatus").textContent = "Code ready — send it to your opponent. The board unlocks when you load the code they send back.";
@@ -4619,6 +4914,13 @@ async function onEndTurn() {
 /* ============ Wire-up ============ */
 function resetGame() {
   if (ui.junoPollTimer) { clearInterval(ui.junoPollTimer); ui.junoPollTimer = null; }
+  // 0340: a new game ends any online session with the old one.
+  stopOnlinePolling();
+  ui.online = null;
+  storageRemove(ONLINE_KEY);
+  if ($("onlineCreated")) $("onlineCreated").classList.add("hidden");
+  if ($("onlineLink")) $("onlineLink").value = "";
+  onlineStatus("");
   // 0314: a start-again that replaces a finished game must also take the fall
   // announcement with it, or the finished board's banner floats over the new one.
   if (ui.fallTimer) { clearTimeout(ui.fallTimer); ui.fallTimer = null; }
@@ -4651,8 +4953,16 @@ $("modeSel").addEventListener("change", function () {
   if (ui.assault) { finishAssault(ui.assault, false); ui.assault = null; }
   ui.locked = false; ui.pendingAttack = null;
   if (ui.mode === "friend") {
-    logLine("note", "Friend mode: whoever's turn it is plays on this phone, then sends the code on. Each player uses their own device.");
-  }
+    if (ui.online) {
+      // 0340: back in an online game -- resume polling and the turn lock.
+      startOnlinePolling();
+      ui.locked = S.turn !== ui.online.side;
+      onlineStatus("Online game " + ui.online.id + ". You play " + SIDE_NAME[ui.online.side] + ".", "ok");
+    } else {
+      stopOnlinePolling();
+      logLine("note", "Friend mode: whoever's turn it is plays on this phone, then sends the code on. Each player uses their own device.");
+    }
+  } else { stopOnlinePolling(); }
   render();
   // If it's Ember's turn and a machine opponent was just picked, let it play.
   if ((ui.mode === "computer" || ui.mode === "agent") && S.turn === "ember" && !S.winner) {
@@ -4862,6 +5172,30 @@ function pickMode(mode) {
   window.addEventListener("hashchange", function () { showScreen(routeOf()); });
 })();
 function bootScreens() {
+  // 0340: an online join link (?online=…&side=…&token=…&bridge=…) opens the
+  // session directly -- no code, no paste. Checked before the share-code path.
+  var onlineId = "", onlineInvite = "", onlineBridge = "";
+  try {
+    var q = new URLSearchParams(location.search);
+    onlineId = q.get("online") || "";
+    onlineInvite = q.get("invite") || "";
+    onlineBridge = q.get("bridge") || "";
+  } catch (e) { onlineId = ""; }
+  if (onlineId) {
+    // Drop the token from the URL bar so a screenshot or a shared tab does not
+    // hand the opponent's side away; the session itself lives in localStorage.
+    try { history.replaceState(null, "", location.pathname + "#/game"); } catch (e2) { location.hash = "#/game"; }
+    if (!onlineInvite) {
+      onlineStatus("That join link is missing its invite — ask for a fresh link.", "err");
+      showScreen("play");
+      return;
+    }
+    onlineJoin(onlineId, onlineInvite, onlineBridge).then(function (ok) {
+      if (ok) nav("game");
+      else showScreen("play");
+    });
+    return;
+  }
   var code = "";
   try { code = new URLSearchParams(location.search).get("code") || ""; } catch (e) { code = ""; }
   if (!code) {

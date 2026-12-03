@@ -550,8 +550,16 @@ class GameStore:
     # only ever stored as SHA-256 digests, so neither the state file nor a log
     # can be turned back into a playable link.
     def create_friend(self, position, capitals=None):
-        """Mint a friend session; returns (game id, {side: plaintext token})."""
-        tokens = {side: secrets.token_urlsafe(24) for side in FRIEND_SIDES}
+        """Mint a friend session; returns (game id, creator token, invite token).
+
+        0340 review (Copilot LOCKED, finding 1): the creator must not receive the
+        opponent's play token -- otherwise the link it sends is the opponent's own
+        credential and the creator could move for them. So create mints only the
+        creator's token plus a single-use INVITE token; the opponent's token is
+        issued at join and returned once, to the joiner.
+        """
+        creator_token = secrets.token_urlsafe(24)
+        invite_token = secrets.token_urlsafe(24)
         now = time.time()
         with self.lock:
             before = dict(self.games)
@@ -568,7 +576,8 @@ class GameStore:
                     "kind": "friend",
                     "ply": 1,
                     "side_to_move": FRIEND_SIDES[0],
-                    "tokens": {side: _hash_token(tok) for side, tok in tokens.items()},
+                    "tokens": {FRIEND_SIDES[0]: _hash_token(creator_token)},
+                    "invite": _hash_token(invite_token),
                 },
             }
             try:
@@ -576,11 +585,16 @@ class GameStore:
             except StoreWriteError:
                 self.games = before
                 raise
-            return gid, tokens
+            return gid, creator_token, invite_token
 
     def friend_state(self, gid):
-        """(position, meta) for a friend game, or (None, None)."""
-        now = time.time()
+        """(position, meta) for a friend game, or (None, None).
+
+        0340 review (Copilot LOCKED, item 6): a READ does not touch the entry.
+        Updating `touched` here mutated the in-memory record before any
+        authorization and without persisting it, so a rejected request still
+        changed live state. Only friend_move (a persisted write) refreshes it.
+        """
         with self.lock:
             entry = self.games.get(gid)
             if entry is None:
@@ -588,8 +602,49 @@ class GameStore:
             meta = entry.get("meta")
             if not isinstance(meta, dict) or meta.get("kind") != "friend":
                 return None, None
-            entry["touched"] = now
             return entry["position"], dict(meta)
+
+    def friend_join(self, gid, invite):
+        """Exchange a single-use invite for the opponent's play token.
+
+        Returns (side, token, meta). The invite is cleared in the same persisted
+        write, so a second exchange is refused: the link can be sent on, but only
+        the first joiner gets a token. A failed write rolls the entry back.
+        """
+        now = time.time()
+        with self.lock:
+            entry = self.games.get(gid)
+            if entry is None:
+                raise FriendError(404, "no such game")
+            meta = entry.get("meta")
+            if not isinstance(meta, dict) or meta.get("kind") != "friend":
+                raise FriendError(404, "no such game")
+            stored = meta.get("invite")
+            if not stored:
+                raise FriendError(409, "this game has already been joined")
+            if not isinstance(invite, str) or not invite or not hmac.compare_digest(str(stored), _hash_token(invite)):
+                raise FriendError(403, "that invite does not belong to this game")
+            side = FRIEND_SIDES[1] if meta.get("side_to_move") == FRIEND_SIDES[0] else FRIEND_SIDES[0]
+            token = secrets.token_urlsafe(24)
+            before = dict(self.games)
+            new_meta = dict(meta)
+            tokens = dict(meta.get("tokens") or {})
+            tokens[side] = _hash_token(token)
+            new_meta["tokens"] = tokens
+            new_meta.pop("invite", None)
+            self.games[gid] = {
+                "position": entry["position"],
+                "capitals": entry.get("capitals"),
+                "touched": now,
+                "moves": entry.get("moves", 0),
+                "meta": new_meta,
+            }
+            try:
+                self._save_locked()
+            except StoreWriteError:
+                self.games = before
+                raise
+            return side, token, dict(new_meta)
 
     def friend_move(self, gid, token, ply, position):
         """Advance a friend game by one ply, or raise FriendError.

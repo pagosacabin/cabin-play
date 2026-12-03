@@ -1,7 +1,7 @@
 """0351 screenshots at 412px: Tier 3 open, with the Logistics worked example and the
-barbarian-herding paragraph each in frame. Also measures horizontal overflow at 412,
-390 and 360 px and prints the two new blocks' text so the visual claim is checkable
-against the source.
+barbarian-herding paragraph each fully in frame. Also measures horizontal overflow at
+412, 390 and 360 px, prints each new block's text and its viewport box (so the visual
+claim is checkable against the source), and confirms all four tiers still render.
 """
 import sys
 
@@ -31,26 +31,42 @@ with sync_playwright() as p:
         document.querySelectorAll('.docs .tier').forEach(e => { e.open = (e.id === 'tier-advanced'); });
     }""")
     page.wait_for_timeout(250)
+    print("tier 3 headings:", page.evaluate(
+        "() => Array.from(document.querySelectorAll('#tier-advanced h3')).map(h => h.textContent)"), flush=True)
 
-    adv = page.locator("#tier-advanced")
-    print("tier 3 headings:", adv.evaluate(
-        "el => Array.from(el.querySelectorAll('h3')).map(h => h.textContent)"), flush=True)
-
-    # the logistics block
-    logi = adv.locator("h3", has_text="Logistics in practice")
-    logi.scroll_into_view_if_needed()
-    page.evaluate("window.scrollBy(0, -60)")
-    page.wait_for_timeout(200)
-    print("logistics text:", " ".join(logi.evaluate(
-        "el => [el.textContent, el.nextElementSibling.textContent, el.nextElementSibling.nextElementSibling.textContent]"))[:1200], flush=True)
+    # the logistics block: scroll the h3 + its two paragraphs to the top of the frame and
+    # assert the whole block is inside the viewport before the shot
+    page.evaluate("""() => {
+        var h = Array.from(document.querySelectorAll('#tier-advanced h3')).find(x => x.textContent.indexOf('Logistics in practice') === 0);
+        h.scrollIntoView(); window.scrollBy(0, -60);
+    }""")
+    page.wait_for_timeout(250)
+    logi_box = page.evaluate("""() => {
+        var h = Array.from(document.querySelectorAll('#tier-advanced h3')).find(x => x.textContent.indexOf('Logistics in practice') === 0);
+        var p1 = h.nextElementSibling, p2 = p1.nextElementSibling;
+        var top = h.getBoundingClientRect().top, bottom = p2.getBoundingClientRect().bottom;
+        return { top: Math.round(top), bottom: Math.round(bottom), vh: window.innerHeight,
+                 fullyInFrame: top >= 0 && bottom <= window.innerHeight,
+                 text: [h.textContent, p1.textContent, p2.textContent].join(" ") };
+    }""")
+    print("logistics block box:", {k: logi_box[k] for k in ("top", "bottom", "vh", "fullyInFrame")}, flush=True)
+    print("logistics text:", logi_box["text"][:1300], flush=True)
     shot(page, "0351-docs-logistics-412")
 
     # the barbarian-herding paragraph
-    herd = adv.locator("p", has_text="Herding is a tactic")
-    herd.scroll_into_view_if_needed()
-    page.evaluate("window.scrollBy(0, -120)")
-    page.wait_for_timeout(200)
-    print("herding text:", herd.inner_text()[:1200], flush=True)
+    page.evaluate("""() => {
+        var p = Array.from(document.querySelectorAll('#tier-advanced p')).find(x => x.textContent.indexOf('Herding is a tactic') === 0);
+        p.scrollIntoView(); window.scrollBy(0, -120);
+    }""")
+    page.wait_for_timeout(250)
+    herd_box = page.evaluate("""() => {
+        var p = Array.from(document.querySelectorAll('#tier-advanced p')).find(x => x.textContent.indexOf('Herding is a tactic') === 0);
+        var r = p.getBoundingClientRect();
+        return { top: Math.round(r.top), bottom: Math.round(r.bottom), vh: window.innerHeight,
+                 fullyInFrame: r.top >= 0 && r.bottom <= window.innerHeight, text: p.textContent };
+    }""")
+    print("herding box in frame:", {k: herd_box[k] for k in ("top", "bottom", "vh", "fullyInFrame")}, flush=True)
+    print("herding text:", herd_box["text"][:1300], flush=True)
     shot(page, "0351-docs-herding-412")
 
     # whole Tier 3 in one tall capture

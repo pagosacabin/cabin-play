@@ -1,0 +1,24 @@
+SUITE 0336
+candidate http://127.0.0.1:52387/index.html
+base http://127.0.0.1:41267/index.html
+PASS  P1 Siege costs 10 and is researchable in fog-on and fog-off games  [{'cost': 10, 'offCan': True, 'offDid': True, 'onCan': True, 'onDid': True, 'techs': ['siege'], 'name': 'Siege'}]
+PASS  P2 militia-2 town: holds WITHOUT Siege, falls WITH it (same dice)  [without=neutral/2 | with=nord/0]
+PASS  P2b the page's round arithmetic shows '+ 2 siege' only in the Siege arm  [ vs 2 +  = 6. Won by 2 — the militia loses 1 but holds G2 with 1 left.]
+PASS  P3 the +2 does NOT apply against armies in the open (identical outcome)  [without=ember/3 with=ember/3]
+PASS  P4 Conqueror's first tech is Siege in >=90% of sampled games  [10/10]
+PASS  P4b Normal never researches Siege  [{'nord': ['smithing', 'fortification', 'cartography', 'banking', 'logistics'], 'ember': ['smithing', 'banking', 'logistics', 'fortification', 'cartography']}]
+  town-timing (median ply of first town capture): {"economist": {"siege": 5, "base": 5}, "explorer": {"siege": 12.0, "base": 12.0}, "conqueror": {"siege": 5.0, "base": 5.0}, "balanced": {"siege": 12.0, "base": 12.0}}
+FAIL  P6 Conqueror captures its first town earliest and sooner than pre-0336  [conqueror 5.0 vs base 5.0; all: {'economist': 5, 'explorer': 12.0, 'conqueror': 5.0, 'balanced': 12.0}]
+  audit: siege-arm nord win 45% draws 0% | base nord win 45% draws 0%
+  per archetype: {"economist": {"games": 10, "siege_pct": 70.0, "siege_second_pct": 0.0, "median_siege_ply": 15, "win_pct": 30.0}, "explorer": {"games": 10, "siege_pct": 80.0, "siege_second_pct": 0.0, "median_siege_ply": 17.0, "win_pct": 60.0}, "conqueror": {"games": 10, "siege_pct": 100.0, "siege_second_pct": 0.0, "median_siege_ply": 1.0, "win_pct": 40.0}, "balanced": {"games": 10, "siege_pct": 70.0, "siege_second_pct": 0.0, "median_siege_ply": 17, "win_pct": 50.0}}
+PASS  P7 no non-Conqueror archetype buys Siege second in >50% of games  [flagged: none]
+PASS  P7b first-mover share and draw rate reported for both arms (no draws introduced)  [siege 45%/0% vs base 45%/0%]
+PASS  P5 fog-off Normal-vs-Normal games identical to the 0338 page  [5/5]
+PASS  P5b Normal never buys Siege in the fog-off regression arm (check is not vacuous)  [with siege: none]
+PASS  P8a a share code keeps Siege  [['siege']]
+PASS  P8b prompt width <= 4000 chars and names both new techs  [3266 chars]
+PASS  P9 no page errors
+
+FAILS: ['P6 Conqueror captures its first town earliest and sooner than pre-0336']
+
+EXIT 1 in 3.3s

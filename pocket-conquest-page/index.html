@@ -4203,6 +4203,12 @@ var ADV_BUILD_TOWN_BONUS = 2;
 var ADV_ATTACK_TOWN_BONUS = 2;   // a winnable town/capital outranks a weaker plain
 var ADV_DEFEND = true;
 var ADV_TREASURE = true;
+// 0359: proof hook -- the strength mirror disables the detour for ONE side so the
+// same build plays old Advanced against new Advanced on identical seeds. The UI
+// never sets it; it is the only way to isolate this change from the engine it
+// lives in.
+var ADV_DETOUR_OFF = {};
+function detourEnabled(side) { return !ADV_DETOUR_OFF[side]; }
 var ADV_LOGISTICS_TWO = true;
 var ARCH_NAMES = { economist: "Economist", explorer: "Explorer", conqueror: "Conqueror", balanced: "Balanced" };
 var ARCH_ORDER = ["economist", "explorer", "conqueror", "balanced"];
@@ -4212,10 +4218,15 @@ var ARCH = {
   // Siege -> Smithing. The other three append it last (declared in the reply):
   // it is a military purchase and none of them is a military identity, so it
   // must not become everyone's second tech.
-  balanced:  { town: 0, reveal: 4, treasure: 0, funnel: 12, aggression: 1, garrison: false, research: ["banking", "cartography", "logistics", "smithing", "fortification", "siege"], buildOrder: "one" },
-  economist: { town: 16, reveal: 4, earlyReveal: 18, treasure: 0, funnel: 12, aggression: 1, garrison: true,  research: ["banking", "cartography", "fortification", "logistics", "smithing", "siege"], buildOrder: "one" },
-  explorer:  { town: 0, reveal: 6, treasure: 3, funnel: 12, aggression: 1, garrison: false, research: ["logistics", "cartography", "banking", "smithing", "fortification", "siege"], buildOrder: "one" },
-  conqueror: { town: 0, reveal: 3, treasure: 0, funnel: 14, aggression: 1, garrison: false, research: ["siege", "smithing", "logistics", "banking", "fortification", "cartography"], buildOrder: "one" }
+  // 0359: the treasure pull. `treasurePull` is the score gained per tile of
+  // approach to a treasure this side may legally know about; it must exceed the
+  // per-tile funnel weight or a detour can never pay for itself (the 0354 bot
+  // earned 0-3 against a 12-14 funnel cost, which is why it walked past gold).
+  // `treasureRange` is how many tiles out a detour is considered at all.
+  balanced:  { town: 0, reveal: 4, treasure: 0, treasurePull: 32, treasureRange: 4, funnel: 12, aggression: 1, garrison: false, research: ["banking", "cartography", "logistics", "smithing", "fortification", "siege"], buildOrder: "one" },
+  economist: { town: 16, reveal: 4, earlyReveal: 18, treasure: 0, treasurePull: 36, treasureRange: 4, funnel: 12, aggression: 1, garrison: true,  research: ["banking", "cartography", "fortification", "logistics", "smithing", "siege"], buildOrder: "one" },
+  explorer:  { town: 0, reveal: 6, treasure: 3, treasurePull: 30, treasureRange: 4, funnel: 12, aggression: 1, garrison: false, research: ["logistics", "cartography", "banking", "smithing", "fortification", "siege"], buildOrder: "one" },
+  conqueror: { town: 0, reveal: 3, treasure: 0, treasurePull: 15, treasureRange: 4, funnel: 14, aggression: 1, garrison: false, research: ["siege", "smithing", "logistics", "banking", "fortification", "cartography"], buildOrder: "one" }
 };
 function drawArchetype() { return ARCH_ORDER[Math.floor(Math.random() * ARCH_ORDER.length)]; }
 // The draw belongs to the game, not the page: it is stored on S (and therefore
@@ -4461,6 +4472,15 @@ function aiAdvancedTurn(side, foe, forcedArchetype) {
   // the stacks the strike pass handled do not get a second, generic move
   stacks = stacks.filter(function (id) { return !strikeTouched[id]; });
 
+  // 0359: the smallest movable stack is the scout. Under fog it peels off to
+  // lift fog when no known treasure is in reach; the rest of the army keeps the
+  // funnel line.
+  var scoutId = null, scoutMin = Infinity;
+  stacks.forEach(function (sid) {
+    var sm = movable(S.tiles[sid]);
+    if (sm > 0 && sm < scoutMin) { scoutMin = sm; scoutId = sid; }
+  });
+
   stacks.forEach(function (id) {
     if (S.winner) return;
     var t = S.tiles[id];
@@ -4470,6 +4490,24 @@ function aiAdvancedTurn(side, foe, forcedArchetype) {
     // 0335: null while the foe capital is still face-down; the funnel and the
     // two-tile march below are then skipped and the weighted step explores.
     var goal = foeCapitalKnown(side);
+
+    // 0359: the weighted step plus
+    //   - the treasure pull (progress-only, gated on legal knowledge), and
+    //   - for the smallest stack only, a scouting bonus (geometry only).
+    // The two are NOT summed: a treasure the side knows about outranks
+    // exploring, and scouting is what that stack does when no pull is in reach.
+    var isScoutStack = !!(scoutId && id === scoutId && detourEnabled(side));
+    function advScore(n) {
+      var v = stepScore(n, side, foe, W, strikeNow, townTargets);
+      var pull = treasurePull(n, id, side, W);
+      v += pull;
+      if (isScoutStack && S.fogOn !== false && !treasureInReach(id, side, W)) {
+        var flips = isRevealed(side, n) ? 0 : 1;
+        neighbors(n).forEach(function (m) { if (S.tiles[m] && !isRevealed(side, m)) flips++; });
+        v += 10 * flips - 2 * nearestUnseen(side, n);
+      }
+      return v;
+    }
 
     // a) defend a threatened stronghold (its capital or a town it owns).
     if (ADV_DEFEND) {
@@ -4531,30 +4569,48 @@ function aiAdvancedTurn(side, foe, forcedArchetype) {
       }
     }
 
-    // d) a two-tile Logistics march that closes the distance (no attack that move).
+    // d) a two-tile Logistics march, scored like any other step: the destination
+    //    must beat staying put, which lets it close on the funnel AND lets a
+    //    treasure the pull has already paid for win the same comparison. A
+    //    Logistics owner therefore detours instead of being locked to the funnel.
     if (ADV_LOGISTICS_TWO && goal && hasTech(side, "logistics")) {
       var dests = moveDestinationsView(id, side);
-      var best2 = null, bestD = manhattan(id, goal);
-      Object.keys(dests).forEach(function (n) {
-        if (dests[n] !== 2) return;
-        var nt = S.tiles[n];
-        // Same fog rule: never skip a destination because of a hidden defender.
-        if (!nt || (isAttackTarget(nt, side) && isRevealed(side, n))) return;
-        var d = manhattan(n, goal);
-        if (d < bestD) { bestD = d; best2 = n; }
-      });
-      if (best2 && bestD < manhattan(id, goal)) { doMove(side, id, best2, garrisonCount(t, side, myCount, W), null); return; }
+      var best2 = null;
+      if (detourEnabled(side)) {
+        // 0359: scored like any other step -- the destination must beat staying
+        // put, so it can close on the funnel AND a treasure the pull has already
+        // paid for can win the same comparison. A Logistics owner can detour.
+        var best2Score = advScore(id);
+        Object.keys(dests).forEach(function (n) {
+          if (dests[n] !== 2) return;
+          var nt = S.tiles[n];
+          if (!nt || (isAttackTarget(nt, side) && isRevealed(side, n))) return;
+          var sc2 = advScore(n);
+          if (sc2 > best2Score) { best2Score = sc2; best2 = n; }
+        });
+      } else {
+        // pre-0359 behaviour, kept for the mirror suite's control side.
+        var bestD = manhattan(id, goal);
+        Object.keys(dests).forEach(function (n) {
+          if (dests[n] !== 2) return;
+          var nt2 = S.tiles[n];
+          if (!nt2 || (isAttackTarget(nt2, side) && isRevealed(side, n))) return;
+          var d2 = manhattan(n, goal);
+          if (d2 < bestD) { bestD = d2; best2 = n; }
+        });
+      }
+      if (best2) { doMove(side, id, best2, garrisonCount(t, side, myCount, W), null); return; }
     }
 
     // e) the weighted step: funnel pressure, town-seeking, revealing, treasure.
     //    This is the phase where 0326 changes the most: the old funnel only
     //    closed on the enemy capital, so a town off that line was never claimed.
-    var stay = stepScore(id, side, foe, W, strikeNow, townTargets);
+    var stay = advScore(id);
     var best = null, bestScore = stay;
     ns.forEach(function (n) {
       var nt = S.tiles[n];
       if (isAttackTarget(nt, side) && isRevealed(side, n)) return;
-      var score = stepScore(n, side, foe, W, strikeNow, townTargets);
+      var score = advScore(n);
       if (score > bestScore) { bestScore = score; best = n; }
     });
 
@@ -4567,7 +4623,7 @@ function aiAdvancedTurn(side, foe, forcedArchetype) {
         return !(isAttackTarget(nt, side) && isRevealed(side, n));
       });
       if (!legal.length) return;                       // boxed in: nothing legal
-      legal.sort(function (a, b) { return stepScore(b, side, foe, W, strikeNow, townTargets) - stepScore(a, side, foe, W, strikeNow, townTargets); });
+      legal.sort(function (a, b) { return advScore(b) - advScore(a); });
       best = legal[0];
     }
     if (best) doMove(side, id, best, garrisonCount(t, side, myCount, W), null);
@@ -4592,6 +4648,46 @@ function buildScore(side, id, foe, W) {
 function garrisonCount(t, side, myCount, W) {
   if (W.garrison && t && t.terrain === "town" && t.owner === side && myCount > 1) return myCount - 1;
   return myCount;
+}
+
+// 0359: what a step from `fromId` to `n` earns by closing on a treasure the side
+// may legally know about -- scouted (isRevealed) or on a Cartography map
+// (isMapped); an unseen, unmapped tile contributes nothing, so no hidden
+// contents are ever read. Only PROGRESS pays (dn < dc), so a stack cannot camp
+// beside a treasure for score, and `treasureRange` caps how far off the line a
+// detour is considered at all. Called only for the forager stack.
+function treasurePull(n, fromId, side, W) {
+  if (!(W.treasurePull > 0) || !detourEnabled(side)) return 0;
+  var reach = W.treasureRange || 3, best = 0;
+  Object.keys(S.tiles).forEach(function (tid) {
+    var tt = S.tiles[tid];
+    if (!tt || !tt.treasure) return;
+    if (tt.owner === side) return;      // already ours (a held relic) -- nothing to claim
+    if (!(isRevealed(side, tid) || isMapped(side, tid))) return;
+    var dn = manhattan(n, tid);
+    if (dn > reach) return;
+    var dc = fromId ? manhattan(fromId, tid) : dn + 1;
+    if (dn >= dc) return;
+    var b = W.treasurePull * (dc - dn);
+    if (b > best) best = b;
+  });
+  return best;
+}
+
+// 0359: is a treasure this side may legally know about within the pull's reach of
+// `fromId`? The scout uses it to stay home: a known treasure outranks exploring,
+// so the scouting bonus is suppressed while one is in reach.
+function treasureInReach(fromId, side, W) {
+  if (!(W.treasurePull > 0) || !detourEnabled(side)) return false;
+  var reach = W.treasureRange || 3, found = false;
+  Object.keys(S.tiles).forEach(function (tid) {
+    if (found) return;
+    var tt = S.tiles[tid];
+    if (!tt || !tt.treasure || tt.owner === side) return;
+    if (!(isRevealed(side, tid) || isMapped(side, tid))) return;
+    if (manhattan(fromId, tid) <= reach) found = true;
+  });
+  return found;
 }
 
 // How good it is for `side` to stand on tile `n`. Everything that is not the
@@ -4622,6 +4718,10 @@ function stepScore(n, side, foe, W, strikeTile, townTargets) {
   // 0332: the town contest. Only winnable, revealed, unclaimed towns inside the
   // early-game window are in the list (see aiAdvancedTurn), so this pulls a stack
   // onto the nearest one instead of feeding it to a militia wall.
+  // 0359: the treasure pull has the town pull's shape, but its gate is the
+  // knowledge rule itself: a treasure counts only if this side has scouted the
+  // tile (isRevealed) or holds a Cartography map entry for it (isMapped). An
+  // unseen, unmapped treasure contributes nothing -- no contents are read.
   if (seen && townTargets && townTargets.length) {
     var pull = 0;
     townTargets.forEach(function (tid) {

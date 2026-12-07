@@ -1,0 +1,29 @@
+SUITE 0326
+candidate http://127.0.0.1:53455/index.html
+base http://127.0.0.1:40225/index.html
+   opening population: 160/400 layouts satisfy both criteria for all four archetypes
+PASS  A1 advanced builds on its first turn on the pinned layout  [[{"arch": "economist", "builtT1": true, "contested": true, "plies": 2}, {"arch": "explorer", "builtT1": true, "contested": true, "plies": 2}, {"arch": "conqueror", "builtT1": true, "contested": true, "plies": 2}, {"arch": "balanced", "builtT1": true, "contested": true, "plies": 2}]]
+PASS  A1 by turn 5 it has taken or is assaulting a town (pinned layout; 160/400 layouts overall)  [[]]
+PASS  A2 the boxed stack does not freeze: it leaves armies / the capital  [{"cap": "E2", "startArmies": 4, "capAfter": 6, "moved": 1, "log": ["Ember Court builds 1 army at E2 Emberhold (\u22125 gold).", "Ember Court builds 1 army at E2 Emberhold (\u22125 gold)."]}]
+   separation {"economist": {"wins": 29, "draws": 0, "n": 60, "pct": 48.3}, "explorer": {"wins": 45, "draws": 0, "n": 60, "pct": 75}, "conqueror": {"wins": 25, "draws": 0, "n": 60, "pct": 41.7}, "balanced": {"wins": 39, "draws": 0, "n": 60, "pct": 65}, "pooled": {"wins": 117, "draws": 0, "n": 200, "pct": 58.5}}
+FAIL  A3 pooled Advanced vs Normal >= 60% (58.5%, 117/200)
+FAIL  A3 economist vs Normal >= 50% (48.3%, 29/60)
+PASS  A3 explorer vs Normal >= 50% (75.0%, 45/60)
+FAIL  A3 conqueror vs Normal >= 50% (41.7%, 25/60)
+PASS  A3 balanced vs Normal >= 50% (65.0%, 39/60)
+PASS  A4 the poisoned tiles are invisible in the bot's own view  [[{"arch": "economist", "same": true, "viewSame": true, "samples": 24}, {"arch": "explorer", "same": true, "viewSame": true, "samples": 24}, {"arch": "conqueror", "same": true, "viewSame": true, "samples": 24}, {"arch": "balanced", "same": true, "viewSame": true, "samples": 24}]]
+PASS  A4 no archetype decision changes when the hidden tiles are poisoned  [[{"arch": "economist", "same": true, "viewSame": true, "samples": 24}, {"arch": "explorer", "same": true, "viewSame": true, "samples": 24}, {"arch": "conqueror", "same": true, "viewSame": true, "samples": 24}, {"arch": "balanced", "same": true, "viewSame": true, "samples": 24}]]
+   draw {"counts": {"economist": 24, "explorer": 27, "conqueror": 33, "balanced": 16}, "restored": "conqueror", "freshArch": null}
+PASS  A5 archetype draw is roughly uniform over 100 starts (min 16, max 33)  [{"economist": 24, "explorer": 27, "conqueror": 33, "balanced": 16}]
+PASS  A5 the draw survives encode/decode  [conqueror]
+PASS  A5 a fresh game has drawn nothing  [None]
+PASS  A5 the game-over banner names the archetype  [Nordhold wins — Emberhold has fallen.  Ember played Economist.]
+PASS  A7 no page errors
+PASS  A6 10/10 seeded Normal games byte-identical to the 0325 page (10/10)
+
+3 checks failed
+  FAIL A3 pooled Advanced vs Normal >= 60% (58.5%, 117/200)
+  FAIL A3 economist vs Normal >= 50% (48.3%, 29/60)
+  FAIL A3 conqueror vs Normal >= 50% (41.7%, 25/60)
+
+EXIT 1 in 7.4s

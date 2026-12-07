@@ -4223,10 +4223,15 @@ var ARCH = {
   // per-tile funnel weight or a detour can never pay for itself (the 0354 bot
   // earned 0-3 against a 12-14 funnel cost, which is why it walked past gold).
   // `treasureRange` is how many tiles out a detour is considered at all.
-  balanced:  { town: 0, reveal: 4, treasure: 0, treasurePull: 32, treasureRange: 4, funnel: 12, aggression: 1, garrison: false, research: ["banking", "cartography", "logistics", "smithing", "fortification", "siege"], buildOrder: "one" },
-  economist: { town: 16, reveal: 4, earlyReveal: 18, treasure: 0, treasurePull: 36, treasureRange: 4, funnel: 12, aggression: 1, garrison: true,  research: ["banking", "cartography", "fortification", "logistics", "smithing", "siege"], buildOrder: "one" },
-  explorer:  { town: 0, reveal: 6, treasure: 3, treasurePull: 30, treasureRange: 4, funnel: 12, aggression: 1, garrison: false, research: ["logistics", "cartography", "banking", "smithing", "fortification", "siege"], buildOrder: "one" },
-  conqueror: { town: 0, reveal: 3, treasure: 0, treasurePull: 15, treasureRange: 4, funnel: 14, aggression: 1, garrison: false, research: ["siege", "smithing", "logistics", "banking", "fortification", "cartography"], buildOrder: "one" }
+  // 0359 iteration 2: `split` is how many armies a stack peels off as a scout
+  // (0 = never), `splitMin` the movable count a stack must have to spare them,
+  // and `scoutPull` how far a scout will travel to a treasure it may legally
+  // know about. The main body no longer detours: `treasurePull` is spent only by
+  // a scout stack, so a claim costs the funnel a scout, not the whole army.
+  balanced:  { town: 0, reveal: 4, treasure: 0, treasurePull: 32, treasureRange: 4, split: 1, splitMin: 4, scoutRange: 8, funnel: 12, aggression: 1, garrison: false, research: ["banking", "cartography", "logistics", "smithing", "fortification", "siege"], buildOrder: "one" },
+  economist: { town: 16, reveal: 4, earlyReveal: 18, treasure: 0, treasurePull: 36, treasureRange: 4, split: 1, splitMin: 4, scoutRange: 8, funnel: 12, aggression: 1, garrison: true,  research: ["banking", "cartography", "fortification", "logistics", "smithing", "siege"], buildOrder: "one" },
+  explorer:  { town: 0, reveal: 6, treasure: 3, treasurePull: 30, treasureRange: 4, split: 2, splitMin: 4, scoutRange: 8, funnel: 12, aggression: 1, garrison: false, research: ["logistics", "cartography", "banking", "smithing", "fortification", "siege"], buildOrder: "one" },
+  conqueror: { town: 0, reveal: 3, treasure: 0, treasurePull: 15, treasureRange: 4, split: 1, splitMin: 4, scoutRange: 8, funnel: 14, aggression: 1, garrison: false, research: ["siege", "smithing", "logistics", "banking", "fortification", "cartography"], buildOrder: "one" }
 };
 function drawArchetype() { return ARCH_ORDER[Math.floor(Math.random() * ARCH_ORDER.length)]; }
 // The draw belongs to the game, not the page: it is stored on S (and therefore
@@ -4472,15 +4477,9 @@ function aiAdvancedTurn(side, foe, forcedArchetype) {
   // the stacks the strike pass handled do not get a second, generic move
   stacks = stacks.filter(function (id) { return !strikeTouched[id]; });
 
-  // 0359: the smallest movable stack is the scout. Under fog it peels off to
-  // lift fog when no known treasure is in reach; the rest of the army keeps the
-  // funnel line.
-  var scoutId = null, scoutMin = Infinity;
-  stacks.forEach(function (sid) {
-    var sm = movable(S.tiles[sid]);
-    if (sm > 0 && sm < scoutMin) { scoutMin = sm; scoutId = sid; }
-  });
-
+  // 0359 iteration 2: a scout is any stack of at most two armies that is not
+  // garrisoning an owned town -- the shape a split produces. It is not a named
+  // "smallest stack" any more: every scout follows through on its own.
   stacks.forEach(function (id) {
     if (S.winner) return;
     var t = S.tiles[id];
@@ -4491,23 +4490,7 @@ function aiAdvancedTurn(side, foe, forcedArchetype) {
     // two-tile march below are then skipped and the weighted step explores.
     var goal = foeCapitalKnown(side);
 
-    // 0359: the weighted step plus
-    //   - the treasure pull (progress-only, gated on legal knowledge), and
-    //   - for the smallest stack only, a scouting bonus (geometry only).
-    // The two are NOT summed: a treasure the side knows about outranks
-    // exploring, and scouting is what that stack does when no pull is in reach.
-    var isScoutStack = !!(scoutId && id === scoutId && detourEnabled(side));
-    function advScore(n) {
-      var v = stepScore(n, side, foe, W, strikeNow, townTargets);
-      var pull = treasurePull(n, id, side, W);
-      v += pull;
-      if (isScoutStack && S.fogOn !== false && !treasureInReach(id, side, W)) {
-        var flips = isRevealed(side, n) ? 0 : 1;
-        neighbors(n).forEach(function (m) { if (S.tiles[m] && !isRevealed(side, m)) flips++; });
-        v += 10 * flips - 2 * nearestUnseen(side, n);
-      }
-      return v;
-    }
+
 
     // a) defend a threatened stronghold (its capital or a town it owns).
     if (ADV_DEFEND) {
@@ -4567,6 +4550,59 @@ function aiAdvancedTurn(side, foe, forcedArchetype) {
           return;
         }
       }
+    }
+
+    // 0359 iteration 2: split-scout. Only after the defensive and assault phases
+    // have had the whole army: the main body's step is decided first, and a spare
+    // 1-2 armies peel off only toward a square the main body is not taking, so a
+    // claim costs a scout rather than the army's punch. The remainder then plays
+    // its normal move below, on the same turn.
+    if (detourEnabled(side) && W.split > 0 && !S.winner) {
+      var mStep = null, mScore = stepScore(id, side, foe, W, strikeNow, townTargets);
+      ns.forEach(function (n) {
+        var mt = S.tiles[n];
+        if (!mt || (isAttackTarget(mt, side) && isRevealed(side, n))) return;
+        var sc = stepScore(n, side, foe, W, strikeNow, townTargets);
+        if (sc > mScore) { mScore = sc; mStep = n; }
+      });
+      var sp = splitScoutTarget(id, side, W, mStep);
+      if (sp && doMove(side, id, sp.to, sp.count, null)) {
+        S.splitCount = S.splitCount || {};
+        S.splitCount[side] = (S.splitCount[side] || 0) + 1;
+        S.splitLog = S.splitLog || [];
+        S.splitLog.push({ side: side, from: id, to: sp.to, count: sp.count, ply: S.ply });
+        t = S.tiles[id];
+        if (!t || t.owner !== side) return;
+        myCount = movable(t);
+        if (myCount <= 0) return;
+      }
+    }
+    // 0359 iteration 2: a scout is a stack of at most two armies that is not
+    // garrisoning an owned town -- the shape a split produces. It follows through
+    // on its own: unseen tiles first, known treasures second, no funnel pull.
+    // Defence (a) and the winning assault (b) already ran, so a scout still
+    // fights when it should and still holds a threatened stronghold.
+    var isScoutStack = detourEnabled(side) && myCount <= 2 && !(t.terrain === "town" && t.owner === side);
+    function advScore(n) {
+      var v = stepScore(n, side, foe, W, strikeNow, townTargets);
+      if (!isScoutStack) {
+        // 0359 iteration 2: with the fog off every treasure is visible, so a
+        // detour costs the main body nothing it could not see; with the fog on,
+        // only a scout leaves the line (the split-scout rule). Either way no
+        // hidden contents are read -- treasurePull's own gate sees to that.
+        if (S.fogOn === false) v += treasurePull(n, id, side, W);
+        return v;
+      }
+      // the shared step score charges the funnel; a scout does not pay it
+      var g = foeCapitalKnown(side);
+      if (g) v += W.funnel * manhattan(n, g);
+      v += treasurePull(n, id, side, W);
+      if (S.fogOn !== false) {
+        var flips = isRevealed(side, n) ? 0 : 1;
+        neighbors(n).forEach(function (m) { if (S.tiles[m] && !isRevealed(side, m)) flips++; });
+        v += 12 * flips - 3 * nearestUnseen(side, n);
+      }
+      return v;
     }
 
     // d) a two-tile Logistics march, scored like any other step: the destination
@@ -4656,9 +4692,9 @@ function garrisonCount(t, side, myCount, W) {
 // contents are ever read. Only PROGRESS pays (dn < dc), so a stack cannot camp
 // beside a treasure for score, and `treasureRange` caps how far off the line a
 // detour is considered at all. Called only for the forager stack.
-function treasurePull(n, fromId, side, W) {
+function treasurePull(n, fromId, side, W, reachOverride) {
   if (!(W.treasurePull > 0) || !detourEnabled(side)) return 0;
-  var reach = W.treasureRange || 3, best = 0;
+  var reach = reachOverride || W.treasureRange || 3, best = 0;
   Object.keys(S.tiles).forEach(function (tid) {
     var tt = S.tiles[tid];
     if (!tt || !tt.treasure) return;
@@ -4688,6 +4724,44 @@ function treasureInReach(fromId, side, W) {
     if (manhattan(fromId, tid) <= reach) found = true;
   });
   return found;
+}
+
+// 0359 iteration 2: the split-scout. A stack with armies to spare peels 1-2 off
+// toward a treasure it may legally know about (revealed or mapped, either fog
+// mode) or, under fog, toward the nearest unseen tile -- the explorer's opening
+// habit, applied to the bot's own army. Every read is legality-gated: an unseen
+// tile contributes its geometry only, never its contents, and a treasure counts
+// only when it is revealed or on a Cartography map. `mainStep` is the step the
+// main body is about to take; the scout must go somewhere else, or the split
+// buys nothing. Returns {to, count} or null.
+function splitScoutTarget(fromId, side, W, mainStep) {
+  if (!detourEnabled(side) || !(W.split > 0)) return null;
+  var t = S.tiles[fromId];
+  if (!t || t.owner !== side) return null;
+  if (movable(t) < (W.splitMin || 5)) return null;
+  if (S.ply > 12) return null;                       // early game only
+  if ((S.splitCount && S.splitCount[side]) >= 2) return null;   // cap: 2 per side
+  var best = null, bestScore = 0;
+  neighbors(fromId).forEach(function (n) {
+    var nt = S.tiles[n];
+    if (!nt) return;
+    if (mainStep && n === mainStep) return;          // the main move covers it
+    if (isAttackTarget(nt, side) && isRevealed(side, n)) return;  // never a suicide step
+    var sc = treasurePull(n, fromId, side, W);        // progress toward a known treasure
+    if (nt.treasure && !nt.owner && (isRevealed(side, n) || isMapped(side, n))) sc += 40;
+    if (S.fogOn !== false) {
+      var unseen = isRevealed(side, n) ? 0 : 1;
+      neighbors(n).forEach(function (m) { if (S.tiles[m] && !isRevealed(side, m)) unseen++; });
+      sc += 6 * unseen - 2 * nearestUnseen(side, n);
+    }
+    if (sc > bestScore) { bestScore = sc; best = n; }
+  });
+  if (!best) return null;
+  // Always leave at least three armies on the main tile, so the split creates a
+  // scout without turning the army itself into one.
+  var count = Math.min(W.split, movable(t) - 3);
+  if (count <= 0) return null;
+  return { to: best, count: count };
 }
 
 // How good it is for `side` to stand on tile `n`. Everything that is not the

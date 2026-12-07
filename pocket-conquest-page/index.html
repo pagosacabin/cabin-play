@@ -4480,10 +4480,14 @@ function aiAdvancedTurn(side, foe, forcedArchetype) {
   // 0359 iteration 2: a scout is any stack of at most two armies that is not
   // garrisoning an owned town -- the shape a split produces. It is not a named
   // "smallest stack" any more: every scout follows through on its own.
-  stacks.forEach(function (id) {
-    if (S.winner) return;
-    var t = S.tiles[id];
-    if (!t || t.owner !== side || movable(t) <= 0) return;
+  // 0361 (Nova MAJOR): every stack AIMS before anyone SPLITS. Phase (b) reads a
+  // neighbouring friendly stack's movable count for support, so an earlier
+  // stack's split -- which moves armies off a friendly tile -- must not be able
+  // to change a later stack's assault. Every (a) defend and (b) assault decision
+  // therefore runs for the whole side first; the adjacent-treasure claim, the
+  // split and the remainder's normal move follow in a second pass, on the same
+  // turn. (The split's remainder is still fresh: doMove spends only the movers.)
+  function aimStack(id, t) {
     var myCount = movable(t);
     var ns = neighbors(id);
     // 0335: null while the foe capital is still face-down; the funnel and the
@@ -4508,13 +4512,13 @@ function aiAdvancedTurn(side, foe, forcedArchetype) {
       for (var ti = 0; ti < threats.length; ti++) {
         var th = threats[ti];
         if (th === id) continue;
-        if (ns.indexOf(th) >= 0) { doMove(side, id, th, myCount, null); return; }
+        if (ns.indexOf(th) >= 0) { doMove(side, id, th, myCount, null); return true; }
         var step = neighbors(th).filter(function (n) {
           var nt = S.tiles[n];
           // A face-down neighbour is unknown: it may be interposed through.
           return ns.indexOf(n) >= 0 && !(isAttackTarget(nt, side) && isRevealed(side, n));
         });
-        if (step.length) { doMove(side, id, step[0], myCount, null); return; }
+        if (step.length) { doMove(side, id, step[0], myCount, null); return true; }
       }
     }
 
@@ -4539,7 +4543,30 @@ function aiAdvancedTurn(side, foe, forcedArchetype) {
       }
       if (wins && (!target || targetScore(n) < targetScore(target))) { target = n; supportId = helpId; }
     });
-    if (target) { doMove(side, id, target, garrisonCount(t, side, myCount, W), supportId); return; }
+    if (target) { doMove(side, id, target, garrisonCount(t, side, myCount, W), supportId); return true; }
+
+    return false;
+  }
+
+  var pending = [];
+  stacks.forEach(function (id) {
+    if (S.winner) return;
+    var t = S.tiles[id];
+    if (!t || t.owner !== side || movable(t) <= 0) return;
+    if (aimStack(id, t)) return;              // defended or assaulted: spent
+    pending.push(id);
+  });
+
+  // ---- second pass: claim, split, then the remainder's normal move ----------
+  // Nothing decided here can change an assault: every (a)/(b) decision above is
+  // already made, so a split can never disarm another stack's attack.
+  pending.forEach(function (id) {
+    if (S.winner) return;
+    var t = S.tiles[id];
+    if (!t || t.owner !== side || movable(t) <= 0) return;
+    var myCount = movable(t);
+    var ns = neighbors(id);
+    var goal = foeCapitalKnown(side);
 
     // c) claim an adjacent revealed treasure that is not a fight.
     if (ADV_TREASURE) {
@@ -4558,11 +4585,19 @@ function aiAdvancedTurn(side, foe, forcedArchetype) {
     // claim costs a scout rather than the army's punch. The remainder then plays
     // its normal move below, on the same turn.
     if (detourEnabled(side) && W.split > 0 && !S.winner) {
-      var mStep = null, mScore = stepScore(id, side, foe, W, strikeNow, townTargets);
+      // 0361 (Nova NIT 3): the guard is scored with advScore -- the same score
+      // the main body's step uses below -- so the split can never target the
+      // square the main body itself takes. stepScore alone omits the fog-off
+      // treasure pull, which is exactly what made the two disagree.
+      // 0361 (Nova NIT 3): the guard is scored with advScore -- the same score
+      // the main body's step uses below -- so the split can never target the
+      // square the main body itself takes. stepScore alone omits the fog-off
+      // treasure pull, which is exactly what made the two disagree.
+      var mStep = null, mScore = advScore(id, myCount);
       ns.forEach(function (n) {
         var mt = S.tiles[n];
         if (!mt || (isAttackTarget(mt, side) && isRevealed(side, n))) return;
-        var sc = stepScore(n, side, foe, W, strikeNow, townTargets);
+        var sc = advScore(n, myCount);
         if (sc > mScore) { mScore = sc; mStep = n; }
       });
       var sp = splitScoutTarget(id, side, W, mStep);
@@ -4582,8 +4617,12 @@ function aiAdvancedTurn(side, foe, forcedArchetype) {
     // on its own: unseen tiles first, known treasures second, no funnel pull.
     // Defence (a) and the winning assault (b) already ran, so a scout still
     // fights when it should and still holds a threatened stronghold.
-    var isScoutStack = detourEnabled(side) && myCount <= 2 && !(t.terrain === "town" && t.owner === side);
-    function advScore(n) {
+    // 0361: advScore takes the count it scores for, so the split guard can score
+    // the main body's step before the split and the remainder can score its own
+    // after it. Omitted = the stack's current movable count.
+    function advScore(n, cnt) {
+      if (cnt === undefined) cnt = myCount;
+      var isScoutStack = detourEnabled(side) && cnt <= 2 && !(t.terrain === "town" && t.owner === side);
       var v = stepScore(n, side, foe, W, strikeNow, townTargets);
       if (!isScoutStack) {
         // 0359 iteration 2: with the fog off every treasure is visible, so a
@@ -5732,6 +5771,13 @@ function encodeState() {
   // off -- a share-code game flips consistently on both sides. A code from
   // before the switch carries neither field and decodes as fog On (below).
   if (!legacy) {
+    // 0361 (Nova MINOR): the split cap is game state, so it travels in the code.
+    // Without it a saved or shared game resets the two-split cap and a side can
+    // keep splitting after a reload. Only written when one was used, so an
+    // untouched game's code is byte-identical to iteration 2's.
+    if (S.splitCount && ((S.splitCount.nord | 0) > 0 || (S.splitCount.ember | 0) > 0)) {
+      slim.splitCount = { nord: S.splitCount.nord | 0, ember: S.splitCount.ember | 0 };
+    }
     slim.fogOn = S.fogOn !== false;
     if (S.fogOn === false && S.fogSnap && S.fogSnap.nord && S.fogSnap.ember) {
       slim.fogSnap = { nord: S.fogSnap.nord.slice(), ember: S.fogSnap.ember.slice() };
@@ -5852,6 +5898,13 @@ function decodeState(code, opts) {
   // 0326: a code written by an Advanced game carries its archetype; codes from
   // before it (and all Normal/Noob games) carry nothing and start undrawn.
   fresh.arch = (slim.arch && ARCH_NAMES[slim.arch]) ? slim.arch : null;
+  // 0361 (Nova MINOR): the split cap, decoded. A code from before this field
+  // carries none and decodes as 0/0 -- the cap is unspent, exactly as it was on
+  // the page that wrote it.
+  fresh.splitCount = {
+    nord: Math.max(0, (slim.splitCount && slim.splitCount.nord) | 0),
+    ember: Math.max(0, (slim.splitCount && slim.splitCount.ember) | 0)
+  };
   fresh.gold = { nord: slim.gold.nord | 0, ember: slim.gold.ember | 0 };
   fresh.turn = slim.turn === "ember" ? "ember" : "nord";
   fresh.ply = slim.ply | 0 || 1;

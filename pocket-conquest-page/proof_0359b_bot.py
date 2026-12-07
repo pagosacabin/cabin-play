@@ -141,6 +141,10 @@ window.__fogHonesty = function (detourOn) {
     S.tiles[stack].owner = 'ember'; S.tiles[stack].armies = 5; S.tiles[stack].immobile = 1; S.tiles[stack].militia = 0;
     if (reveal) S.tiles[tre].treasure = { kind: 'gold', bonus: null };
     S.fog.ember = [cap.ember, stack, mid].concat(neighbors(cap.ember)).concat(neighbors(stack));
+    // 0361 (Nova NIT 4): the revealed fixture must actually REVEAL the treasure.
+    // Iteration 2 set the treasure but left C4 out of the fog set, so "claimed
+    // within two turns" could only ever have been proved against a hidden tile.
+    if (reveal) S.fog.ember.push(tre);
     S.fog.nord = [cap.nord].concat(neighbors(cap.nord));
     S.techs.ember = []; S.techs.nord = [];
     S.gold.nord = 0; S.gold.ember = 0;
@@ -173,6 +177,36 @@ window.__fogHonesty = function (detourOn) {
   }
   if (typeof ADV_DETOUR_OFF === "object") ADV_DETOUR_OFF = {};
   return { hidden: hidden, visible: visible, claimedTurn: claimedTurn };
+};
+// 0361 (Nova NIT 4): the two-tile fixture above is claimed even with NO treasure
+// in it -- the stack's natural opening path crosses C4 -- so its "within two
+// turns" reading cannot be evidence of attraction. This probe puts the treasure
+// three tiles out, off that path: with it revealed the pull walks the stack east
+// and claims, with the tile empty the stack never goes there.
+window.__fogAttract = function (turns) {
+  function run(reveal) {
+    window.__setSeed(778);
+    S = newState(fixedLayout(V11_SHAPE));
+    window.__clearBoardExtras();
+    S.winner = null; S.fogOn = true; S.fog = { nord: [], ember: [] };
+    var capE = capitalOf('ember'), capN = capitalOf('nord');
+    S.tiles['A4'].owner = 'ember'; S.tiles['A4'].armies = 5; S.tiles['A4'].immobile = 1;
+    if (reveal) S.tiles['D4'].treasure = { kind: 'gold', bonus: null };
+    S.fog.ember = [capE, 'A4', 'B4', 'C4'].concat(neighbors(capE)).concat(neighbors('A4'));
+    if (reveal) S.fog.ember.push('D4');
+    S.fog.nord = [capN].concat(neighbors(capN));
+    S.techs.ember = []; S.techs.nord = [];
+    S.gold.nord = 0; S.gold.ember = 0;
+    S.splitLog = []; S.splitCount = { nord: 0, ember: 0 };
+    var claimed = null;
+    for (var k = 0; k < turns && claimed === null; k++) {
+      aiTakeTurn('ember', 'advanced', 'balanced');
+      if (S.tiles['D4'].owner === 'ember') claimed = k;
+      endPly(); if (S.winner) break; endPly();
+    }
+    return claimed;
+  }
+  return { revealed: run(true), hidden: run(false) };
 };
 """
 
@@ -240,12 +274,32 @@ window.__gateTrace = function (n, arch) {
     S = newState(randomLayout(V11_SHAPE));
     S.winner = null; S.fogOn = true; S.arch = arch;
     var trace = [];
+    // 0361 (Nova NIT 5): compare the FULL state per ply, not a tile/resource
+    // summary -- every per-tile counter (spent, immobile, militia, barbarians,
+    // camp, acquiredPly, treasure kind+bonus) plus gold, ply, turn, fog, map,
+    // techs and winner. encodeState()'s code is version-tagged (0361 adds a
+    // splitCount field), so a cross-page byte compare of the code would fail by
+    // construction; this serialisation is the same on both pages and is the
+    // stronger claim the summary could not make.
+    function fullHash() {
+      var parts = Object.keys(S.tiles).sort().map(function (id) {
+        var t = S.tiles[id];
+        return [id, t.owner || '-', t.armies, t.spent || 0, t.immobile || 0, t.militia || 0,
+                t.barbarians || 0, t.camp ? 1 : 0, t.acquiredPly || 0,
+                t.treasure ? (t.treasure.kind + '/' + (t.treasure.bonus || '')) : '-'].join(':');
+      });
+      return JSON.stringify({
+        tiles: parts.join(','),
+        gold: [S.gold.nord, S.gold.ember], ply: S.ply, turn: S.turn,
+        winner: S.winner || null, arch: S.arch || null, fogOn: S.fogOn !== false,
+        fog: S.fog ? { nord: S.fog.nord.slice().sort(), ember: S.fog.ember.slice().sort() } : null,
+        techs: { nord: techsOf('nord').slice().sort(), ember: techsOf('ember').slice().sort() },
+        map: S.map ? { nord: (S.map.nord || []).slice().sort(), ember: (S.map.ember || []).slice().sort() } : null
+      });
+    }
     for (var p = 0; p < 12 && !S.winner; p++) {
       aiTakeTurn(S.turn, 'advanced', arch);
-      trace.push(Object.keys(S.tiles).sort().map(function (id) {
-        var t = S.tiles[id];
-        return id + ':' + (t.owner || '-') + ':' + t.armies + ':' + t.militia + ':' + (t.treasure ? 1 : 0);
-      }).join(',') + '|' + S.gold.nord + '|' + S.gold.ember + '|' + S.turn);
+      trace.push(fullHash());
       if (!S.winner) endPly();
     }
     out.push(trace);
@@ -255,6 +309,151 @@ window.__gateTrace = function (n, arch) {
 };
 """
 
+
+
+ORDER_JS = PRELUDE + r"""
+// 0361 (Nova MAJOR): the ordering invariant. Every assault (a doMove onto an
+// attack target) must run BEFORE any split in the same turn, so a split can
+// never reduce the support a later stack's assault reads or receives. Same
+// source runs on the iteration-2 page, which is where the violation is shown.
+window.__splitOrder = function (games) {
+  var out = { games: games, turns: 0, assaults: 0, splits: 0, splitLogSplits: 0,
+              splitBeforeAssault: 0, supportSplitEarlier: 0, unclassified: 0 };
+  for (var g = 0; g < games; g++) {
+    window.__setSeed(7000 + g * 37);
+    S = newState(randomLayout(V11_SHAPE));
+    S.winner = null; S.fogOn = (g % 2 === 1); S.arch = ARCH_ORDER[g % ARCH_ORDER.length];
+    var arch = S.arch;
+    // A split needs movable >= 4, and a capital starts with 3 (nord) / 4 (ember),
+    // so the ordering only has anything to order from the second turn on: play
+    // eight plies and judge each side's turn separately, which is the scope of
+    // the invariant.
+    for (var turn = 0; turn < 8 && !S.winner; turn++) {
+      var log = [];
+      var _dm = doMove;
+      doMove = function (side2, from, to, count, support) {
+        var mv = movable(S.tiles[from]);
+        // an assault is a step onto an ADJACENT attack target; a two-tile
+        // Logistics move at an enemy two squares out is not one (it fails in
+        // moveDestinations and never fights).
+        var attack = isAttackTarget(S.tiles[to], side2) && manhattan(from, to) === 1;
+        // a split is a partial move that leaves two or more armies behind; a
+        // garrison move leaves exactly one, so this cannot be mistaken for one.
+        var isSplit = !attack && count < mv && (mv - count) >= 2;
+        var sup = support ? movable(S.tiles[support]) : null;
+        var r = _dm.apply(null, arguments);
+        log.push({ k: attack ? 'a' : (isSplit ? 's' : 'm'), from: from, to: to,
+                   count: count, support: support, sup: sup, r: !!r });
+        return r;
+      };
+      aiTakeTurn(S.turn, 'advanced', S.turn === 'nord' ? 'balanced' : arch);
+      doMove = _dm;
+      out.turns++;
+      var nS = 0, splitLogs = (S.splitLog || []).length;
+      for (var i = 0; i < log.length; i++) {
+        if (log[i].k === 's') nS++;
+        if (log[i].k === 'a') {
+          out.assaults++;
+          for (var j = 0; j < i; j++) if (log[j].k === 's') { out.splitBeforeAssault++; break; }
+          if (log[i].support) {
+            for (var m = 0; m < i; m++) if (log[m].k === 's' && log[m].from === log[i].support) { out.supportSplitEarlier++; break; }
+          }
+        }
+      }
+      out.splits += nS;
+      if (!S.winner) endPly();
+    }
+    out.splitLogSplits += (S.splitLog || []).length;
+  }
+  if (out.splits !== out.splitLogSplits) out.unclassified = Math.abs(out.splits - out.splitLogSplits);
+  return out;
+};
+"""
+
+
+FIXTURE_JS = PRELUDE + r"""
+// 0361 (Nova MAJOR) -- the scripted position. A splitter with no adjacent enemy
+// (G7, 8 armies) and an attacker with a winnable one (B2, 5 armies next to a
+// 2-army nord stack). Pre-fix the split runs first, in the splitter's own
+// iteration; post-fix every assault has already been decided and executed.
+window.__orderFixture = function () {
+  window.__setSeed(31337);
+  S = newState(fixedLayout(V11_SHAPE));
+  window.__clearBoardExtras();
+  var capE = capitalOf('ember'), capN = capitalOf('nord');
+  S.winner = null; S.fogOn = true; S.fog = { nord: [], ember: [] };
+  S.techs.ember = []; S.techs.nord = []; S.gold.nord = 0; S.gold.ember = 0;
+  S.splitCount = { nord: 0, ember: 0 }; S.splitLog = [];
+  S.tiles['G7'].owner = 'ember'; S.tiles['G7'].armies = 8; S.tiles['G7'].spent = 0; S.tiles['G7'].immobile = 0;
+  S.tiles['F7'].owner = null; S.tiles['F7'].armies = 0;
+  S.tiles['G6'].owner = null; S.tiles['G6'].armies = 0;
+  S.tiles['B2'].owner = 'ember'; S.tiles['B2'].armies = 5; S.tiles['B2'].spent = 0; S.tiles['B2'].immobile = 0;
+  S.tiles['B1'].owner = 'nord'; S.tiles['B1'].armies = 2; S.tiles['B1'].spent = 0; S.tiles['B1'].immobile = 0;
+  S.fog.ember = [capE, 'G7', 'B2', 'B1', 'F7', 'G6'];
+  S.fog.nord = [capN, 'B1'];
+  var log = [], _dm = doMove;
+  doMove = function (side2, from, to, count, support) {
+    var mv = movable(S.tiles[from]);
+    var attack = isAttackTarget(S.tiles[to], side2) && manhattan(from, to) === 1;
+    var isSplit = !attack && count < mv && (mv - count) >= 2;
+    var r = _dm.apply(null, arguments);
+    log.push({ k: attack ? 'a' : (isSplit ? 's' : 'm'), from: from, to: to, count: count, mv: mv, ok: !!r });
+    return r;
+  };
+  aiTakeTurn('ember', 'advanced', 'explorer');
+  doMove = _dm;
+  return {
+    order: log.map(function (e) { return e.k + ':' + e.from + '>' + e.to; }).join(' '),
+    kinds: log.map(function (e) { return e.k; }).join(''),
+    assaultSupport: (function () {
+      for (var i = 0; i < log.length; i++) if (log[i].k === 'a') return log[i].count;
+      return null;
+    })(),
+    splitLog: (S.splitLog || []).length,
+    b1Owner: S.tiles['B1'].owner
+  };
+};
+"""
+
+MINOR_JS = r"""
+window.__splitCount = function (oldCode) {
+  var res = {};
+  // 1) encode -> decode round-trip preserves the split cap
+  window.__setSeed(91);
+  S = newState(randomLayout(V11_SHAPE));
+  S.winner = null; S.fogOn = true;
+  S.splitCount = { nord: 1, ember: 2 };
+  var back = decodeState(encodeState());
+  res.roundTrip = { nord: back.splitCount.nord, ember: back.splitCount.ember };
+  // 2) a code written before the field existed (iteration 2's page) decodes as 0
+  res.old = null;
+  if (oldCode) {
+    try {
+      var ob = decodeState(oldCode);
+      res.old = ob.splitCount;
+      res.oldOk = !!ob.tiles;
+    } catch (e) { res.old = String(e); res.oldOk = false; }
+  }
+  // 3) at the cap a side splits no more; the same position with the cap unspent
+  //    is the control that the fixture is a splitting position at all.
+  function fixture(cap) {
+    window.__setSeed(4242);
+    S = newState({ shape: { cols: 7, rows: 7 }, capitals: { nord: 'A1', ember: 'C5' }, towns: {} });
+    window.__clearBoardExtras();
+    S.winner = null; S.fogOn = true;
+    S.fog = { nord: [capitalOf('nord')], ember: [capitalOf('ember')] };
+    S.tiles[capitalOf('ember')].owner = 'ember';
+    S.tiles[capitalOf('ember')].armies = 8;
+    S.splitCount = { nord: 0, ember: cap };
+    S.splitLog = [];
+    aiTakeTurn('ember', 'advanced', 'explorer');
+    return { splits: (S.splitLog || []).length, log: (S.splitLog || []).slice() };
+  }
+  res.free = fixture(0);
+  res.capped = fixture(2);
+  return res;
+};
+"""
 
 def free_port():
     s = socket.socket()
@@ -325,12 +524,17 @@ def median(xs):
 def main():
     new_dir = sys.argv[1] if len(sys.argv) > 1 else "/home/astroboy/wt/0359/pocket-conquest-page"
     base_dir = sys.argv[2] if len(sys.argv) > 2 else "/home/astroboy/wt/0354/pocket-conquest-page"
+    pre_dir = sys.argv[3] if len(sys.argv) > 3 else None   # iteration-2 build (d4d81f2)
     servers = []
     try:
         pn, new_url = serve(new_dir)
         servers.append(pn)
         pb, base_url = serve(base_dir)
         servers.append(pb)
+        prepg = None
+        if pre_dir:
+            pp, pre_url = serve(pre_dir)
+            servers.append(pp)
         with sync_playwright() as p:
             b = p.chromium.launch()
             errs = []
@@ -340,6 +544,12 @@ def main():
             basepg = b.new_page()
             basepg.on("pageerror", lambda e: errs.append("base: " + str(e)))
             basepg.goto(base_url, wait_until="load")
+            if pre_dir:
+                pre_pg = b.new_page()
+                pre_pg.on("pageerror", lambda e: errs.append("pre: " + str(e)))
+                pre_pg.goto(pre_url, wait_until="load")
+                pre_pg.evaluate(ORDER_JS)
+                prepg_ctx = pre_pg
 
             print("== A fog-off suite")
             newpg.evaluate(SUITE_JS)
@@ -429,10 +639,17 @@ def main():
             # revealed run's chosen position differs from the absent one.
             fh = newpg.evaluate("() => window.__fogHonesty(true)")
 
-            print("   revealed treasure claimed on ember turn %s (0-based)" % fh["claimedTurn"])
-            check("D2 a revealed treasure is claimed within 2 turns",
-                  fh["claimedTurn"] is not None and fh["claimedTurn"] <= 1,
-                  "turn %s" % fh["claimedTurn"])
+            print("   two-tile fixture (C4), revealed: claimed on ember turn %s (0-based; the"
+                  " same fixture with no treasure is claimed on turn 1, so this fixture"
+                  " measures the opening path, not the pull -- see the three-tile probe below)"
+                  % fh["claimedTurn"])
+            fa = newpg.evaluate("() => window.__fogAttract(6)")
+            print("   three-tile attraction probe: revealed claimed on turn %s, no-treasure %s"
+                  % (fa["revealed"], fa["hidden"]))
+            check("D2 a revealed treasure is claimed (attraction, treasure three tiles out)",
+                  fa["revealed"] is not None, "turn %s" % fa["revealed"])
+            check("D2c the SAME position with the treasure absent is never claimed (test discriminates)",
+                  fa["hidden"] is None, "hidden %s" % fa["hidden"])
             # attribution: the same 160 fog-off games with the detour disabled for
             # ember. If the claim rate collapses to the baseline, the pull is the
             # cause and not the adjacent-claim phase or the scout.
@@ -460,6 +677,60 @@ def main():
                 tb3 = basepg.evaluate("() => window.__gateTrace(6, '%s')" % arch)
                 check("F1 detour-off traces identical to 0354 (%s, 6 games x 12 plies)" % arch, tn == tb3,
                       "%d traces" % len(tn))
+
+            print("== H MAJOR: assaults decide before any split")
+            newpg.evaluate(ORDER_JS)
+            newpg.evaluate(FIXTURE_JS)
+            if pre_dir:
+                prepg_ctx.evaluate(FIXTURE_JS)
+            fx_new = newpg.evaluate("() => window.__orderFixture()")
+            fx_pre = prepg_ctx.evaluate("() => window.__orderFixture()") if pre_dir else None
+            print("   fixture new: %s" % fx_new["order"])
+            if fx_pre is not None:
+                print("   fixture it2: %s" % fx_pre["order"])
+            check("H1 scripted position: the assault runs and the split follows it",
+                  fx_new["kinds"].startswith("a") and "s" in fx_new["kinds"] and fx_new["b1Owner"] == "ember",
+                  fx_new["order"])
+            if fx_pre is not None:
+                check("H1b the iteration-2 build splits BEFORE that assault (test discriminates)",
+                      fx_pre["kinds"].index("s") < fx_pre["kinds"].index("a"),
+                      fx_pre["order"])
+            ord_new = newpg.evaluate("() => window.__splitOrder(60)")
+            ord_pre = prepg_ctx.evaluate("() => window.__splitOrder(60)") if pre_dir else None
+            print("   randomised 60 games x 8 plies")
+            print("     new : %s" % json.dumps(ord_new))
+            if ord_pre is not None:
+                print("     it2 : %s" % json.dumps(ord_pre))
+            check("H2 no split precedes an assault in 60 randomised games",
+                  ord_new["splitBeforeAssault"] == 0 and ord_new["assaults"] > 0,
+                  "new %d/%d assaults" % (ord_new["splitBeforeAssault"], ord_new["assaults"]))
+            check("H3 no assault ever runs with a support stack that already split",
+                  ord_new["supportSplitEarlier"] == 0, "new %d" % ord_new["supportSplitEarlier"])
+            check("H4 split classification matches the page's own split log",
+                  ord_new["unclassified"] == 0,
+                  "splits %d logged %d" % (ord_new["splits"], ord_new["splitLogSplits"]))
+            if ord_pre is not None:
+                print("   (iteration-2 randomised violations: %d of %d assaults; the scripted"
+                      " position above is what makes the defect visible)"
+                      % (ord_pre["splitBeforeAssault"], ord_pre["assaults"]))
+
+            print("== I MINOR: splitCount travels in the share code")
+            old_code = None
+            if pre_dir:
+                old_code = prepg_ctx.evaluate(
+                    "() => { window.__setSeed(777); S = newState(randomLayout(V11_SHAPE));"
+                    " S.fogOn = true; aiTakeTurn(S.turn, 'advanced', 'balanced'); return encodeState(); }")
+            mn = newpg.evaluate(MINOR_JS, old_code)
+            print("   round trip %s | old code %s | free splits %d | capped splits %d"
+                  % (json.dumps(mn["roundTrip"]), json.dumps(mn["old"]), mn["free"]["splits"], mn["capped"]["splits"]))
+            check("I1 encode -> decode preserves splitCount", mn["roundTrip"] == {"nord": 1, "ember": 2},
+                  json.dumps(mn["roundTrip"]))
+            check("I2 an old code with no splitCount field decodes as 0/0",
+                  mn.get("oldOk") and mn["old"] == {"nord": 0, "ember": 0}, json.dumps(mn["old"]))
+            check("I3 a game resumed at the cap splits no more", mn["capped"]["splits"] == 0,
+                  "%d splits" % mn["capped"]["splits"])
+            check("I3b the control fixture does split with the cap unspent (test discriminates)",
+                  mn["free"]["splits"] >= 1, "%d splits" % mn["free"]["splits"])
 
             check("G no page errors", not errs, json.dumps(errs[:3]))
             b.close()

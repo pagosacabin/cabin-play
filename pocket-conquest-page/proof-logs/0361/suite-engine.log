@@ -1,0 +1,46 @@
+t1 {'b3': 1, 'b4': 2, 'keys': 10}
+PASS  t1 stack of 4 on B2 reaches B3 in 1 tile  [{'b3': 1, 'b4': 2, 'keys': 10}]
+PASS  t1 with Logistics it reaches B4 in 2 tiles  [{'b3': 1, 'b4': 2, 'keys': 10}]
+t2 {'b4': 'absent', 'b3': 1, 'attackReturns': False}
+PASS  t2 a defended B4 is not a legal destination  [{'b4': 'absent', 'b3': 1, 'attackReturns': False}]
+PASS  t2 the one-tile step to B3 stays legal  [{'b4': 'absent', 'b3': 1, 'attackReturns': False}]
+PASS  t2 doMove onto the defended B4 two tiles away is refused  [{'b4': 'absent', 'b3': 1, 'attackReturns': False}]
+t3 {'b4': 'absent', 'b3': 1, 'defenseB3': 2}
+PASS  t3 an enemy stack on B3 blocks the two-tile march  [{'b4': 'absent', 'b3': 1, 'defenseB3': 2}]
+PASS  t3 the one-tile step onto the enemy B3 remains legal  [{'b4': 'absent', 'b3': 1, 'defenseB3': 2}]
+PASS  t3 B3 reads as defended (defenseOf > 0)  [{'b4': 'absent', 'b3': 1, 'defenseB3': 2}]
+t4 {'ownTownB4': 2, 'neutralTownB4': 'absent'}
+PASS  t4 the mover's own militia town does not block its own path  [{'ownTownB4': 2, 'neutralTownB4': 'absent'}]
+PASS  t4 a neutral militia town does block it  [{'ownTownB4': 2, 'neutralTownB4': 'absent'}]
+t5 {'b4': 'absent', 'b3': 1}
+PASS  t5 without Logistics B4 is out of reach  [{'b4': 'absent', 'b3': 1}]
+PASS  t5 without Logistics B3 is still one tile away  [{'b4': 'absent', 'b3': 1}]
+t6 {'before': 2, 'moved': True, 'after': 2, 'armies': 7, 'spent': 5, 'beforeC': 0, 'movedC': True, 'afterC': 0, 'armiesC': 5, 'spentC': 5}
+PASS  t6 5 armies with 3 spent leaves 2 movable  [{'before': 2, 'moved': True, 'after': 2, 'armies': 7, 'spent': 5, 'beforeC': 0, 'movedC': True, 'afterC': 0, 'armiesC': 5, 'spentC': 5}]
+PASS  t6 moving 2 fresh armies onto it succeeds  [{'before': 2, 'moved': True, 'after': 2, 'armies': 7, 'spent': 5, 'beforeC': 0, 'movedC': True, 'afterC': 0, 'armiesC': 5, 'spentC': 5}]
+PASS  t6 the tile now holds 7 armies  [{'before': 2, 'moved': True, 'after': 2, 'armies': 7, 'spent': 5, 'beforeC': 0, 'movedC': True, 'afterC': 0, 'armiesC': 5, 'spentC': 5}]
+PASS  t6 all 5 spent are still spent (arrivals added to spent)  [{'before': 2, 'moved': True, 'after': 2, 'armies': 7, 'spent': 5, 'beforeC': 0, 'movedC': True, 'afterC': 0, 'armiesC': 5, 'spentC': 5}]
+PASS  t6 the merge did not refresh the spent 3: still 2 movable  [{'before': 2, 'moved': True, 'after': 2, 'armies': 7, 'spent': 5, 'beforeC': 0, 'movedC': True, 'afterC': 0, 'armiesC': 5, 'spentC': 5}]
+PASS  t6 a fully spent stack of 3 has 0 movable  [{'before': 2, 'moved': True, 'after': 2, 'armies': 7, 'spent': 5, 'beforeC': 0, 'movedC': True, 'afterC': 0, 'armiesC': 5, 'spentC': 5}]
+PASS  t6 reinforcing it spends the arrivals too  [{'before': 2, 'moved': True, 'after': 2, 'armies': 7, 'spent': 5, 'beforeC': 0, 'movedC': True, 'afterC': 0, 'armiesC': 5, 'spentC': 5}]
+PASS  t6 so the reinforced stack gains no movement  [{'before': 2, 'moved': True, 'after': 2, 'armies': 7, 'spent': 5, 'beforeC': 0, 'movedC': True, 'afterC': 0, 'armiesC': 5, 'spentC': 5}]
+t7 {'twoWithSupport': False, 'twoAlone': True, 'landed': 2}
+PASS  t7 a two-tile march refuses a support stack  [{'twoWithSupport': False, 'twoAlone': True, 'landed': 2}]
+PASS  t7 the same two-tile march alone is allowed  [{'twoWithSupport': False, 'twoAlone': True, 'landed': 2}]
+PASS  t7 the stack landed with 2 armies on B4  [{'twoWithSupport': False, 'twoAlone': True, 'landed': 2}]
+t8 {'capitalsAmongTargets': [], 'towns': 4, 'townsAmongTargets': 4, 'occupied': True, 'enemyOccupied': True, 'emptyOwned': False}
+PASS  t8 no capital is ever a barbarian target  [{'capitalsAmongTargets': [], 'towns': 4, 'townsAmongTargets': 4, 'occupied': True, 'enemyOccupied': True, 'emptyOwned': False}]
+PASS  t8 every town is a target  [{'capitalsAmongTargets': [], 'towns': 4, 'townsAmongTargets': 4, 'occupied': True, 'enemyOccupied': True, 'emptyOwned': False}]
+PASS  t8 a tile held with armies is a target  [{'capitalsAmongTargets': [], 'towns': 4, 'townsAmongTargets': 4, 'occupied': True, 'enemyOccupied': True, 'emptyOwned': False}]
+PASS  t8 the opponent's held tile is a target too  [{'capitalsAmongTargets': [], 'towns': 4, 'townsAmongTargets': 4, 'occupied': True, 'enemyOccupied': True, 'emptyOwned': False}]
+PASS  t8 an owned tile with no armies is not a target  [{'capitalsAmongTargets': [], 'towns': 4, 'townsAmongTargets': 4, 'occupied': True, 'enemyOccupied': True, 'emptyOwned': False}]
+t9 {'tie': 'A2', 'near': 'A2'}
+PASS  t9 an equal distance goes to the lower tile name  [{'tie': 'A2', 'near': 'A2'}]
+PASS  t9 the nearest target wins over a nearer-named far one  [{'tie': 'A2', 'near': 'A2'}]
+t10 {'step': 'D5', 'tieStep': 'D5', 'capId': 'B2', 'capStep': 'C3', 'capStepIsCapital': False, 'stepDist': 2, 'startDist': 3}
+PASS  t10 the step moves one tile closer to the target  [{'step': 'D5', 'tieStep': 'D5', 'capId': 'B2', 'capStep': 'C3', 'capStepIsCapital': False, 'stepDist': 2, 'startDist': 3}]
+PASS  t10 a tied step goes to the lower tile name  [{'step': 'D5', 'tieStep': 'D5', 'capId': 'B2', 'capStep': 'C3', 'capStepIsCapital': False, 'stepDist': 2, 'startDist': 3}]
+PASS  t10 a barbarian never steps onto a capital  [{'step': 'D5', 'tieStep': 'D5', 'capId': 'B2', 'capStep': 'C3', 'capStepIsCapital': False, 'stepDist': 2, 'startDist': 3}]
+PASS  no page errors
+
+RESULT: ALL PASS

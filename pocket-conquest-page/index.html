@@ -5770,14 +5770,16 @@ function encodeState() {
   // 0331: the fog switch travels too, and so does the parked snapshot when it is
   // off -- a share-code game flips consistently on both sides. A code from
   // before the switch carries neither field and decodes as fog On (below).
+  // 0361 (Nova MINOR): the split cap is game state, so it travels in the code.
+  // Without it a saved or shared game resets the two-split cap and a side can
+  // keep splitting after a reload. Only written when one was used, so an
+  // untouched game's code is byte-identical to iteration 2's. Written for the
+  // legacy (6x5) shape too -- Nova's re-review: a v1.0 board runs the same
+  // Advanced bot, so gating this on `!legacy` was a hole.
+  if (S.splitCount && ((S.splitCount.nord | 0) > 0 || (S.splitCount.ember | 0) > 0)) {
+    slim.splitCount = { nord: S.splitCount.nord | 0, ember: S.splitCount.ember | 0 };
+  }
   if (!legacy) {
-    // 0361 (Nova MINOR): the split cap is game state, so it travels in the code.
-    // Without it a saved or shared game resets the two-split cap and a side can
-    // keep splitting after a reload. Only written when one was used, so an
-    // untouched game's code is byte-identical to iteration 2's.
-    if (S.splitCount && ((S.splitCount.nord | 0) > 0 || (S.splitCount.ember | 0) > 0)) {
-      slim.splitCount = { nord: S.splitCount.nord | 0, ember: S.splitCount.ember | 0 };
-    }
     slim.fogOn = S.fogOn !== false;
     if (S.fogOn === false && S.fogSnap && S.fogSnap.nord && S.fogSnap.ember) {
       slim.fogSnap = { nord: S.fogSnap.nord.slice(), ember: S.fogSnap.ember.slice() };

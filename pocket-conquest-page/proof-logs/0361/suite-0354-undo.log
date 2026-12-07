@@ -28,9 +28,9 @@ PASS  4d tapping a different tech re-arms the confirm for that tech  [fortificat
 PASS  4e Cancel disarms and spends nothing  [{'gold': 10, 'techs': [], 'box': False}]
 PASS  4f Research deducts the price exactly once and grants the tech  [gold 10 -> 0, techs=['smithing']]
 PASS  4g the committed research cleared the undo stack  [stack=0]
-PASS  3b an adjacent enemy stack is staged for the assault case  [{'from': 'C1', 'to': 'B1', 'friend': 'C2'}]
+PASS  3b an adjacent enemy stack is staged for the assault case  [{'from': 'D1', 'to': 'C1', 'friend': 'D2'}]
 PASS  3c a move leaves something on the undo stack before the assault  [stack=1]
-PASS  3d the assault panel opens and Undo is disabled while an assault is staging  [{'pending': True, 'undoEnabled': False, 'panel': 'Assault B1?Your 2 from C1 + 🎲 vs their 2 +1 hills + 🎲. An assault is fought in rounds: the loser of ]
+PASS  3d the assault panel opens and Undo is disabled while an assault is staging  [{'pending': True, 'undoEnabled': False, 'panel': 'Assault C1?Your 2 from D1 + 🎲 vs their 2 + 🎲. An assault is fought in rounds: the loser of a round l]
 PASS  3e cancelling the staging leaves the stack intact and Undo available again  [stack=1 enabled=True]
 PASS  3f the assault commits and empties the undo stack  [stack=0]
 PASS  5d a move before End turn fills the stack

@@ -74,6 +74,7 @@ PASS  I1 encode -> decode preserves splitCount  [{"nord": 1, "ember": 2}]
 PASS  I2 an old code with no splitCount field decodes as 0/0  [{"nord": 0, "ember": 0}]
 PASS  I3 a game resumed at the cap splits no more  [0 splits]
 PASS  I3b the control fixture does split with the cap unspent (test discriminates)  [1 splits]
+PASS  I4 a legacy 6x5 code keeps the cap too (Nova re-review)  [PC1. {"nord": 0, "ember": 2}]
 PASS  G no page errors  [[]]
 
-RESULT: 24 checks, 0 failures
+RESULT: 25 checks, 0 failures

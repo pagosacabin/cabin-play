@@ -451,6 +451,16 @@ window.__splitCount = function (oldCode) {
   }
   res.free = fixture(0);
   res.capped = fixture(2);
+  // 4) the legacy 6x5 shape keeps the cap as well (Nova re-review finding): a
+  //    v1.0 board runs the same Advanced bot, so the field must not be gated
+  //    behind the v4 code path.
+  try {
+    S = newState(fixedLayout(V10_SHAPE));
+    S.splitCount = { nord: 0, ember: 2 };
+    var lc = encodeState();
+    res.legacyPrefix = lc.slice(0, 4);
+    res.legacy = decodeState(lc).splitCount;
+  } catch (e) { res.legacy = String(e); res.legacyPrefix = null; }
   return res;
 };
 """
@@ -731,6 +741,9 @@ def main():
                   "%d splits" % mn["capped"]["splits"])
             check("I3b the control fixture does split with the cap unspent (test discriminates)",
                   mn["free"]["splits"] >= 1, "%d splits" % mn["free"]["splits"])
+            check("I4 a legacy 6x5 code keeps the cap too (Nova re-review)",
+                  mn.get("legacy") == {"nord": 0, "ember": 2},
+                  "%s %s" % (mn.get("legacyPrefix"), json.dumps(mn.get("legacy"))))
 
             check("G no page errors", not errs, json.dumps(errs[:3]))
             b.close()

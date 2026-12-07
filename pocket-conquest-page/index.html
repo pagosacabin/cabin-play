@@ -4241,7 +4241,14 @@ function advancedArchetype() {
   return S.arch;
 }
 
+// 0362: dispatcher. The mirror harness flips ADV_HARD_OFF[side] so the SAME
+// build plays the pre-0362 Advanced for that seat; the UI never sets it.
 function aiAdvancedTurn(side, foe, forcedArchetype) {
+  if (ADV_HARD_OFF[side] === true) return aiAdvancedTurnLegacy(side, foe, forcedArchetype);
+  return aiAdvancedTurnHard(side, foe, forcedArchetype);
+}
+function aiAdvancedTurnLegacy(side, foe, forcedArchetype) {
+  window.__splitCap = 2; window.__splitEnd = 12; window.__homeGuard = false;
   var arch = forcedArchetype || advancedArchetype();
   var W = ARCH[arch] || ARCH.balanced;
 
@@ -4352,7 +4359,20 @@ function aiAdvancedTurn(side, foe, forcedArchetype) {
     var sites = buildSites(side);
     if (!sites.length) return false;
     sites.sort(function (a, b) {
-      return buildScore(side, a, foe, W) - buildScore(side, b, foe, W);
+      var sb = buildScore(side, a, foe, W), sc = buildScore(side, b, foe, W);
+      // 0362 home guard: while the capital is thin, reinforce it first -- a rush
+      // wins by arriving at an empty capital, so the capital is never the thin end.
+      if (ADV_FEAT.homeGuard) {
+        var cap = capitalOf(side);
+        if (cap) {
+          var need = 6 - S.tiles[cap].armies;
+          if (need > 0) {
+            if (a === cap) sb -= 3 * need;
+            if (b === cap) sc -= 3 * need;
+          }
+        }
+      }
+      return sb - sc;
     });
     return doBuild(side, sites[0], 1);
   }
@@ -4535,7 +4555,21 @@ function aiAdvancedTurn(side, foe, forcedArchetype) {
       });
       var def = defenseOf(nt);
       var total = myCount + help + siegeBonus(side, nt);
-      var wins = total > def || (W.aggression <= 0 && total >= def && total > 0);
+      var wins;
+      if (window.__gateSides && window.__gateSides[side]) {
+        // 0362 EV gate on the EXISTING Advanced move policy: the assault must
+        // win more often than the engine's own rounds say, and must not feed a
+        // stronghold at under `minRatio` times its defence.
+        var pb = advAssaultBonuses(side, helpId ? [id, helpId] : [id], n);
+        var od = advAssaultOdds(total, def, pb.atk, pb.def);
+        var mr = advFeatNum("minRatio", 1.5);
+        var grows = nt.terrain === "town" && (S.ply % TOWN_GROWTH_TURNS) === TOWN_GROWTH_TURNS - 1;
+        var need = grows ? Math.min(mr, 1.25) : mr;
+        wins = total > 0 && od.pw >= advFeatNum("gate", 0.55) &&
+               (nt.terrain === "capital" || !need || total >= need * def);
+      } else {
+        wins = total > def || (W.aggression <= 0 && total >= def && total > 0);
+      }
       function targetScore(tid) {
         var tt = S.tiles[tid];
         var bonus = (tt.terrain === "town" || tt.terrain === "capital") ? ADV_ATTACK_TOWN_BONUS : 0;
@@ -4705,6 +4739,595 @@ function aiAdvancedTurn(side, foe, forcedArchetype) {
   });
 }
 
+/* ============ 0362: Advanced means hard (EV gate + massing) ================
+   0359/0361 tuned Advanced for fairness: it assaulted any target whose
+   defence it strictly exceeded (`total > def`), which is close to a coin flip
+   once the defender's d6 is counted, and it funnelled stacks at the capital
+   one at a time. 0362 keeps every rule, the archetypes and the identity techs
+   and changes only the decisions:
+
+     (1) EV attack gate -- the win probability is the engine's OWN assault
+         process (assaultRound's die pair, margin losses, ties-to-defender,
+         and runFullAssault's break-off rule), solved exactly by recursion;
+     (2) massing -- a stack only assaults a stronghold when the force that can
+         join THIS turn clears the gate, and otherwise holds while the rest
+         converge instead of feeding piecemeal;
+     (3) anticipatory defence -- a revealed enemy stack within two tiles of an
+         owned town or the capital is garrisoned before contact (fog-honest);
+     (4) the town contest runs all game, not just plies 0-10.
+
+   ADV_HARD_OFF turns the whole block off for one side, so the mirror harness
+   can play new-Advanced against old-Advanced on identical seeds.            */
+var ADV_HARD_OFF = {};
+// 0362 ablation switches: the proof harness turns one feature off at a time to
+// measure what each one actually contributes. The UI leaves all three on.
+// Shipped policy. Every field is an ablation switch the proof harness may
+// override; these values are the measured configuration (see the 0362 reply):
+// EV gate 0.55, no assault under 1.5x the defence, the enemy capital as the
+// funnel target (x8), the town contest all game. Anticipatory defence and the
+// hold-based massing are implemented but measured WORSE and ship off.
+var ADV_FEAT = { defend: false, mass: false, townAll: true, gateScale: 1.0, townFloor: 0,
+                 splitCap: 2, splitEnd: 12, revealMul: 1.0, splitMinAdd: 0,
+                 minRatio: 1.5, capGate: 0.45, funnelScale: 8,
+                 funnelAdaptive: true, calmFunnel: 2, rushFunnel: 12 };
+// The harness replaces ADV_FEAT wholesale, so every read below is defensive:
+// an undefined knob means its default, never NaN.
+function advFeatNum(k, d) { var v = ADV_FEAT[k]; return typeof v === "number" ? v : d; }
+// Tuning multipliers (search harness only; the shipped defaults are 1/absent).
+function advTuneNum(k, d) { var v = ADV_TUNE[k]; return typeof v === "number" ? v : d; }
+var ADV_TUNE = {};
+window.__homeGuard = false;
+var ADV_HARD = {
+  conqueror: { gate: 0.55, growBonus: 0.10, soloMargin: 0.10 },
+  explorer:  { gate: 0.55, growBonus: 0.08, soloMargin: 0.10 },
+  economist: { gate: 0.55, growBonus: 0.08, soloMargin: 0.12 },
+  balanced:  { gate: 0.55, growBonus: 0.08, soloMargin: 0.10 }
+};
+
+// Exact outcome distribution of an assault, by recursion over the engine's own
+// round transition. Returns {pw, ea, ed}: probability the attacker takes the
+// tile, expected surviving attackers, expected surviving defenders.
+var ADV_ODDS_MEMO = {};
+function advAssaultOdds(A, D, aB, dB) {
+  if (A <= 0) return { pw: 0, ea: 0, ed: D };
+  if (D <= 0) return { pw: 1, ea: A, ed: 0 };
+  var key = A + "|" + D + "|" + aB + "|" + dB;
+  var hit = ADV_ODDS_MEMO[key];
+  if (hit) return hit;
+  var pw = 0, ea = 0, ed = 0, ra, rd;
+  for (ra = 1; ra <= 6; ra++) {
+    for (rd = 1; rd <= 6; rd++) {
+      var at = A + ra + aB, dt = D + rd + dB;
+      if (at > dt) {
+        var d2 = D - Math.min(D, assaultLoss(at - dt));
+        if (d2 <= 0) { pw += 1; ea += A; }
+        else if (A > d2) { var s1 = advAssaultOdds(A, d2, aB, dB); pw += s1.pw; ea += s1.ea; ed += s1.ed; }
+        else { ea += A; ed += d2; }               // break-off: defenders hold
+      } else {
+        var a2 = A - Math.min(A, assaultLoss(dt - at));
+        if (a2 <= 0) { ed += D; }                  // assault force destroyed
+        else if (a2 > D) { var s2 = advAssaultOdds(a2, D, aB, dB); pw += s2.pw; ea += s2.ea; ed += s2.ed; }
+        else { ea += a2; ed += D; }                // break-off: defenders hold
+      }
+    }
+  }
+  var out = { pw: pw / 36, ea: ea / 36, ed: ed / 36 };
+  ADV_ODDS_MEMO[key] = out;
+  return out;
+}
+
+// The engine's own bonuses for one assault, so the odds are computed on the
+// same numbers assaultRound would roll.
+function advAssaultBonuses(side, parts, toId) {
+  var to = S.tiles[toId];
+  var atk = 0;
+  for (var i = 0; i < parts.length; i++) {
+    var pt = S.tiles[parts[i]];
+    if (pt && pt.treasure && pt.treasure.kind === "relic" && pt.treasure.bonus === "attack" && pt.owner === side) atk = 2;
+  }
+  atk += hasTech(side, "smithing") ? 1 : 0;
+  atk += siegeBonus(side, to);
+  var def = 0;
+  if (to.terrain === "hills") def += 1;
+  if (to.owner && to.owner !== side && to.owner !== "neutral" && hasTech(to.owner, "fortification")) def += 1;
+  if (to.treasure && to.treasure.kind === "relic" && to.treasure.bonus === "defense" && to.owner && to.owner !== side) def += 2;
+  return { atk: atk, def: def };
+}
+
+// Odds for `side` assaulting `toId` with `force` armies from `fromId`, plus one
+// adjacent friendly support stack if `supportId` is given.
+function advOdds(side, fromId, toId, force, supportId) {
+  var parts = [fromId];
+  if (supportId && supportId !== fromId) parts.push(supportId);
+  var b = advAssaultBonuses(side, parts, toId);
+  return advAssaultOdds(force, defenseOf(S.tiles[toId]), b.atk, b.def);
+}
+
+// Value of taking a tile, in armies, for the EV comparison. A capital ends the
+// game; a town is income and militia; a plain or a camp is only the stack on it.
+function advTileValue(t) {
+  if (t.terrain === "capital") return 60;
+  if (t.terrain === "town") return 9;
+  if (t.camp) return 4;
+  return 2;
+}
+
+function aiAdvancedTurnHard(side, foe, forcedArchetype) {
+  var arch = forcedArchetype || advancedArchetype();
+  var W0 = ARCH[arch] || ARCH.balanced;
+  var G = ADV_HARD[arch] || ADV_HARD.balanced;
+  // 0362: a town is 4-5 gold a turn for the rest of the game, so every
+  // archetype contests one it can actually take. The archetype's own weight is
+  // kept when it is larger (the Economist's 16 still leads); the floor only
+  // stops the military identities walking past free income. `townFloor` is the
+  // ablation knob.
+  window.__homeGuard = !!ADV_FEAT.homeGuard;
+  var _revealMul = advFeatNum("revealMul", 1.0);
+  var _splitMinAdd = advFeatNum("splitMinAdd", 0);
+  var _townFloor = advFeatNum("townFloor", 0);
+  window.__splitCap = advFeatNum("splitCap", 2);
+  window.__splitEnd = advFeatNum("splitEnd", 12);
+  var W = W0;
+  var _fMul = advTuneNum("funnel", advFeatNum("funnelScale", 8)), _rMul = advTuneNum("reveal", 1), _tMul = advTuneNum("town", 1);
+  // adaptive funnel: expand while the enemy capital is far, then commit every
+  // stack to it once one of ours is within reach of the walls.
+  if (ADV_FEAT.funnelAdaptive) {
+    var _g = foeCapitalKnown(side), _near = 99;
+    if (_g) {
+      Object.keys(S.tiles).forEach(function (id) {
+        var t = S.tiles[id];
+        if (t.owner === side && movable(t) > 0) _near = Math.min(_near, manhattan(id, _g));
+      });
+    }
+    _fMul = (_g && _near <= 3) ? advFeatNum("rushFunnel", 10) : advFeatNum("calmFunnel", 1.5);
+  }
+  if (_revealMul !== 1.0 || _splitMinAdd || (_townFloor && W0.town < _townFloor) || ADV_FEAT.noScout || ADV_FEAT.noTreasure ||
+      _fMul !== 1 || _rMul !== 1 || _tMul !== 1 || ADV_FEAT.cartoEarly || ADV_FEAT.rusherOrder || ADV_FEAT.funnelAdaptive) {
+    W = {};
+    for (var wk in W0) W[wk] = W0[wk];
+    if (_townFloor && W0.town < _townFloor) W.town = _townFloor;
+    if (ADV_FEAT.noScout) W.split = 0;
+    if (ADV_FEAT.noTreasure) W.treasurePull = 0;
+    if (_revealMul !== 1.0) W.reveal = Math.round(W0.reveal * _revealMul);
+    if (_splitMinAdd) W.splitMin = W0.splitMin + _splitMinAdd;
+    if (_fMul !== 1) W.funnel = Math.round(W0.funnel * _fMul);
+    if (_rMul !== 1) W.reveal = Math.round(W0.reveal * _rMul);
+    if (_tMul !== 1) W.town = Math.round(W0.town * _tMul);
+    // 0362: the rush needs the enemy capital's location. Cartography is the only
+    // early source of it under fog, so a rush archetype buys it right after its
+    // identity tech instead of fifth.
+    if (ADV_FEAT.rusherOrder) {
+      // a rush buys movement and money first: Logistics (two-tile marches) then
+      // Banking, then the identity techs. Declared as a policy change.
+      W.research = ["logistics", "banking", "cartography", "smithing", "fortification", "siege"];
+    }
+    if (ADV_FEAT.cartoEarly && S.fogOn !== false) {
+      var ord = W.research.filter(function (t) { return t !== "cartography"; });
+      ord.splice(Math.min(1, ord.length), 0, "cartography");
+      W.research = ord;
+    }
+  }
+
+  // ---- research discipline + town-strike exception (0359/0361, unchanged) --
+  function researchPlan() {
+    return W.research.filter(function (t) { return t !== "cartography" || capsFogInPlay(); });
+  }
+  function techPriority() {
+    var order = researchPlan();
+    for (var pi = 0; pi < order.length; pi++) {
+      if (!hasTech(side, order[pi])) return order[pi];
+    }
+    return null;
+  }
+  function strikeCandidate() {
+    var bestId = null, bestReach = 9;
+    for (var id in S.tiles) {
+      var t = S.tiles[id];
+      if (t.terrain !== "town" || t.owner === side) continue;
+      if (!isRevealed(side, id)) continue;
+      var need = defenseOf(t) - siegeBonus(side, t);
+      if (need < 1) need = 1;
+      var reach = 9, force = 0;
+      for (var sid in S.tiles) {
+        var st = S.tiles[sid];
+        if (st.owner !== side) continue;
+        var d = manhattan(sid, id);
+        var m = movable(st);
+        if (d <= 2 && m > force) force = m;
+        if (d < reach) reach = d;
+      }
+      if (reach > 2 || force < need) continue;
+      if (reach < bestReach) { bestReach = reach; bestId = id; }
+    }
+    return bestId;
+  }
+  var prio = techPriority();
+  var prioCost = prio ? TECHS[prio].cost : 0;
+  var prioIncome = incomeFor(side);
+  var prioShort = prio ? Math.max(0, prioCost - S.gold[side]) : 0;
+  var noLeapfrog = false;
+  var saveForPrio = false;
+  var prioReserve = Math.max(0, prioCost - prioIncome);
+  var strikeNow = (W.town > 0 && !!prio && !S.winner) ? strikeCandidate() : null;
+
+  // ---- 0362 (4): the town contest runs all game --------------------------
+  // Same winnability gate as 0332 (a militia wall is never fed), but no
+  // ply<=10 window: a town that becomes takeable at ply 14 is still income.
+  var townTargets = [];
+  if (W.town > 0 && !S.winner && (ADV_FEAT.townAll || S.ply <= 10)) {
+    var biggest = 0;
+    Object.keys(S.tiles).forEach(function (id) {
+      if (S.tiles[id].owner === side) biggest = Math.max(biggest, movable(S.tiles[id]));
+    });
+    if (biggest > 0) Object.keys(S.tiles).forEach(function (id) {
+      var tt = S.tiles[id];
+      if (tt.terrain !== "town" || tt.owner === side) return;
+      if (!isRevealed(side, id)) return;
+      if (defenseOf(tt) > biggest + 1 + siegeBonus(side, tt)) return;
+      townTargets.push(id);
+    });
+  }
+
+  // ---- build / research: identical to 0359/0361 ---------------------------
+  function buildOne() {
+    var sites = buildSites(side);
+    if (!sites.length) return false;
+    sites.sort(function (a, b) {
+      return buildScore(side, a, foe, W) - buildScore(side, b, foe, W);
+    });
+    return doBuild(side, sites[0], 1);
+  }
+  function buildRest() {
+    var n = 0, g = 0;
+    while (S.gold[side] >= ARMY_COST && g++ < 20 && !S.winner) {
+      if (!buildOne()) break;
+      n++;
+    }
+    return n;
+  }
+  function researchOne() {
+    if (noLeapfrog) {
+      if (canResearch(side, prio)) { doResearch(side, prio); return true; }
+      return false;
+    }
+    var order = researchPlan();
+    for (var ri = 0; ri < order.length; ri++) {
+      if (S.winner) break;
+      if (canResearch(side, order[ri])) { doResearch(side, order[ri]); return true; }
+    }
+    return false;
+  }
+  function buildRestKeeping(reserve) {
+    var n = 0, g = 0;
+    while (S.gold[side] >= ARMY_COST && S.gold[side] - ARMY_COST >= reserve && g++ < 20 && !S.winner) {
+      if (!buildOne()) break;
+      n++;
+    }
+    return n;
+  }
+  if (W.buildOrder === "research") { researchOne(); buildRest(); }
+  else if (W.buildOrder === "one") {
+    if (prio && canResearch(side, prio)) {
+      doResearch(side, prio);
+      prio = techPriority();
+      prioCost = prio ? TECHS[prio].cost : 0;
+      prioIncome = incomeFor(side);
+      prioReserve = Math.max(0, prioCost - prioIncome);
+    }
+    if (S.gold[side] >= ARMY_COST && !S.winner) buildOne();
+    prioShort = prio ? Math.max(0, prioCost - S.gold[side]) : 0;
+    noLeapfrog = !!prio && !S.winner && prioShort > 0 && prioShort <= prioIncome;
+    saveForPrio = noLeapfrog && !strikeNow;
+    researchOne();
+    if (saveForPrio) buildRestKeeping(prioReserve); else buildRest();
+  }
+  else buildRest();
+
+  if (S.winner) return;
+
+  function movableStacks() {
+    return Object.keys(S.tiles).filter(function (id) {
+      return S.tiles[id].owner === side && movable(S.tiles[id]) > 0;
+    }).sort(function (a, b) { return S.tiles[b].armies - S.tiles[a].armies; });
+  }
+  function bestSupport(excludeId, toId) {
+    var help = 0, helpId = null;
+    neighbors(toId).forEach(function (m) {
+      if (m === excludeId) return;
+      var mt = S.tiles[m];
+      if (mt && mt.owner === side && movable(mt) > help) { help = movable(mt); helpId = m; }
+    });
+    return helpId;
+  }
+
+  // ---- phase 1: anticipatory defence (0362, criterion 3) ------------------
+  // A revealed enemy stack within two tiles of an owned town or the capital is
+  // a known threat: its owner moves next. Garrison it -- move a stack onto the
+  // stronghold, or one step along the path if it cannot arrive this turn --
+  // BEFORE the attack phase, so defence is not an afterthought to contact.
+  var committed = {};
+  if (ADV_HARD_OFF[side] !== true && ADV_FEAT.defend) {
+    var holds = Object.keys(S.tiles).filter(function (id) {
+      var t = S.tiles[id];
+      return t.owner === side && (t.terrain === "capital" || t.terrain === "town");
+    });
+    holds.forEach(function (hid) {
+      if (S.winner) return;
+      var h = S.tiles[hid];
+      var threat = 0, threatId = null;
+      Object.keys(S.tiles).forEach(function (eid) {
+        var et = S.tiles[eid];
+        if (!et.owner || et.owner === side || et.owner === "neutral") return;
+        if (!isRevealed(side, eid) || et.armies <= 0) return;
+        if (manhattan(eid, hid) > 2) return;
+        if (et.armies > threat) { threat = et.armies; threatId = eid; }
+      });
+      if (!threat) return;
+      var defence = defenseOf(h);
+      // Support already on the stronghold is part of its defence; a stack one
+      // tile away can join the defence next turn.
+      var near = 0;
+      neighbors(hid).forEach(function (n) {
+        var nt = S.tiles[n];
+        if (nt && nt.owner === side && nt.terrain !== "capital" && nt.terrain !== "town") near += movable(nt);
+      });
+      if (threat <= defence + near * 0.6) return;   // it can hold as it stands
+      // Nearest uncommitted stack that can actually help.
+      var mine = movableStacks().filter(function (id) {
+        return !committed[id] && S.tiles[id].terrain !== "capital" && S.tiles[id].terrain !== "town";
+      });
+      if (!mine.length) return;
+      mine.sort(function (a, b) { return manhattan(a, hid) - manhattan(b, hid); });
+      var from = mine[0];
+      var t = S.tiles[from];
+      if (manhattan(from, hid) === 1) {
+        doMove(side, from, hid, movable(t), null);
+        committed[from] = true; committed[hid] = true;
+        return;
+      }
+      var step = null, bestD = manhattan(from, hid);
+      neighbors(from).forEach(function (n) {
+        var nt = S.tiles[n];
+        if (isAttackTarget(nt, side) && isRevealed(side, n)) return;
+        var d = manhattan(n, hid);
+        if (d < bestD) { bestD = d; step = n; }
+      });
+      if (step) {
+        doMove(side, from, step, movable(t), null);
+        committed[from] = true; committed[step] = true;
+      }
+    });
+  }
+
+  // ---- phase 2: EV-gated assault + massing (criteria 1 and 2) -------------
+  var stacks = movableStacks();
+  var held = {};
+  // The strike pass (0332's town exception) still runs first, but through the
+  // same gate: it converges on the town and only assaults when the odds clear.
+  if (strikeNow) {
+    var mine = Object.keys(S.tiles).filter(function (id) {
+      return S.tiles[id].owner === side && movable(S.tiles[id]) > 0 && !committed[id];
+    }).sort(function (a, b) { return manhattan(a, strikeNow) - manhattan(b, strikeNow); });
+    var adj = mine.filter(function (id) { return manhattan(id, strikeNow) === 1; });
+    var sTarget = S.tiles[strikeNow];
+    var winStack = null, winSupport = null, winScore = -1e9;
+    adj.forEach(function (id) {
+      var sup = bestSupport(id, strikeNow);
+      var force = movable(S.tiles[id]) + (sup ? movable(S.tiles[sup]) : 0);
+      var odds = advOdds(side, id, strikeNow, force, sup);
+      var vs = advTileValue(sTarget);
+      var score = odds.pw * vs + (odds.ed - (force - odds.ea));
+      // 0332's town-strike exception is a cheap opening grab: a militia-1 town
+      // inside the first six plies is worth an uneven assault (4 gold a turn for
+      // the rest of the game). Every later strike is held to the same EV gate and
+      // no-feed ratio as any other assault.
+      var earlyGrab = sTarget.terrain === "town" && defenseOf(sTarget) <= 1 && S.ply <= 6;
+      var gate = (sTarget.terrain === "capital") ? 0.45 : (earlyGrab ? 0 : advFeatNum("gate", G.gate));
+      if (odds.pw >= gate && score > winScore) { winScore = score; winStack = id; winSupport = sup; }
+    });
+    if (winStack) {
+      doMove(side, winStack, strikeNow, movable(S.tiles[winStack]), winSupport);
+      committed[winStack] = true; committed[strikeNow] = true;
+      strikeNow = null;
+    } else if (adj.length) {
+      // hold the siege line: bring the nearest reserve alongside, exactly once
+      var hold = adj[0];
+      for (var mi = 0; mi < mine.length; mi++) {
+        var mid = mine[mi];
+        if (mid === hold || manhattan(mid, strikeNow) > 2) continue;
+        if (manhattan(mid, hold) === 1) {
+          doMove(side, mid, hold, movable(S.tiles[mid]), null);
+          committed[mid] = true; committed[hold] = true;
+          break;
+        }
+      }
+    } else if (mine.length) {
+      // converge: the nearest stack takes one step toward the town and is spent
+      var sFrom = mine[0], sStep = null, sBest = manhattan(sFrom, strikeNow);
+      neighbors(sFrom).forEach(function (n) {
+        var nt = S.tiles[n];
+        if (isAttackTarget(nt, side) && isRevealed(side, n)) return;
+        var d = manhattan(n, strikeNow);
+        if (d < sBest) { sBest = d; sStep = n; }
+      });
+      if (sStep) {
+        doMove(side, sFrom, sStep, movable(S.tiles[sFrom]), null);
+        committed[sFrom] = true; committed[sStep] = true;
+      }
+    }
+  }
+
+  stacks.forEach(function (id) {
+    if (S.winner || committed[id]) return;
+    var t = S.tiles[id];
+    if (!t || t.owner !== side || movable(t) <= 0) return;
+    var myCount = movable(t);
+    var ns = neighbors(id);
+    var best = null, bestSupportId = null, bestScore = -1e9;
+    ns.forEach(function (n) {
+      var nt = S.tiles[n];
+      if (!(isAttackTarget(nt, side) && isRevealed(side, n))) return;
+      var sup = bestSupport(id, n);
+      var force = myCount + (sup ? movable(S.tiles[sup]) : 0);
+      var odds = advOdds(side, id, n, force, sup);
+      var vs = advTileValue(nt);
+      var score = odds.pw * vs + (odds.ed - (force - odds.ea));
+      var gate = advFeatNum("capGate", 0.45);   // a capital kill ends the game
+      if (nt.terrain !== "capital") {
+        gate = advFeatNum("gate", G.gate) * advFeatNum("gateScale", 1.0);
+        // a town that grows at the end of this ply is worth a thinner margin:
+        // waiting strictly worsens the position by one militia.
+        if (nt.terrain === "town" && (S.ply % TOWN_GROWTH_TURNS) === TOWN_GROWTH_TURNS - 1) gate -= G.growBonus;
+      }
+      if (odds.pw < gate || score <= 0) return;
+      // 0362 (2): never feed a stronghold piecemeal. An assault whose force is
+      // under `minRatio` times the defence is not worth the armies it burns,
+      // unless it is a capital kill or the town grows before the next turn.
+      var mr = advFeatNum("minRatio", 1.5);
+      if (mr && nt.terrain !== "capital") {
+        var grows = nt.terrain === "town" && (S.ply % TOWN_GROWTH_TURNS) === TOWN_GROWTH_TURNS - 1;
+        // a town that grows this ply may be hit thinner -- but never at feeding
+        // depth: the growth exception buys one militia, not a wasted stack.
+        var need = grows ? Math.min(mr, 1.25) : mr;
+        if (force < need * defenseOf(nt)) return;
+      }
+      // prefer the best value, then the best odds
+      var key = score + odds.pw * 0.01;
+      if (key > bestScore) { bestScore = key; best = n; bestSupportId = sup; }
+    });
+    if (best) {
+      doMove(side, id, best, garrisonCount(t, side, myCount, W), bestSupportId);
+      committed[id] = true; committed[best] = true;
+      return;
+    }
+    // Massing hold: adjacent to a stronghold that is not yet winnable alone but
+    // WOULD be once the stacks within two tiles arrive -- hold and let them come
+    // instead of feeding the assault piecemeal or wandering off.
+    var massTarget = null;
+    ns.forEach(function (n) {
+      var nt = S.tiles[n];
+      if (!(isAttackTarget(nt, side) && isRevealed(side, n))) return;
+      if (nt.terrain !== "town" && nt.terrain !== "capital") return;
+      if (nt.terrain === "capital") return;         // the funnel already converges
+      var potential = myCount;
+      Object.keys(S.tiles).forEach(function (m) {
+        if (m === id) return;
+        var mt = S.tiles[m];
+        if (!mt || mt.owner !== side || movable(mt) <= 0) return;
+        if (manhattan(m, n) <= 2) potential += movable(mt);
+      });
+      if (potential <= myCount) return;
+      var odds2 = advOdds(side, id, n, potential, null);
+      if (odds2.pw >= G.gate) massTarget = n;
+    });
+    if (massTarget && ADV_FEAT.mass) { held[id] = true; }
+  });
+
+  // ---- phase 3: claim, split, then the remainder's normal move ------------
+  // Same shape as 0359/0361 (treasure claim, split-scout, two-tile Logistics
+  // march, weighted step, anti-stall) with the all-game town pull and a mass
+  // attraction toward the town the held stacks are waiting on.
+  var massPoint = null;
+  Object.keys(held).forEach(function (id) {
+    neighbors(id).forEach(function (n) {
+      var nt = S.tiles[n];
+      if (nt && nt.terrain === "town" && nt.owner !== side && isRevealed(side, n)) massPoint = n;
+    });
+  });
+
+  stacks.forEach(function (id) {
+    if (S.winner || committed[id] || held[id]) return;
+    var t = S.tiles[id];
+    if (!t || t.owner !== side || movable(t) <= 0) return;
+    var myCount = movable(t);
+    var ns = neighbors(id);
+    var goal = foeCapitalKnown(side);
+
+    if (ADV_TREASURE) {
+      for (var i = 0; i < ns.length; i++) {
+        var tn = S.tiles[ns[i]];
+        if (tn && tn.treasure && isRevealed(side, ns[i]) && !isAttackTarget(tn, side)) {
+          doMove(side, id, ns[i], garrisonCount(t, side, myCount, W), null);
+          return;
+        }
+      }
+    }
+
+    function advScore(n, cnt) {
+      if (cnt === undefined) cnt = myCount;
+      var isScoutStack = detourEnabled(side) && cnt <= 2 && !(t.terrain === "town" && t.owner === side);
+      var v = stepScore(n, side, foe, W, strikeNow, townTargets);
+      if (massPoint && manhattan(n, massPoint) < manhattan(id, massPoint)) v += 6;
+      if (!isScoutStack) {
+        if (S.fogOn === false) v += treasurePull(n, id, side, W);
+        return v;
+      }
+      var g = foeCapitalKnown(side);
+      if (g) v += W.funnel * manhattan(n, g);
+      v += treasurePull(n, id, side, W);
+      if (S.fogOn !== false) {
+        var flips = isRevealed(side, n) ? 0 : 1;
+        neighbors(n).forEach(function (m) { if (S.tiles[m] && !isRevealed(side, m)) flips++; });
+        v += 12 * flips - 3 * nearestUnseen(side, n);
+      }
+      return v;
+    }
+
+    if (detourEnabled(side) && W.split > 0 && !S.winner) {
+      var mStep = null, mScore = advScore(id);
+      ns.forEach(function (n) {
+        var mt = S.tiles[n];
+        if (!mt || (isAttackTarget(mt, side) && isRevealed(side, n))) return;
+        var sc = advScore(n, myCount);
+        if (sc > mScore) { mScore = sc; mStep = n; }
+      });
+      var sp = splitScoutTarget(id, side, W, mStep);
+      if (sp && doMove(side, id, sp.to, sp.count, null)) {
+        S.splitCount = S.splitCount || {};
+        S.splitCount[side] = (S.splitCount[side] || 0) + 1;
+        S.splitLog = S.splitLog || [];
+        S.splitLog.push({ side: side, from: id, to: sp.to, count: sp.count, ply: S.ply });
+        t = S.tiles[id];
+        if (!t || t.owner !== side) return;
+        myCount = movable(t);
+        if (myCount <= 0) return;
+      }
+    }
+
+    if (ADV_LOGISTICS_TWO && goal && hasTech(side, "logistics")) {
+      var dests = moveDestinationsView(id, side);
+      var best2 = null, best2Score = advScore(id);
+      Object.keys(dests).forEach(function (n) {
+        if (dests[n] !== 2) return;
+        var nt = S.tiles[n];
+        if (!nt || (isAttackTarget(nt, side) && isRevealed(side, n))) return;
+        var sc2 = advScore(n);
+        if (sc2 > best2Score) { best2Score = sc2; best2 = n; }
+      });
+      if (best2) { doMove(side, id, best2, garrisonCount(t, side, myCount, W), null); return; }
+    }
+
+    var stay = advScore(id);
+    var best = null, bestScore = stay;
+    ns.forEach(function (n) {
+      var nt = S.tiles[n];
+      if (isAttackTarget(nt, side) && isRevealed(side, n)) return;
+      var score = advScore(n);
+      if (score > bestScore) { bestScore = score; best = n; }
+    });
+    if (!best) {
+      var legal = ns.filter(function (n) {
+        var nt = S.tiles[n];
+        return !(isAttackTarget(nt, side) && isRevealed(side, n));
+      });
+      if (!legal.length) return;
+      legal.sort(function (a, b) { return advScore(b) - advScore(a); });
+      best = legal[0];
+    }
+    if (best) doMove(side, id, best, garrisonCount(t, side, myCount, W), null);
+  });
+}
+
 // A build site is better the closer it is to the front and the more it is worth
 // (an owned town is an income engine, so the archetype can weight it).
 function buildScore(side, id, foe, W) {
@@ -4721,8 +5344,14 @@ function buildScore(side, id, foe, W) {
 // Economist and balanced leave a garrison behind when a stack leaves a town it
 // owns; the other archetypes take the whole stack.
 function garrisonCount(t, side, myCount, W) {
-  if (W.garrison && t && t.terrain === "town" && t.owner === side && myCount > 1) return myCount - 1;
-  return myCount;
+  var c = myCount;
+  if (W.garrison && t && t.terrain === "town" && t.owner === side && myCount > 1) c = myCount - 1;
+  // 0362 home guard: the capital never empties its walls to join a march. A rush
+  // wins by arriving at an unguarded capital, so two armies always stay home.
+  if (window.__homeGuard && t && t.terrain === "capital" && t.owner === side) {
+    c = Math.min(c, Math.max(1, t.armies - 2));
+  }
+  return c;
 }
 
 // 0359: what a step from `fromId` to `n` earns by closing on a treasure the side
@@ -4778,8 +5407,8 @@ function splitScoutTarget(fromId, side, W, mainStep) {
   var t = S.tiles[fromId];
   if (!t || t.owner !== side) return null;
   if (movable(t) < (W.splitMin || 5)) return null;
-  if (S.ply > 12) return null;                       // early game only
-  if ((S.splitCount && S.splitCount[side]) >= 2) return null;   // cap: 2 per side
+  if (S.ply > (window.__splitEnd || 12)) return null;                       // early game only
+  if ((S.splitCount && S.splitCount[side]) >= (window.__splitCap || 2)) return null;   // cap: 2 per side
   var best = null, bestScore = 0;
   neighbors(fromId).forEach(function (n) {
     var nt = S.tiles[n];

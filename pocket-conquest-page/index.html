@@ -4764,12 +4764,14 @@ var ADV_HARD_OFF = {};
 // Shipped policy. Every field is an ablation switch the proof harness may
 // override; these values are the measured configuration (see the 0362 reply):
 // EV gate 0.55, no assault under 1.5x the defence, the enemy capital as the
-// funnel target (x8), the town contest all game. Anticipatory defence and the
-// hold-based massing are implemented but measured WORSE and ship off.
+// funnel target (x8), the town contest all game. Anticipatory defence, the
+// hold-based massing and the adaptive funnel (expand at x2 until close, then
+// x12) are implemented but each measured WORSE on the mirror than the flat x8
+// funnel, so they ship off -- measured, not silently dropped.
 var ADV_FEAT = { defend: false, mass: false, townAll: true, gateScale: 1.0, townFloor: 0,
                  splitCap: 2, splitEnd: 12, revealMul: 1.0, splitMinAdd: 0,
                  minRatio: 1.5, capGate: 0.45, funnelScale: 8,
-                 funnelAdaptive: true, calmFunnel: 2, rushFunnel: 12 };
+                 funnelAdaptive: false, calmFunnel: 2, rushFunnel: 12 };
 // The harness replaces ADV_FEAT wholesale, so every read below is defensive:
 // an undefined knob means its default, never NaN.
 function advFeatNum(k, d) { var v = ADV_FEAT[k]; return typeof v === "number" ? v : d; }

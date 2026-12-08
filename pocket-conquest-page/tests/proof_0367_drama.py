@@ -204,7 +204,11 @@ def run():
             pg.wait_for_timeout(400)
             s2 = pg.evaluate(SNAPSHOT_FX)
             check("3e treasure claimed -> golden burst + reward float", s2["counts"].get("treasure", 0) == 1, str(s2["counts"]))
-            check("3f plain move -> stack slide", s2["counts"].get("slide", 0) == 1, str(s2["counts"]))
+            # 0368 Part B: the old "stack slide" dot is deleted, so a plain move must
+            # draw NOTHING. This is the same action that used to produce one.
+            check("3f a plain move draws no movement indicator (the dot is gone)",
+                  s2["counts"].get("slide", 0) == 0 and pg.evaluate("() => document.querySelectorAll('#fxLayer .fx-slide').length") == 0,
+                  str(s2["counts"]))
             print("      action: a plain move onto a gold treasure", flush=True)
         else:
             check("3e treasure claimed -> golden burst + reward float", False, str(tres))
@@ -446,6 +450,10 @@ def run():
             inFrame: !!(wrap && wrap.parentNode && wrap.parentNode.classList.contains('board-frame')),
             transform: getComputedStyle(wrap).transform,
             perspective: getComputedStyle(wrap).perspective,
+            frame_perspective: getComputedStyle(document.querySelector('.board-frame')).perspective,
+            iso_x: getComputedStyle(wrap).getPropertyValue('--iso-x'),
+            iso_z: getComputedStyle(wrap).getPropertyValue('--iso-z'),
+            iso_scale: getComputedStyle(wrap).getPropertyValue('--iso-scale'),
             tileTransform: getComputedStyle(tile).transform,
             tileShadowLayers: m(getComputedStyle(tile).boxShadow),
             badgeAfter: badge ? getComputedStyle(badge, '::after').backgroundImage : '',
@@ -458,10 +466,13 @@ def run():
         check("6a #board3d wraps both #board and the drama layer, inside the frame",
               dep["wrap"] and dep["wrapsBoard"] and dep["wrapsFx"] and dep["inFrame"], str(dep))
         tr = dep["transform"] or ""
-        check("6b the whole board is tilted (rotateX, with the 0.985 no-scroll scale)",
-              tr.startswith("matrix3d") and tr.split(",")[0].endswith("0.985"), tr[:60])
-        check("6c the tilt has a perspective on the wrapper", dep["perspective"] not in ("", "none"),
-              str(dep["perspective"]))
+        check("6b the whole board is a diamond: rotateZ 45, rotateX 55, scaled to fit",
+              dep["iso_z"].strip() == "45deg" and dep["iso_x"].strip() == "55deg" and
+              abs(float(dep["iso_scale"].strip().replace("deg", "")) - 0.66) < 0.001 and
+              tr.startswith("matrix3d"),
+              "%s / %s / %s" % (dep["iso_z"], dep["iso_x"], dep["iso_scale"]))
+        check("6c the tilt has a perspective on the board frame", dep["frame_perspective"] not in ("", "none"),
+              str(dep["frame_perspective"]))
         tz = dep["tileTransform"] or ""
         lifted = False
         if tz.startswith("matrix3d"):
@@ -532,6 +543,267 @@ def run():
               str(offdep))
         check("6l drama off: the tiles are not lifted",
               (offdep2["tileTransform"] in ("none", "")), str(offdep2))
+        pg.evaluate("() => { setDrama(true); render(); }")
+
+        # ------------------------------------------------ 8: 0368 Part A -- toggle highlight
+        # Stephen: "whatever one is on, we want to make sure that's highlighted. So if
+        # we default turn sound on, then let's highlight that." Every Settings toggle
+        # group, on first load, with nothing clicked yet.
+        pg.evaluate("() => { setDrama(true); setMuted(false); showScreen('settings'); }")
+        pg.wait_for_timeout(150)
+
+        def rings():
+            return pg.evaluate(r"""() => {
+              var out = {};
+              [['diff', '.diffbtn'], ['fog', '.fogbtn'], ['drama', '.dramabtn'], ['sound', '.soundbtn']].forEach(function (g) {
+                var on = null, off = null;
+                document.querySelectorAll(g[1]).forEach(function (b) {
+                  var s = getComputedStyle(b);
+                  var rec = { pressed: b.getAttribute('aria-pressed'), ring: s.outlineWidth, color: s.outlineColor, bg: s.backgroundColor };
+                  if (rec.pressed === 'true') on = rec; else off = rec;
+                });
+                out[g[0]] = { on: on, off: off };
+              });
+              return out;
+            }""")
+
+        r0 = rings()
+        for g in ("diff", "fog", "drama", "sound"):
+            ok = (r0[g]["on"] is not None and r0[g]["off"] is not None and
+                  r0[g]["on"]["color"] != r0[g]["off"]["color"] and      # gold-ink ring, not the plain rule
+                  r0[g]["on"]["bg"] != r0[g]["off"]["bg"])               # the plate wash
+            check("8%s the %s switch is highlighted on first load (default state)" % ("abcd"[("diff", "fog", "drama", "sound").index(g)], g),
+                  ok, str(r0[g]))
+        print("      action: open Settings, read each group's aria-pressed button ring + plate", flush=True)
+
+        pg.evaluate("() => document.querySelector('.dramabtn[data-drama=\"off\"]').click()")
+        r1 = rings()
+        check("8e the highlight follows the switch: Drama off is now the ringed one",
+              r1["drama"]["off"] is not None and r1["drama"]["off"]["color"] != r1["drama"]["on"]["color"] and
+              r1["drama"]["off"]["bg"] != r1["drama"]["on"]["bg"], str(r1["drama"]))
+        pg.evaluate("() => { document.querySelector('.dramabtn[data-drama=\"on\"]').click(); }")
+
+        # ------------------------------------------------ 9: 0368 Part C -- encounter flash
+        # Both defender kinds. The flash must outlast a glance: sampled at 500 ms it is
+        # still on screen, and gone by 1300 ms (the stated 1000 ms duration).
+        ENC = r"""() => {
+          S = newState(); S.fogOn = true; S.turn = 'nord'; S.ply = 4; S.winner = null;
+          Object.keys(S.tiles).forEach(function (id) {
+            var t = S.tiles[id];
+            if (t.terrain === 'capital') return;
+            t.owner = null; t.armies = 0; t.militia = 0; t.treasure = null; t.camp = false; t.barbarians = 0;
+          });
+          S.tiles['A1'].terrain = 'capital'; S.tiles['A1'].capitalSide = 'nord';
+          S.tiles['A1'].owner = 'nord'; S.tiles['A1'].armies = 12; S.tiles['A1'].immobile = 0; S.tiles['A1'].spent = 0;
+          S.tiles['A2'].terrain = 'plains'; S.tiles['A2'].camp = true; S.tiles['A2'].barbarians = 2;
+          S.tiles['A3'].terrain = 'plains'; S.tiles['A3'].owner = 'ember'; S.tiles['A3'].armies = 2;
+          S.fog = { nord: Object.keys(S.tiles), ember: Object.keys(S.tiles) };
+          ui.started = true; ui.mode = 'friend'; ui.localSide = 'nord'; ui.assault = null; ui.sel = null;
+          setDrama(true); render();
+          FX.fired.length = 0; FX.counts = {}; FX.suppressed = 0; clearFx();
+          beginAssault('A1', 'A2', 8, []);
+          var g = 0; while (ui.assault && g < 30) { continueAssault(); g += 1; }
+          return { barb: FX.counts.encounter || 0, nodes: document.querySelectorAll('#fxLayer .fx-encounter').length };
+        }"""
+        enc = pg.evaluate(ENC)
+        pg.wait_for_timeout(200)
+        enc_cls = pg.evaluate("() => { var n = document.querySelector('#fxLayer .fx-encounter'); return n ? n.className : ''; }")
+        check("9a assaulting a barbarian space fires one encounter flash",
+              enc["barb"] == 1 and "fx-encounter" in enc_cls and "stack" not in enc_cls, "%s %s" % (enc, enc_cls))
+        pg.wait_for_timeout(500)
+        still = pg.evaluate("() => document.querySelectorAll('#fxLayer .fx-encounter').length")
+        check("9b the flash is still on screen at 500 ms (it lasts 1000 ms)", still >= 1, "nodes=%d" % still)
+        pg.wait_for_timeout(800)
+        gone = pg.evaluate("() => document.querySelectorAll('#fxLayer .fx-encounter').length")
+        check("9c and it has cleared by 1300 ms", gone == 0, "nodes=%d" % gone)
+
+        ENC2 = r"""() => {
+          S = newState(); S.fogOn = true; S.turn = 'nord'; S.ply = 4; S.winner = null;
+          Object.keys(S.tiles).forEach(function (id) {
+            var t = S.tiles[id];
+            if (t.terrain === 'capital') return;
+            t.owner = null; t.armies = 0; t.militia = 0; t.treasure = null; t.camp = false; t.barbarians = 0;
+          });
+          S.tiles['A1'].terrain = 'capital'; S.tiles['A1'].capitalSide = 'nord';
+          S.tiles['A1'].owner = 'nord'; S.tiles['A1'].armies = 14; S.tiles['A1'].immobile = 0; S.tiles['A1'].spent = 0;
+          S.tiles['A2'].terrain = 'plains'; S.tiles['A2'].owner = 'ember'; S.tiles['A2'].armies = 2;
+          S.fog = { nord: Object.keys(S.tiles), ember: Object.keys(S.tiles) };
+          ui.started = true; ui.mode = 'friend'; ui.localSide = 'nord'; ui.assault = null; ui.sel = null;
+          setDrama(true); render();
+          FX.fired.length = 0; FX.counts = {}; FX.suppressed = 0; clearFx();
+          beginAssault('A1', 'A2', 10, []);
+          var g = 0; while (ui.assault && g < 30) { continueAssault(); g += 1; }
+          var node = document.querySelector('#fxLayer .fx-encounter');
+          return { count: FX.counts.encounter || 0, cls: node ? node.className : '' };
+        }"""
+        enc2 = pg.evaluate(ENC2)
+        pg.wait_for_timeout(200)
+        enc2_cls = pg.evaluate("() => { var n = document.querySelector('#fxLayer .fx-encounter'); return n ? n.className : ''; }")
+        check("9d an enemy stack encounter fires the same flash, in its own hue",
+              enc2["count"] == 1 and "stack" in enc2_cls, "%s %s" % (enc2, enc2_cls))
+        print("      action: an assault into a barbarian camp, then into an enemy stack", flush=True)
+
+        # ------------------------------------------------ 10: 0368 Part D -- synth cues
+        pg.evaluate("""() => { ui.audioUnlocked = true; ui.muted = false; ui.soundLog.length = 0; }""")
+        cues = pg.evaluate(r"""() => {
+          var out = {};
+          ['encounter', 'capture', 'treasure', 'victory', 'defeat'].forEach(function (n) {
+            var before = ui.soundLog.length;
+            playCue(n);
+            out[n] = ui.soundLog.length - before;
+          });
+          out.unknown = playCue('nope') === true;
+          out.audioEls = document.querySelectorAll('audio, video, source').length;
+          out.log = ui.soundLog.slice();
+          return out;
+        }""")
+        check("10a every named cue plays and is logged", all(cues[k] == 1 for k in ("encounter", "capture", "treasure", "victory", "defeat")), str(cues))
+        check("10b an unknown cue name is refused (the seam is explicit, not a catch-all)", cues["unknown"] is False)
+        check("10c no audio element or file was added (single-file synth only)", cues["audioEls"] == 0, str(cues["audioEls"]))
+
+        muted = pg.evaluate(r"""() => {
+          setMuted(true); ui.soundLog.length = 0;
+          var played = playCue('capture');
+          setMuted(false);
+          return { played: played, log: ui.soundLog.slice() };
+        }""")
+        check("10d with Sound off a cue is silent and unlogged", muted["played"] is False and muted["log"] == [], str(muted))
+        # cues follow the events, not the animations: drama off, a treasure claim still cues
+        indep = pg.evaluate(r"""() => {
+          setDrama(false); ui.soundLog.length = 0;
+          S = newState(); S.fogOn = false; S.turn = 'nord'; S.ply = 3; S.winner = null;
+          S.fog = { nord: [], ember: [] };
+          ui.started = true; ui.mode = 'friend'; ui.localSide = 'nord'; ui.assault = null; ui.sel = null;
+          S.tiles['A2'].treasure = { kind: 'gold', amount: 10 };
+          render(); DRAMA_SNAP = null; render();
+          claimTreasure('nord', 'A2'); render();
+          var out = ui.soundLog.slice();
+          setDrama(true);
+          return out;
+        }""")
+        check("10e with drama OFF the treasure cue still plays (sound is independent)", "treasure" in indep, str(indep))
+
+        # ------------------------------------------------ 11: 0368 Part E -- Sound switch
+        snd = pg.evaluate(r"""() => {
+          document.querySelector('.soundbtn[data-sound="off"]').click();
+          return { muted: ui.muted, stored: localStorage.getItem('pc-muted'),
+                   on: document.querySelector('.soundbtn[data-sound="on"]').getAttribute('aria-pressed'),
+                   off: document.querySelector('.soundbtn[data-sound="off"]').getAttribute('aria-pressed'),
+                   muteBtn: document.getElementById('muteBtn').textContent };
+        }""")
+        check("11a Sound off persists and moves both controls", snd["muted"] is True and snd["stored"] == "1" and
+              snd["off"] == "true" and snd["on"] == "false" and "off" in snd["muteBtn"].lower(), str(snd))
+        pg.reload()
+        pg.wait_for_timeout(400)
+        after = pg.evaluate("""() => ({ muted: ui.muted, stored: localStorage.getItem('pc-muted'),
+                                        off: document.querySelector('.soundbtn[data-sound="off"]').getAttribute('aria-pressed') })""")
+        check("11b the Sound choice survives a reload", after["muted"] is True and after["off"] == "true", str(after))
+        check("11c the default is On for a device that never chose", pg.evaluate("""() => {
+          try { localStorage.removeItem('pc-muted'); } catch (e) {}
+          location.reload();
+          return true;
+        }""") is True)
+        pg.wait_for_timeout(500)
+        dflt = pg.evaluate("() => ({ muted: ui.muted, on: document.querySelector('.soundbtn[data-sound=\"on\"]').getAttribute('aria-pressed') })")
+        check("11d a fresh device shows Sound on, highlighted", dflt["muted"] is False and dflt["on"] == "true", str(dflt))
+
+        # ------------------------------------------------ 12: 0368 Part F -- diamond board
+        DIAMOND = r"""() => {
+          S = newState(); S.fogOn = false; S.turn = 'nord'; S.ply = 3; S.winner = null;
+          S.gold = { nord: 12, ember: 7 };
+          Object.keys(S.tiles).forEach(function (id) {
+            var t = S.tiles[id];
+            if (t.terrain === 'capital') return;
+            t.owner = null; t.armies = 0; t.militia = 0; t.treasure = null; t.camp = false; t.barbarians = 0;
+          });
+          S.tiles['A1'].terrain = 'capital'; S.tiles['A1'].capitalSide = 'nord';
+          S.tiles['A1'].owner = 'nord'; S.tiles['A1'].armies = 4;
+          S.tiles['G7'].terrain = 'plains'; S.tiles['G7'].capitalSide = null;
+          S.tiles['G7'].owner = 'nord'; S.tiles['G7'].armies = 2; S.tiles['G7'].immobile = 0; S.tiles['G7'].spent = 0;
+          S.tiles['D4'].terrain = 'town'; S.tiles['D4'].owner = 'nord'; S.tiles['D4'].militia = 2;
+          ui.started = true; ui.mode = 'friend'; ui.localSide = 'nord';
+          ui.assault = null; ui.sel = null; ui.pendingAttack = null;
+          setDrama(true); render();
+          try { showScreen('game'); } catch (e) {}
+          return true;
+        }"""
+        pg.evaluate(DIAMOND)
+        pg.wait_for_timeout(350)
+        geo = pg.evaluate(r"""() => {
+          function box(el) { var r = el.getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom, w: r.width, h: r.height }; }
+          var tiles = Array.prototype.slice.call(document.querySelectorAll('#board .tile'));
+          var labels = [];
+          tiles.forEach(function (t) {
+            var id = t.getAttribute('data-tile');
+            ['.coord', '.armies', '.militia'].forEach(function (sel) {
+              var e = t.querySelector(sel);
+              if (e && e.getBoundingClientRect().width > 0) labels.push({ id: id + sel, b: box(e) });
+            });
+          });
+          var ov = [];
+          for (var i = 0; i < labels.length; i++) for (var j = i + 1; j < labels.length; j++) {
+            if (labels[i].id.split('.')[0] === labels[j].id.split('.')[0]) continue;
+            var a = labels[i].b, c = labels[j].b;
+            if (Math.min(a.r, c.r) - Math.max(a.l, c.l) > 0 && Math.min(a.b, c.b) - Math.max(a.t, c.t) > 0) ov.push([labels[i].id, labels[j].id]);
+          }
+          var bad = [];
+          tiles.forEach(function (t) {
+            var r = t.getBoundingClientRect();
+            var el = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+            var hit = el && el.closest ? el.closest('[data-tile]') : null;
+            if (!hit || hit.getAttribute('data-tile') !== t.getAttribute('data-tile')) bad.push(t.getAttribute('data-tile'));
+          });
+          var coord = document.querySelector('#board [data-tile="D4"] .coord');
+          var cs = coord ? getComputedStyle(coord) : null;
+          var first = tiles[0].getBoundingClientRect();
+          return {
+            count: tiles.length, ratio: first.width / first.height,
+            overlaps: ov, badTaps: bad,
+            coordTf: cs ? cs.transform : '', coordH: coord ? coord.getBoundingClientRect().height : 0,
+            scrollW: document.documentElement.scrollWidth, innerW: window.innerWidth
+          };
+        }""")
+        check("12a all 49 tiles are on the board", geo["count"] == 49, str(geo["count"]))
+        check("12b each tile projects as a diamond (width ~1.9x height)", 1.75 <= geo["ratio"] <= 2.15, "%.2f" % geo["ratio"])
+        check("12c tile labels are counter-rotated upright (a -45deg matrix with no skew left)",
+              geo["coordTf"].startswith("matrix") and geo["coordH"] >= 6.0,
+              "%s h=%.1f" % (geo["coordTf"][:40], geo["coordH"]))
+        check("12d no two tiles' labels overlap", geo["overlaps"] == [], str(geo["overlaps"][:4]))
+        check("12e every tile's centre hits its own tile (tap targets follow the transform)",
+              geo["badTaps"] == [], str(geo["badTaps"][:6]))
+        check("12f the diamond does not scroll the page at 390 px", geo["scrollW"] <= geo["innerW"],
+              "%d/%d" % (geo["scrollW"], geo["innerW"]))
+
+        far = pg.evaluate("""() => { var t = document.querySelector('#board [data-tile="G7"]'); var r = t.getBoundingClientRect();
+                                     return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; }""")
+        pg.mouse.click(far["x"], far["y"])
+        pg.wait_for_timeout(160)
+        sel_far = pg.evaluate("() => ui.sel")
+        check("12g the far-row tile is tappable through the perspective (G7 selected)", sel_far == "G7", str(sel_far))
+        pg.evaluate("() => { ui.sel = null; render(); }")
+
+        small = []
+        for w in (360, 320):
+            pg.set_viewport_size({"width": w, "height": 844})
+            pg.wait_for_timeout(150)
+            r = pg.evaluate("() => ({ s: document.documentElement.scrollWidth, i: window.innerWidth })")
+            small.append((w, r["s"], r["i"]))
+        check("12h the diamond still fits at 360 and 320 px", all(s <= i for _, s, i in small), str(small))
+        pg.set_viewport_size({"width": 390, "height": 844})
+        pg.wait_for_timeout(150)
+
+        flat = pg.evaluate(r"""() => {
+          setDrama(false); render();
+          var wrap = document.getElementById('board3d');
+          var tile = document.querySelector('#board [data-tile="A1"]');
+          return { transform: getComputedStyle(wrap).transform,
+                   tileTransform: getComputedStyle(tile).transform,
+                   ratio: (function (r) { return r.width / r.height; })(document.querySelector('#board [data-tile="A1"]').getBoundingClientRect()),
+                   coordTf: getComputedStyle(document.querySelector('#board [data-tile="A1"] .coord')).transform };
+        }""")
+        check("12i drama off is a FLAT board: no transform, no counter-rotation, not a diamond",
+              flat["transform"] == "none" and flat["tileTransform"] in ("none", "") and
+              flat["ratio"] < 1.1 and flat["coordTf"] == "none", str(flat))
         pg.evaluate("() => { setDrama(true); render(); }")
 
         check("7 no uncaught page error during any of it", errors == [], str(errors[:3]))

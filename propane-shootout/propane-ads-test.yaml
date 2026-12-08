@@ -1,0 +1,93 @@
+# 0366b — ADS1115 bus test. Nothing but the ADC: no MQ-6, no Figaro, no thresholds.
+#
+# The point is to prove three separate things before any sensor or alarm logic exists:
+#   1. the I2C bus reaches a device at all   (i2c scan: true logs every address it finds)
+#   2. the ADC answers at 0x48               (ADDR tied to GND, the address 0208 used)
+#   3. all four channels read and are sane   (A0-A3 raw counts + volts, published)
+#
+# Wiring assumed: VDD 3V3, GND GND, SDA GPIO21, SCL GPIO22, ADDR GND, ALRT open.
+# VDD at 3V3 keeps SDA/SCL at 3.3V — a classic ESP32 is not 5V tolerant on those pins.
+# Gain 6.144V so a sensor output up to 5V cannot rail the input when it is connected
+# later; with nothing on the inputs the readings should sit near zero, not float wild.
+
+substitutions:
+  device_name: propane-bench-test-32
+  friendly_name: Propane Bench Test 32
+  skeleton_version: "1.0.0"
+
+esphome:
+  name: ${device_name}
+  friendly_name: ${friendly_name}
+  project:
+    name: nordtronics.skeleton
+    version: ${skeleton_version}
+
+esp32:
+  board: esp32doit-devkit-v1
+  framework:
+    type: esp-idf
+
+wifi:
+  ap:
+    ssid: "${device_name} setup"
+    password: "provision-me"
+    ap_timeout: 60s
+
+captive_portal:
+
+logger:
+  level: INFO
+
+api:
+  encryption:
+    key: !secret api_encryption_key
+
+ota:
+  - platform: esphome
+
+# --- the bus ---
+i2c:
+  sda: GPIO21
+  scl: GPIO22
+  scan: true            # logs every address found at boot: the 0x48 proof
+  frequency: 100kHz
+
+ads1115:
+  - address: 0x48
+
+sensor:
+  - platform: uptime
+    name: "Uptime"
+    update_interval: 60s
+
+  # Four single-ended channels, published so the values can be read back over the API
+  # rather than only watched in a log.
+  - platform: ads1115
+    multiplexer: A0_GND
+    gain: 6.144
+    name: "ADS A0"
+    update_interval: 2s
+  - platform: ads1115
+    multiplexer: A1_GND
+    gain: 6.144
+    name: "ADS A1"
+    update_interval: 2s
+  - platform: ads1115
+    multiplexer: A2_GND
+    gain: 6.144
+    name: "ADS A2"
+    update_interval: 2s
+  - platform: ads1115
+    multiplexer: A3_GND
+    gain: 6.144
+    name: "ADS A3"
+    update_interval: 2s
+
+text_sensor:
+  - platform: wifi_info
+    ip_address:
+      name: "IP Address"
+
+button:
+  - platform: restart
+    name: "Restart"

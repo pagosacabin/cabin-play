@@ -1401,7 +1401,15 @@
       /* 0331: the fog switch borrows exactly the difficulty ring -- same control,
          same selected state, so "on" reads the same way in both halves of the
          panel and a toggle cannot move anything under it. */
+      /* 0368 Part A: EVERY Settings toggle takes the same ring, so "which one is
+         on" reads the same in all four panels. The drama and sound switches already
+         maintain aria-pressed, so the rule only had to be widened to them -- a
+         default-on switch is highlighted on first load for the same reason the
+         others are: aria-pressed is written by the render function at startup, not
+         only on a click. */
       #screen-settings .diffbtn[aria-pressed="true"],
+      #screen-settings .dramabtn[aria-pressed="true"],
+      #screen-settings .soundbtn[aria-pressed="true"],
       #screen-settings .fogbtn[aria-pressed="true"] {
         background: color-mix(in srgb, var(--sel) 30%, var(--panel-2));
         border-color: var(--gold-ink);

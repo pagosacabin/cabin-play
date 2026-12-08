@@ -1770,6 +1770,22 @@
              untouched: the same dice, the same tokens, nothing carried by the show.</p>
         </div>
 
+        <div class="panel">
+          <h3>Sound</h3>
+          <p>Whether the board's short cues play &mdash; the clash when an encounter
+             starts, a chime when a tile is taken or a treasure claimed, and the horn
+             when a capital falls. <b>On</b> is the default; the cues are synthesised
+             in the page, so there is nothing to download.</p>
+          <p>The same switch as the <b>Sound</b> button on the title screen &mdash; either
+             one moves both. Sound is independent of Board drama: the cues follow the
+             events the rules produce whether or not the animations play.</p>
+          <div class="row" id="soundRow">
+            <button class="btn soundbtn" type="button" data-sound="on" aria-pressed="true">Sound on</button>
+            <button class="btn soundbtn" type="button" data-sound="off" aria-pressed="false">Sound off</button>
+          </div>
+          <p class="statusline" id="soundBlurb"></p>
+        </div>
+
         <p class="lid-foot" style="text-align:left">Both addresses are kept for as long as this page is open &mdash; unchanged from before this restructure.</p>
         <div class="row backrow"><button class="btn" id="settingsBackBtn">Back to menu</button></div>
       </section>
@@ -4164,6 +4180,22 @@ function setMuted(m) {
   if (b) {
     b.setAttribute("aria-pressed", m ? "true" : "false");
     b.textContent = m ? "Sound off" : "Sound on";
+  }
+  renderSoundControl();
+}
+// 0368 Part E: the Settings panel's Sound switch. It is the SAME state as the title
+// screen's Sound button (pc-muted, default on), so the two controls can never
+// disagree and there is no second preference to drift.
+function renderSoundControl() {
+  var on = !ui.muted;
+  Array.prototype.forEach.call(document.querySelectorAll(".soundbtn"), function (b) {
+    b.setAttribute("aria-pressed", b.getAttribute("data-sound") === (on ? "on" : "off") ? "true" : "false");
+  });
+  var blurb = $("soundBlurb");
+  if (blurb) {
+    blurb.textContent = "Sound is " + (on ? "on" : "off") + " (" + (storageGet(MUTE_KEY) === null
+      ? "the default" : "chosen on this device") + ")." +
+      (on && !ui.audioUnlocked ? " The first tap or press unlocks audio; browsers do not allow sound before one." : "");
   }
 }
 function unlockAudio() {
@@ -7573,7 +7605,7 @@ function showScreen(name) {
   }
   // 0331: the Settings blurb depends on the game in play ("fog is off in this
   // game"), so it is refreshed each time the screen is opened, not only at boot.
-  if (name === "settings") { renderFogControl(); renderDramaControl(); }
+  if (name === "settings") { renderFogControl(); renderDramaControl(); renderSoundControl(); }
   // 0353: the shelf is rebuilt on every arrival, and open online games get a
   // light turn-badge refresh (capped, fire-and-forget).
   if (name === "games") { renderShelf(); shelfRefreshOnline(); }
@@ -7736,6 +7768,12 @@ Array.prototype.forEach.call(document.querySelectorAll(".dramabtn"), function (b
   b.addEventListener("click", function () { setDrama(b.getAttribute("data-drama") === "on"); });
 });
 renderDramaControl();
+// 0368 Part E: the Settings Sound switch -- the same pc-muted state as the splash
+// button, so the two are one control in two places.
+Array.prototype.forEach.call(document.querySelectorAll(".soundbtn"), function (b) {
+  b.addEventListener("click", function () { setMuted(b.getAttribute("data-sound") === "off"); });
+});
+renderSoundControl();
 $("fallDismiss").addEventListener("click", function () {
   clearTimeout(ui.fallTimer);
   $("fallOverlay").classList.add("hidden");

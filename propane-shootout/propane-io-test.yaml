@@ -1,0 +1,171 @@
+# 0365b — propane rig bench IO test: alert LED + alert speaker only.
+#
+# Host board: ESP32 DevKit V1 (Type-C), ESP32-D0WD-V3, 4 MB.
+#
+# Scope is deliberately tiny: prove that the two alarm outputs can be driven from the
+# pins the rig will use, before any sensor exists. No ADS1115, no MQ-6, no Figaro, no
+# thresholds — a dead output must not be able to hide behind sensor code on a later
+# rung.
+#
+# PIN CHOICE (classic ESP32, not the C3 this rig started on):
+#   GPIO25  alert LED      plain output; not flash, not strapping, not input-only
+#   GPIO26  alert speaker  same, and LEDC-capable so a passive buzzer can be toned
+#   Reserved: GPIO21/22 ADS1115 I2C, GPIO1/3 UART0 console, GPIO6-11 SPI flash,
+#   GPIO34-39 input-only, GPIO0/2/5/12/15 strapping.
+#
+# WIRING
+#   LED      GPIO25 -> 330R -> anode; cathode -> GND
+#   Speaker  bare piezo:     GPIO26 -> 100R -> piezo -> GND
+#            5V active module: GPIO26 -> 1k -> base of NPN, emitter -> GND,
+#                              collector -> module IN/trigger, module VCC -> 5V
+#            Do not hang a 5V active buzzer straight on the pin: 30-40 mA exceeds
+#            what the ESP32 will source cleanly.
+
+substitutions:
+  # Same identity as the proven bench board on purpose: it inherits the WiFi
+  # credentials already in NVS, so this test needs no second portal walk.
+  device_name: propane-bench-test-32
+  friendly_name: Propane Bench Test 32
+  board: esp32doit-devkit-v1
+  setup_ap_password: "provision-me"
+  skeleton_version: "1.0.0"
+  pin_led: GPIO25
+  pin_buzz: GPIO26
+
+esphome:
+  name: ${device_name}
+  friendly_name: ${friendly_name}
+  project:
+    name: nordtronics.skeleton
+    version: ${skeleton_version}
+  # Bench self-test: one beep and one LED flash at boot, so a miswire shows up in the
+  # first second instead of waiting for someone to press a button in Home Assistant.
+  on_boot:
+    priority: -100
+    then:
+      - switch.turn_on: alert_led
+      - output.turn_on: alert_spk
+      - delay: 250ms
+      - output.turn_off: alert_spk
+      - delay: 150ms
+      - switch.turn_off: alert_led
+
+esp32:
+  board: ${board}
+  framework:
+    type: esp-idf
+
+wifi:
+  ap:
+    ssid: "${device_name} setup"
+    password: ${setup_ap_password}
+    ap_timeout: 60s
+
+captive_portal:
+
+logger:
+  level: INFO
+
+api:
+  encryption:
+    key: !secret api_encryption_key
+
+ota:
+  - platform: esphome
+
+time:
+  - platform: sntp
+    id: sntp_time
+    timezone: America/Denver
+
+sensor:
+  - platform: uptime
+    name: "Uptime"
+    update_interval: 60s
+  - platform: wifi_signal
+    name: "WiFi Signal"
+    update_interval: 60s
+
+text_sensor:
+  - platform: wifi_info
+    ip_address:
+      name: "IP Address"
+
+# --- the two alarm outputs ---
+switch:
+  - platform: gpio
+    id: alert_led
+    name: "Alert LED"
+    pin:
+      number: ${pin_led}
+      mode: OUTPUT
+    restore_mode: ALWAYS_OFF
+
+output:
+  - platform: ledc
+    id: alert_spk
+    pin: ${pin_buzz}
+    frequency: 2700Hz
+
+# --- bench controls: each is a pattern, not a state ---
+button:
+  - platform: restart
+    name: "Restart"
+
+  - platform: template
+    name: "Beep (200 ms)"
+    icon: mdi:bullhorn
+    on_press:
+      - output.set_level:
+          id: alert_spk
+          level: 50%
+      - delay: 200ms
+      - output.turn_off: alert_spk
+
+  - platform: template
+    name: "Alarm test (3 s)"
+    icon: mdi:alarm-light
+    on_press:
+      # The shape the real alarm will use: LED solid, speaker pulsing, for ~3 s.
+      - switch.turn_on: alert_led
+      - repeat:
+          count: 5
+          then:
+            - output.set_level:
+                id: alert_spk
+                level: 50%
+            - delay: 400ms
+            - output.turn_off: alert_spk
+            - delay: 200ms
+      - switch.turn_off: alert_led
+
+  - platform: template
+    name: "Sweep speaker (1-4 kHz)"
+    icon: mdi:sine-wave
+    on_press:
+      # Separates an active buzzer from a passive one: an active buzzer sounds the
+      # same at every step, a passive one changes pitch with the frequency.
+      - output.set_level:
+          id: alert_spk
+          level: 50%
+      - delay: 250ms
+      - output.ledc.set_frequency:
+          id: alert_spk
+          frequency: 1000Hz
+      - delay: 250ms
+      - output.ledc.set_frequency:
+          id: alert_spk
+          frequency: 2000Hz
+      - delay: 250ms
+      - output.ledc.set_frequency:
+          id: alert_spk
+          frequency: 3000Hz
+      - delay: 250ms
+      - output.ledc.set_frequency:
+          id: alert_spk
+          frequency: 4000Hz
+      - delay: 250ms
+      - output.turn_off: alert_spk
+      - output.ledc.set_frequency:
+          id: alert_spk
+          frequency: 2700Hz

@@ -1482,15 +1482,29 @@
          is small (5deg) and the perspective long (1500px / 1200px) to keep that
          projective error around a pixel; case 6 of proof_0367_drama.py measures
          both the overlay alignment and that taps still land on the tile. */
-      .drama-on .board-frame { perspective: 1500px; perspective-origin: 50% 42%; }
+      .drama-on .board-frame { perspective: 1700px; perspective-origin: 50% 46%; }
+      /* 0368 Part F: the Polytopia diamond. Stephen's pick was the full isometric
+         diamond, so the whole table is turned: rotateZ(45deg) makes every square
+         tile project as a diamond, and rotateX(55deg) tips the plane away from the
+         viewer so the diamonds sit on a receding table instead of a flat sheet.
+         The scale is not taste -- a 45deg turn projects the board's bounding box to
+         width*sqrt(2), so the reciprocal of that (with the perspective's own
+         growth) is what keeps the diamond inside the phone frame with no
+         horizontal scroll. Both angles and the scale are stated in the reply.
+
+         Counter-rotation: every tile child and every effect body is rotated back by
+         the inverse (rotateZ(-45) rotateX(-55)) about its own centre, so counters,
+         coordinates, labels and banners stay upright and legible on the tilted
+         tiles. overflow goes visible on the tiles because a preserve-3d box with a
+         clip flattens its children -- which would leave the counter-rotation
+         half-applied. */
       .drama-on .board-3d {
-        /* The 0.985 scale is not taste: the tilt alone projects the top edge wider
-           than the layout box (~4 px at 390 px, measured), which would scroll the
-           page. Scaling by the reciprocal keeps the projected box inside the
-           frame's padding, so the phone still has no horizontal scroll. */
-        transform: rotateX(5deg) scale(.985); transform-origin: 50% 50%;
+        --iso-x: 55deg;
+        --iso-z: 45deg;
+        --iso-scale: .66;
+        transform: rotateX(var(--iso-x)) rotateZ(var(--iso-z)) scale(var(--iso-scale));
+        transform-origin: 50% 50%;
         transform-style: preserve-3d;
-        perspective: 1200px; perspective-origin: 50% 42%;
         /* The tile's own light: highlight along the top bevel, shade down the
            lower bevel, a cut edge and two shadow passes to read as lifted. */
         --depth-shadow:
@@ -1503,18 +1517,57 @@
           0 16px 22px -14px rgba(0, 0, 0, .58);
       }
       .drama-on .board { transform-style: preserve-3d; }
-      .drama-on .tile { transform: translateZ(6px); box-shadow: var(--depth-shadow); }
+      .drama-on .tile { transform: translateZ(6px); box-shadow: var(--depth-shadow); transform-style: preserve-3d; overflow: visible; }
+      /* 0368 Part F: billboard every tile child back to upright. A <button> is a
+         form control, and Chromium flattens 3D children inside one -- so a true
+         rotateZ(-45) rotateX(-55) inverse only half-cancels (measured: a coord
+         label came out 8.5 x 2.3 px, squashed). The inverse is therefore done in
+         the plane: rotate(-45deg) undoes the Rz, and scaleY(1/cos55 = 1.74) undoes
+         the Rx foreshortening. Measured result: 8.5 x 7.0 px, i.e. upright and
+         proportional. */
+      .drama-on .tile > * {
+        transform: rotate(-45deg) scaleY(1.74);
+        transform-origin: 50% 50%;
+      }
       /* The drama layer rides the same lift as the tiles, so an effect's centre is
          the tile's centre: two planes 6 px apart would put a banner ~1.5 px off at
-         the board edge, which case 6 measures. */
+         the board edge, which case 6 measures. Its bodies billboard the same way. */
       .drama-on .fx-layer { transform: translateZ(6px); }
+      .drama-on .fx-layer .fx-in {
+        transform: rotate(-45deg) scaleY(1.74);
+        transform-origin: 50% 50%;
+      }
+      /* 0368 Part F: the diamond squeezes a 7x7 board to 348 px wide, so the tile
+         type is bumped to stay legible at phone size. Measured after the bump in
+         the proof harness: the coordinate and the stack count render upright at
+         >= 6.5 px, taps land on every tile including the far row, and no two tiles'
+         labels overlap. The place name is dropped here: at phone width it is
+         already hidden on any tile carrying a counter, and on the remaining tiles
+         the name of one diamond landed inside the next diamond's coordinate (3
+         pairs, 4 x 3 px). The coordinate, the glyph, the counter and the selection
+         panel's name all stay; this is the one Part F compromise in the reply. */
+      .drama-on .board { gap: 3px; padding: 3px; }
+      /* The flat board's 52 px min-height is what keeps a phone tap target honest;
+         on the diamond it would force each tile wider than its track at 320 px and
+         push the board past the viewport (measured 324/320). The diamond's own tap
+         target is the projected rhombus, and case 12e/12g below prove every centre
+         -- far row included -- still hits its tile. */
+      .drama-on .tile { min-height: 0; }
+      .drama-on .tile .coord { font-size: .8rem; }
+      .drama-on .tile .tname { display: none; }
+      .drama-on .tile .armies { min-width: 26px; height: 26px; font-size: .95rem; padding: 0 6px; }
+      .drama-on .tile .militia { font-size: .76rem; }
+      .drama-on .tile .armies.stacked { top: 30px; }
       .drama-on .tile.owned-nord { box-shadow: inset 0 0 0 2px var(--nord), var(--depth-shadow); }
       .drama-on .tile.owned-ember { box-shadow: inset 0 0 0 2px var(--ember), var(--depth-shadow); }
       .drama-on .tile.owned-neutral { box-shadow: inset 0 0 0 2px var(--neutral), var(--depth-shadow); }
       /* a pressed tile settles onto the table instead of hovering over it */
       .drama-on .tile:active:not(:disabled) { transform: translateZ(1px) translateY(1px); }
       /* the stack chit lifts off the tile: a soft shadow ellipse under it */
-      .drama-on .tile .armies { transform: translateZ(4px); }
+      .drama-on .tile .armies {
+        transform: rotate(-45deg) scaleY(1.74) translateZ(4px);
+        transform-origin: 50% 50%;
+      }
       .drama-on .tile .armies::after {
         content: ""; position: absolute; left: 50%; top: calc(100% - 2px);
         width: 138%; height: 52%; transform: translateX(-50%);
@@ -3678,7 +3731,10 @@ function fxNode(cls, box, html) {
   d.style.top = box.top + "px";
   d.style.width = box.w + "px";
   d.style.height = box.h + "px";
-  if (html != null) d.innerHTML = html;
+  // 0368 Part F: the inner box is what counter-rotates on the diamond board, so a
+  // banner still reads upright while the tile under it is tilted. Positions stay on
+  // the outer node (layout space), which is what fxBoxOf() measures.
+  d.innerHTML = '<div class="fx-in">' + (html == null ? "" : html) + "</div>";
   layer.appendChild(d);
   FX.live.push(d);
   return d;
@@ -3690,7 +3746,7 @@ function fxCenter(cls, box, html) {
   d.className = "fx " + cls;
   d.style.left = (box.left + box.w / 2) + "px";
   d.style.top = (box.top + box.h / 2) + "px";
-  if (html != null) d.innerHTML = html;
+  d.innerHTML = '<div class="fx-in">' + (html == null ? "" : html) + "</div>";
   layer.appendChild(d);
   FX.live.push(d);
   return d;

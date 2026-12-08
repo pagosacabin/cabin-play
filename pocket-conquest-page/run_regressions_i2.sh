@@ -42,9 +42,6 @@ BASE_PAGE="http://127.0.0.1:$BP_PORT/index.html"
 echo "new page  : $NEW_PAGE"
 echo "base page : $BASE_PAGE"
 
-export PC_PAGE_FILE="${PC_PAGE_FILE:-$HERE/index.html}"
-export PC_BASE_PAGE="${PC_BASE_PAGE:-$BASE_PAGE_DIR/index.html}"
-
 /usr/bin/python3 tests/proof_0351_engine.py "$NEW_PAGE" > "$OUT/suite-engine.log" 2>&1; echo "engine rc=$?"
 /usr/bin/python3 tests/proof_0354_undo.py "$NEW_PAGE" > "$OUT/suite-0354-undo.log" 2>&1; echo "undo rc=$?"
 /usr/bin/python3 tests/proof_0332.py "$NEW_PAGE" "$BASE_PAGE" > "$OUT/suite-0332.log" 2>&1; echo "0332 rc=$?"

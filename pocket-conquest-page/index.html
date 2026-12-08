@@ -6448,13 +6448,31 @@ function decodeState(code, opts) {
     shape = shapeFromTiles(probe);
     if (!shape.cols || !shape.rows) shape = { cols: 6, rows: 5 };
   }
+  // 0364 A: a share code is pasted input, so the board shape is bounded before
+  // it reaches newState -- a crafted "cols: 10000" would otherwise ask this
+  // page to build a hundred-million-tile board. The board sizes this game has
+  // ever written are 6x5 and 7x7; 4..12 leaves room for both with margin.
+  var wantCols = +shape.cols, wantRows = +shape.rows;
+  if (!isFinite(wantCols) || !isFinite(wantRows) ||
+      wantCols !== (wantCols | 0) || wantRows !== (wantRows | 0) ||
+      wantCols < 4 || wantCols > 12 || wantRows < 4 || wantRows > 12) {
+    throw new Error("That code asks for a " + wantCols + "x" + wantRows +
+      " board; Pocket Conquest plays boards from 4 to 12 columns and rows.");
+  }
+  shape = { cols: wantCols, rows: wantRows };
   var layoutForGame = (slim.v >= 2 && slim.layout) ? slim.layout : fixedLayout(shape);
   layoutForGame.shape = { cols: shape.cols, rows: shape.rows };
   var fresh = newState(layoutForGame);
   Object.keys(fresh.tiles).forEach(function (id) {
     var a = slim.tiles[id];
     if (a) {
-      fresh.tiles[id].owner = a[0];
+      // 0364 A: the owner string comes from pasted input. The engine writes
+      // null for an unowned tile and "neutral" for a town, so both are kept;
+      // any other string decodes as neutral instead of becoming a side the
+      // rules do not know.
+      var ow = a[0];
+      fresh.tiles[id].owner = (ow === null || ow === undefined ||
+        ow === "nord" || ow === "ember" || ow === "neutral") ? (ow || null) : "neutral";
       fresh.tiles[id].armies = a[1] | 0;
       fresh.tiles[id].acquiredPly = a[2] | 0;
       fresh.tiles[id].immobile = 0; // incoming side is fresh
@@ -6467,9 +6485,15 @@ function decodeState(code, opts) {
   });
   // Restore the sender's treasures exactly; codes from before treasures
   // existed carry no treasure field, so clear the fresh random placement.
+  // 0364 A: treasure kind comes from pasted input too; only the kinds the
+  // engine itself places are honoured, and an unknown kind decodes as no
+  // treasure rather than as a field the rest of the rules do not understand.
   Object.keys(fresh.tiles).forEach(function (id) {
     var tr = slim.treasure && slim.treasure[id];
-    fresh.tiles[id].treasure = tr ? { kind: tr.kind, bonus: tr.bonus || null } : null;
+    var kindOk = tr && (tr.kind === "gold" || tr.kind === "armies" || tr.kind === "relic");
+    fresh.tiles[id].treasure = kindOk
+      ? { kind: tr.kind, bonus: (tr.bonus === "attack" || tr.bonus === "defense") ? tr.bonus : null }
+      : null;
   });
   // The spent counts travel with the code (0306 marker, 0312 counts): a
   // mid-turn position keeps exactly the armies that already moved spent.
@@ -6538,7 +6562,11 @@ function decodeState(code, opts) {
     nord: Math.max(0, (slim.splitCount && slim.splitCount.nord) | 0),
     ember: Math.max(0, (slim.splitCount && slim.splitCount.ember) | 0)
   };
-  fresh.gold = { nord: slim.gold.nord | 0, ember: slim.gold.ember | 0 };
+  // 0364 A: gold is clamped the way the engine's own economy expects it --
+  // 0..9999 -- so a crafted code cannot start a game at a negative or absurd
+  // treasury. Valid codes are untouched (the engine never writes past the cap).
+  var clampGold = function (v) { return Math.max(0, Math.min(9999, v | 0)); };
+  fresh.gold = { nord: clampGold(slim.gold.nord), ember: clampGold(slim.gold.ember) };
   fresh.turn = slim.turn === "ember" ? "ember" : "nord";
   fresh.ply = slim.ply | 0 || 1;
   fresh.winner = slim.winner || null;

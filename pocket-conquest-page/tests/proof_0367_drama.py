@@ -703,6 +703,43 @@ def run():
               enc2["count"] == 1 and "stack" in enc2_cls, "%s %s" % (enc2, enc2_cls))
         print("      action: an assault into a barbarian camp, then into an enemy stack", flush=True)
 
+        # 9e/9f: fog integrity (Nova review finding 1). A fight can resolve on a tile the
+        # human has not revealed; the flash must not be painted there, or the effect
+        # announces the hidden tile. 9f is the positive control that keeps 9e from being
+        # vacuous: the same log line on a REVEALED tile does fire.
+        FIGHT_FOG = r"""() => {
+          S = newState(); S.fogOn = true; S.turn = 'nord'; S.ply = 4; S.winner = null;
+          ui.started = true; ui.mode = 'friend'; ui.localSide = 'nord'; ui.assault = null; ui.sel = null;
+          setDrama(true);
+          render();
+          var ids = Object.keys(S.tiles).filter(function (id) { return /^[A-G][1-7]$/.test(id); });
+          var hiddenT = null, seenT = null;
+          ids.forEach(function (id) {
+            if (!isRevealed('nord', id) && !hiddenT) hiddenT = id;
+            if (isRevealed('nord', id) && !seenT) seenT = id;
+          });
+          function fire(tile) {
+            if (!tile) return { error: 'no such tile' };
+            FX.fired.length = 0; FX.counts = {}; FX.suppressed = 0; FX.lastEnc = {}; clearFx();
+            S.log.push({ kind: 'battle', text: 'ember assaults ' + tile + ' round 1: 3 + 4 = 7 vs 2 + 1 = 3.' });
+            render();
+            var node = document.querySelector('#fxLayer .fx-encounter');
+            return { seen: isRevealed('nord', tile), count: FX.counts.encounter || 0,
+                     nodes: document.querySelectorAll('#fxLayer .fx-encounter').length,
+                     cls: node ? node.className : '' };
+          }
+          return { hiddenT: hiddenT, seenT: seenT, hidden: fire(hiddenT), revealed: fire(seenT) };
+        }"""
+        fogfight = pg.evaluate(FIGHT_FOG)
+        check("9e an encounter on an unrevealed tile flashes nothing (no fog leak)",
+              fogfight.get("hiddenT") and fogfight["hidden"].get("seen") is False
+              and fogfight["hidden"].get("count") == 0 and fogfight["hidden"].get("nodes") == 0,
+              str(fogfight))
+        check("9f the same encounter on a revealed tile does flash (positive control)",
+              fogfight.get("seenT") and fogfight["revealed"].get("seen") is True
+              and fogfight["revealed"].get("count") == 1,
+              str(fogfight))
+
         # ------------------------------------------------ 10: 0368 Part D -- synth cues
         pg.evaluate("""() => { ui.audioUnlocked = true; ui.muted = false; ui.soundLog.length = 0; }""")
         cues = pg.evaluate(r"""() => {

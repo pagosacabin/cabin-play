@@ -3959,7 +3959,13 @@ function dramaSync() {
         var encTile = (e.text.match(/assaults ([A-G]\d)/) || [])[1] || null;
         var encNow = Date.now();
         if (!FX.lastEnc) FX.lastEnc = {};
-        if (encTile && (!FX.lastEnc[encTile] || encNow - FX.lastEnc[encTile] > 1500)) {
+        // 0368: fog integrity (Nova review finding 1). A fight can resolve on a tile the
+        // human has not revealed -- barbarian stacks step toward the nearest stack from
+        // anywhere on the map -- and an effect painted there would announce the hidden
+        // tile, exactly the leak the deleted movement dot caused. Only flash a tile the
+        // human side can actually see.
+        var encSeen = encTile && isRevealed(humanSide(), encTile);
+        if (encTile && encSeen && (!FX.lastEnc[encTile] || encNow - FX.lastEnc[encTile] > 1500)) {
           FX.lastEnc[encTile] = encNow;
           ev("encounter", { tile: encTile, barb: /the barbarians/.test(e.text) });
         }

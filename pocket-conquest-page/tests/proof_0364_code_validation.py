@@ -11,6 +11,8 @@ Cases (task 0364, part A):
   3  gold is clamped to 0..9999: negative -> 0, huge -> 9999, in-range unchanged
   4  treasure kind is whitelisted: an unknown kind decodes as no treasure; the
      engine's own kinds (gold/armies/relic) survive, as does a legal bonus
+  4b (Nova findings 1-2) winner is nord/ember/null, ply is a positive integer,
+     and army/militia/barbarian/acquiredPly counts clamp to state-safe ranges
   5  a valid current code still round-trips identically -- both the PC3 (7x7)
      and legacy PC1 (6x5) formats re-encode byte-for-byte
 
@@ -94,6 +96,18 @@ JS = r"""
     badBonus: tr.tiles.B3.treasure
   };
 
+  // 4b -- winner / ply / counts (Nova findings 1-2): a code cannot name a
+  // third side as the winner, a negative army count, or an absurd ply.
+  var w = decodeState(mkCode(base({ winner: "dragon", ply: -3, tiles: { A1: ["nord", -7, -2, -1, -4, 0] } })));
+  var w2 = decodeState(mkCode(base({ winner: "ember", ply: 12, tiles: { A1: ["nord", 999999, 0] } })));
+  out.bounds = {
+    winner: w.winner, ply: w.ply,
+    armies: w.tiles.A1.armies, acquiredPly: w.tiles.A1.acquiredPly,
+    militia: w.tiles.A1.militia, barbarians: w.tiles.A1.barbarians,
+    bigArmies: w2.tiles.A1.armies,
+    winnerOk: w2.winner, plyOk: w2.ply
+  };
+
   // 5 -- valid codes round-trip byte-for-byte (7x7 PC3 and 6x5 PC1)
   var saved = S;
   S = newState(fixedLayout({ cols: 7, rows: 7 }));
@@ -156,6 +170,20 @@ def main():
               r["treasure"]["good"] == {"kind": "gold", "bonus": "attack"}, r["treasure"]["good"])
         check("4 an illegal bonus is dropped, the legal kind kept",
               r["treasure"]["badBonus"] == {"kind": "relic", "bonus": None}, r["treasure"]["badBonus"])
+
+        # 4b -- winner / ply / count bounds (Nova findings 1-2)
+        bd = r["bounds"]
+        check("4b a third-side winner decodes as no winner", bd["winner"] is None, bd["winner"])
+        check("4b a negative ply decodes as 1", bd["ply"] == 1, bd["ply"])
+        check("4b a negative army count clamps to 0", bd["armies"] == 0, bd["armies"])
+        check("4b negative militia/barbarians clamp to 0",
+              bd["militia"] == 0 and bd["barbarians"] == 0,
+              "militia=%r barbarians=%r" % (bd["militia"], bd["barbarians"]))
+        check("4b a negative acquiredPly clamps to 0", bd["acquiredPly"] == 0, bd["acquiredPly"])
+        check("4b an absurd army count clamps to 9999", bd["bigArmies"] == 9999, bd["bigArmies"])
+        check("4b a real winner and ply survive unchanged",
+              bd["winnerOk"] == "ember" and bd["plyOk"] == 12,
+              "winner=%r ply=%r" % (bd["winnerOk"], bd["plyOk"]))
 
         # 5 -- round-trip
         check("5 a valid 7x7 PC3 code re-encodes identically", r["roundtrip"]["c7_eq"] is True, r["roundtrip"])

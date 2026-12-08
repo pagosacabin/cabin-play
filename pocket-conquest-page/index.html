@@ -6463,6 +6463,14 @@ function decodeState(code, opts) {
   var layoutForGame = (slim.v >= 2 && slim.layout) ? slim.layout : fixedLayout(shape);
   layoutForGame.shape = { cols: shape.cols, rows: shape.rows };
   var fresh = newState(layoutForGame);
+  // 0364 A (Nova finding 2): every numeric field a code carries is a count or a
+  // turn marker, so each is clamped to a state-safe range. The engine never
+  // writes outside these, so valid codes decode exactly as before; a crafted
+  // negative or absurd count cannot reach the engine.
+  var clampInt = function (v, lo, hi) {
+    var n = v | 0;
+    return n < lo ? lo : (n > hi ? hi : n);
+  };
   Object.keys(fresh.tiles).forEach(function (id) {
     var a = slim.tiles[id];
     if (a) {
@@ -6473,13 +6481,13 @@ function decodeState(code, opts) {
       var ow = a[0];
       fresh.tiles[id].owner = (ow === null || ow === undefined ||
         ow === "nord" || ow === "ember" || ow === "neutral") ? (ow || null) : "neutral";
-      fresh.tiles[id].armies = a[1] | 0;
-      fresh.tiles[id].acquiredPly = a[2] | 0;
+      fresh.tiles[id].armies = clampInt(a[1], 0, 9999);
+      fresh.tiles[id].acquiredPly = clampInt(a[2], 0, 99999);
       fresh.tiles[id].immobile = 0; // incoming side is fresh
-      fresh.tiles[id].militia = a[3] !== undefined
-        ? (a[3] | 0)
-        : (fresh.tiles[id].terrain === "town" && a[0] === "neutral" ? (a[1] | 0) : 0);
-      fresh.tiles[id].barbarians = a[4] !== undefined ? (a[4] | 0) : 0;
+      fresh.tiles[id].militia = clampInt(a[3] !== undefined
+        ? a[3]
+        : (fresh.tiles[id].terrain === "town" && a[0] === "neutral" ? a[1] : 0), 0, 9999);
+      fresh.tiles[id].barbarians = clampInt(a[4] !== undefined ? a[4] : 0, 0, 9999);
       fresh.tiles[id].camp = !!a[5];
     }
   });
@@ -6568,8 +6576,11 @@ function decodeState(code, opts) {
   var clampGold = function (v) { return Math.max(0, Math.min(9999, v | 0)); };
   fresh.gold = { nord: clampGold(slim.gold.nord), ember: clampGold(slim.gold.ember) };
   fresh.turn = slim.turn === "ember" ? "ember" : "nord";
-  fresh.ply = slim.ply | 0 || 1;
-  fresh.winner = slim.winner || null;
+  // 0364 A (Nova findings 1-2): the turn counter is a positive integer and the
+  // winner is one of the two sides -- the code's own strings otherwise reach
+  // the banner, which indexes FACTION/SIDE_NAME by that value.
+  fresh.ply = clampInt(slim.ply, 1, 99999) || 1;
+  fresh.winner = (slim.winner === "nord" || slim.winner === "ember") ? slim.winner : null;
   fresh.log = [{ ply: fresh.ply, side: fresh.turn, kind: "note", text: "Game loaded from a share code (" + shape.cols + "x" + shape.rows + " board). " + SIDE_NAME[fresh.turn] + " to move." }];
   return fresh;
 }

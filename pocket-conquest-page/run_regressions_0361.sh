@@ -14,6 +14,11 @@ mkdir -p "$OUT"
 # Comparison base used by the suites that diff against an older page.
 # Override with PC_BASE_PAGE_DIR for a different worktree.
 BASE_PAGE_DIR="${PC_BASE_PAGE_DIR:-/home/astroboy/wt/0354/pocket-conquest-page}"
+# Fail loudly rather than serving an empty directory and reporting phantom diffs.
+if [ ! -f "$BASE_PAGE_DIR/index.html" ]; then
+  echo "comparison base not found: $BASE_PAGE_DIR/index.html (set PC_BASE_PAGE_DIR)" >&2
+  exit 2
+fi
 
 # Claim two distinct free ports from the kernel (bind :0, read back, release).
 read -r NP_PORT BP_PORT <<EOF

@@ -1469,6 +1469,58 @@
       .shelf-empty { color: var(--ink-soft); font-size: .95rem; margin: 0 0 14px; }
       .shelf-turn { color: var(--gold-ink); }
 
+      /* ============ 0369 — board zoom, diamond labels, board size ============
+         Part A: zoom/pan is confined to #boardZoom, which wraps only the board.
+         Scaling the wrapper (not .board-3d) leaves the 0368 diamond transform
+         untouched and composes with it, so the SAME code zooms the diamond and the
+         flat board. The wrapper's zoom transform is independent of .drama-on:
+         zoom is usability, and it works with drama off.
+         touch-action: the browser must not pinch-zoom the PAGE when two fingers
+         land on the board, but at 1x a one-finger vertical drag should still
+         scroll the page like any other part of the screen -- so the wrapper asks
+         for pan-y at 1x and for none while zoomed (JS sets it), and both are
+         scoped to this element only. */
+      .board-zoom {
+        position: relative; z-index: 1;
+        touch-action: pan-y;
+        transform-origin: 0 0;
+        /* No will-change: transform here. It would create a containing block that
+           flattens the descendant 3D context, and the diamond's perspective
+           vanishes (measured tile ratio 1.74 = cos(55deg) with no perspective at
+           all -- the 0368 case 12b caught it immediately). */
+      }
+      /* Clipping is on only while zoomed: at 1x the tiles' depth shadows are meant
+         to sit outside the plate exactly as they did before zoom existed. */
+      .board-frame.zoomed { overflow: hidden; }
+      .zoomctl {
+        position: absolute; right: 6px; top: 6px; z-index: 4;
+        display: flex; align-items: center; gap: 3px;
+      }
+      .zoomb {
+        width: 30px; height: 30px; padding: 0; border-radius: 8px;
+        border: 1px solid var(--frame-gilt, #c8a45a);
+        background: rgba(18, 13, 8, .72); color: #f4e3c0;
+        font: inherit; font-size: 1rem; font-weight: 700; line-height: 1;
+        cursor: pointer; backdrop-filter: blur(2px);
+      }
+      .zoomb:active { transform: translateY(1px); }
+      .zoomb:disabled { opacity: .45; cursor: default; }
+      .zoomb-label { width: 44px; font-size: .72rem; letter-spacing: .02em; }
+      /* Part B: the diamond hides the header letters and the per-tile coordinates.
+         The flat board keeps both. .iso-board is set by the same pass that decides
+         the diamond (renderDramaControl), so the two cannot disagree. */
+      .iso-board .colheads { display: none; }
+      .iso-board .tile .coord { display: none; }
+      /* Part D: the board-size picker borrows the Settings ring so "which size"
+         reads the same way the fog/drama switches do. */
+      #screen-play .sizebtn[aria-pressed="true"] {
+        background: color-mix(in srgb, var(--sel) 30%, var(--panel-2));
+        border-color: var(--gold-ink);
+        color: var(--ink);
+        outline: 2px solid var(--gold-ink);
+        outline-offset: 1px;
+      }
+
       /* ============ 0367.2 — board depth (Part C.10) ============
          Stephen, 2026-12-08: the board must read three-dimensional — tiles raised on
          a table, depth under the stack chits, a gentle whole-board tilt and a slow
@@ -1485,6 +1537,12 @@
          projective error around a pixel; case 6 of proof_0367_drama.py measures
          both the overlay alignment and that taps still land on the tile. */
       .drama-on .board-frame { perspective: 1700px; perspective-origin: 50% 46%; }
+      /* 0369 Part A: the zoom wrapper sits between the frame and .board-3d, and a
+         CSS perspective only applies to DIRECT children -- so the same perspective
+         is declared on the wrapper, or the diamond loses its recession entirely
+         (0368 case 12b measures the tile ratio: 1.74 = cos(55deg), i.e. a flat
+         shear, versus ~1.9 with the perspective in force). */
+      .drama-on .board-zoom { perspective: 1700px; perspective-origin: 50% 46%; }
       /* 0368 Part F: the Polytopia diamond. Stephen's pick was the full isometric
          diamond, so the whole table is turned: rotateZ(45deg) makes every square
          tile project as a diamond, and rotateX(55deg) tips the plane away from the
@@ -1694,6 +1752,22 @@
 
         <p class="statusline err hidden" id="shareStatus"></p>
 
+        <!-- 0369 Part D: the board size, beside the 6x5 and 7x7 boards the game has
+             always played. A new game only; a parked game resumes on its own board. -->
+        <div class="panel boardsize">
+          <h3>Board size</h3>
+          <p><b>8&times;8</b> is the 7&times;7 game scaled up by board area: five towns,
+             four barbarian camps, 4-5 treasures, nine hills &mdash; the same rules on
+             more ground. <b>6&times;5</b> is the original open field (no fog, no
+             barbarians). Takes effect on the next new game.</p>
+          <div class="row" id="boardSizeRow">
+            <button class="btn sizebtn" type="button" data-size="6x5" aria-pressed="false">6&times;5</button>
+            <button class="btn sizebtn" type="button" data-size="7x7" aria-pressed="true">7&times;7</button>
+            <button class="btn sizebtn" type="button" data-size="8x8" aria-pressed="false">8&times;8</button>
+          </div>
+          <p class="statusline" id="boardSizeBlurb"></p>
+        </div>
+
         <select id="modeSel" class="visuallyhidden" tabindex="-1" aria-hidden="true">
           <option value="computer">Computer &mdash; built-in, plays right away</option>
           <option value="agent">Agent &mdash; your own endpoint URL</option>
@@ -1871,7 +1945,7 @@
             <summary><span class="tier-kicker">Tier 2</span> Basic Rules</summary>
             <h3>Setup</h3>
             <ul>
-              <li>A 7&times;7 board, 49 tiles, orthogonal neighbours only. Each side starts with a capital: Frosthold for Nordhold, Emberhold for the Ember Court.</li>
+              <li>A 7&times;7 board, 49 tiles, orthogonal neighbours only; 8&times;8 (64 tiles, scaled counts) is also available from Play. Each side starts with a capital: Frosthold for Nordhold, Emberhold for the Ember Court.</li>
               <li>Nordhold moves first. On the 7&times;7 board Emberhold starts with 4 armies at its capital to Nordhold's 3 &mdash; the second player's compensation. Both sides start with 10 gold.</li>
               <li>Towns begin neutral, face-down under fog, and are defended by their militia.</li>
             </ul>
@@ -1953,6 +2027,7 @@
             <summary><span class="tier-kicker">Tier 4</span> Complete Rulebook</summary>
           <h2>The board</h2>
           <p>A 7&times;7 grid, columns A&ndash;G and rows 1&ndash;7, 49 tiles. Every tile is orthogonal to its neighbours &mdash; no diagonals. A 6&times;5 share code still loads its board unchanged.</p>
+          <p><b>8&times;8</b> is the same game on more ground: 64 tiles, five towns, four barbarian camps, nine hills and 4&ndash;5 treasures &mdash; the 7&times;7 counts scaled to board area. Fog, growth, relics, techs and turn order are unchanged. Choose the size on <a href="#/play">Play &rarr; Board size</a>; it takes effect on the next new game.</p>
           <ul>
             <li><b>Capitals</b> &mdash; Frosthold (Nordhold's seat) and Emberhold (the Ember Court's). One starts in rows 1&ndash;2, the other in rows 6&ndash;7, at least five Manhattan steps apart and never on a hill. A capital pays 5 gold, and holding the enemy capital wins the game at once.</li>
             <li><b>Hills</b> &mdash; seven fixed hills (B1, C2, D4, F1, A5, D6, G3 on the fixed board). They are passable; a defender on a hill adds +1 to every assault round.</li>
@@ -2090,6 +2165,10 @@
                getBoundingClientRect(), stay in the same transformed space as the
                tiles they decorate. Off (no .drama-on) it is a plain box: the
                board renders exactly as it did in the 0364 build. -->
+          <!-- 0369 Part A: zoom/pan is scoped to this wrapper, which holds ONLY the
+               board (tiles, drama layer, sheen). The column header and the legend sit
+               outside it, so the screen does not scale with the board. -->
+          <div class="board-zoom" id="boardZoom">
           <div class="board-3d" id="board3d">
             <div class="board" id="board"></div>
             <!-- 0367: the drama layer. Sits over the board, never inside #board, so
@@ -2101,6 +2180,14 @@
                  on a phone, and clipping the wrapper would clip the tiles' shadows
                  with it. -->
             <div class="board-sheen" id="boardSheen" aria-hidden="true"></div>
+          </div>
+          </div>
+          <!-- 0369 Part A: zoom controls, on the frame for discoverability. Outside
+               the zoom wrapper on purpose, so the buttons never scale or pan. -->
+          <div class="zoomctl" id="zoomCtl">
+            <button type="button" class="zoomb" id="zoomOutBtn" aria-label="Zoom out">&minus;</button>
+            <button type="button" class="zoomb zoomb-label" id="zoomResetBtn" aria-label="Reset zoom to 1x">1&times;</button>
+            <button type="button" class="zoomb" id="zoomInBtn" aria-label="Zoom in">+</button>
           </div>
           <div class="legend">
             <span><b>&#9650;</b> hills &mdash; defender +1</span>
@@ -2193,7 +2280,10 @@
 // v1.1 (task 0292a): 7 columns (A-G) x 7 rows (1-7), seven fixed hills, four
 // towns, and town militia growth. A v1.0 game (6x5, three towns) still loads
 // from its own share code and is rendered at its own size.
-var COLS = ["A","B","C","D","E","F","G"];
+// 0369 Part D: eight columns. A 6x5 or 7x7 board simply uses a prefix of this
+// list, and tileId()/parseId() are index-based, so adding H changes no existing
+// coordinate.
+var COLS = ["A","B","C","D","E","F","G","H"];
 var VERSION = "v1.1";          // the RULES version that travels to the bridge
 // 0330: the PRODUCT version, shown on the menu, in the How to Play header and in
 // the tab title. One constant, rendered by applyProductVersion() -- there is no
@@ -2213,7 +2303,14 @@ var BARBARIAN_CAMPS = 3;
 var BARBARIAN_ARMIES = 2;
 var V11_SHAPE = { cols: 7, rows: 7 };
 var V10_SHAPE = { cols: 6, rows: 5 };
+// 0369 Part D: the third board size. Same rules generation as 7x7 (fog,
+// barbarians, town growth, tech tree); only the counts and the fixed layout scale
+// with board area. 64/49 = 1.31x the tiles of the baseline.
+var V12_SHAPE = { cols: 8, rows: 8 };
 var HILLS = { B1:1, C2:1, D4:1, F1:1, A5:1, D6:1, G3:1 };
+// Nine fixed hills on 8x8 (7 x 1.31 = 9.2, rounded to 9), spread so no capital and
+// no town sits on one and no half of the board is bare.
+var HILLS_8 = { B1:1, D2:1, F1:1, G2:1, H4:1, C4:1, A6:1, E6:1, D8:1 };
 var TOWNS = {
   D1: { name: "Northford", militia: 1 },
   G5: { name: "Crossroads", militia: 2 },
@@ -2232,6 +2329,47 @@ var TOWN_DEFS = [
 ];
 var TOWN_GROWTH_TURNS = 3; // every third turn...
 var TOWN_GROWTH_MAX = 4;   // ...each town gains 1 militia, capped here
+/* 0369 Part D: the board-size table. One place decides what a size looks like, so
+   the "v1.1 rules" tests below are a properties of the SHAPE, not a `cols === 7`
+   literal repeated in nine functions.
+
+     size   tiles  towns  camps  treasures  hills   rules
+     6x5     30      3      0      2-3        0     v1.0 (legacy, open board)
+     7x7     49      4      3      3-4        7     v1.1
+     8x8     64      5      4      4-5        9     v1.1
+
+   The 8x8 counts are the 7x7 baseline scaled by board area (64/49 = 1.31):
+   towns 4 -> 5.2 -> 5, camps 3 -> 3.9 -> 4, treasures 3-4 -> 4-5, hills 7 -> 9.2
+   -> 9. Loot per tile therefore FALLS very slightly (treasure density 0.071 ->
+   0.070), which is deliberate: a bigger board already means longer marches, and
+   more loot on top of that would shorten the game, not lengthen it. */
+function rulesV11(shape) { return !!(shape && shape.cols >= 7); }
+function hillsFor(shape) {
+  if (!rulesV11(shape)) return {};
+  return shape.cols >= 8 ? HILLS_8 : HILLS;
+}
+var TOWN_DEFS_8 = TOWN_DEFS.concat([{ name: "Eastwatch", militia: 2 }]);
+function townDefsFor(shape) { return shape.cols >= 8 ? TOWN_DEFS_8 : TOWN_DEFS; }
+function townCountFor(shape) { return shape.cols >= 8 ? 5 : (rulesV11(shape) ? 4 : 3); }
+function campCountFor(shape) { return shape.cols >= 8 ? 4 : (rulesV11(shape) ? 3 : 0); }
+function treasureBaseFor(shape) { return shape.cols >= 8 ? 4 : (rulesV11(shape) ? 3 : 2); }
+function minCapitalGapFor(shape) { return shape.cols >= 8 ? 6 : (rulesV11(shape) ? 5 : 4); }
+/* 0369 Part D: the board size is a player choice, presented beside 6x5 and 7x7.
+   Persisted like the fog and drama switches; a stored value that this page does
+   not know falls back to 7x7 rather than dealing an unknown board. */
+var BOARD_SIZE_KEY = "pc-boardsize";
+var BOARD_SIZES = { "6x5": V10_SHAPE, "7x7": V11_SHAPE, "8x8": V12_SHAPE };
+function preferredSize() {
+  var v = storageGet(BOARD_SIZE_KEY);
+  return BOARD_SIZES[v] ? v : "7x7";
+}
+function preferredShape() { return BOARD_SIZES[preferredSize()]; }
+function shapeLabel(shape) { return shape.cols + "\u00d7" + shape.rows; }
+function setBoardSize(key) {
+  if (!BOARD_SIZES[key]) return;
+  storageSet(BOARD_SIZE_KEY, key);
+  renderBoardSizeControl();
+}
 var CAPITAL_NAMES = { nord: "Frosthold", ember: "Emberhold" };
 /* 0308: the two courts and their sigils. Nordhold flies the wolf in steel and
    frost; the Ember Court flies the phoenix in fire and gold. The barbarians
@@ -2285,6 +2423,22 @@ function fixedLayout(shape) {
       }
     };
   }
+  // 0369 Part D: 8x8. Capitals stay in opposite corners exactly as 7x7 does
+  // (B2 vs G7 mirrors B2 vs F6 on the larger grid); five towns, no town and no
+  // hill on a capital, and the same names with Eastwatch added as the fifth.
+  if (sh.cols >= 8) {
+    return {
+      shape: { cols: 8, rows: 8 },
+      capitals: { nord: "B2", ember: "G7" },
+      towns: {
+        D1: { name: "Northford", militia: 1 },
+        G4: { name: "Crossroads", militia: 2 },
+        C6: { name: "Southmere", militia: 1 },
+        E4: { name: "Millbrook", militia: 1 },
+        F8: { name: "Eastwatch", militia: 2 }
+      }
+    };
+  }
   return {
     shape: { cols: 7, rows: 7 },
     capitals: { nord: "B2", ember: "F6" },
@@ -2299,14 +2453,15 @@ function fixedLayout(shape) {
 function randomLayout(shape) {
   var sh = shape || V11_SHAPE;
   var width = sh.cols, height = sh.rows;
-  var minGap = width === 7 ? 5 : 4;      // capitals never closer than this
-  var townCount = width === 7 ? 4 : 3;
+  var hills = hillsFor(sh);
+  var minGap = minCapitalGapFor(sh);      // capitals never closer than this
+  var townCount = townCountFor(sh);
   var top = [], bottom = [], all = [];
   for (var r = 1; r <= height; r++) {
     for (var c = 0; c < width; c++) {
       var id = tileId(c, r);
       all.push(id);
-      if (HILLS[id]) continue;
+      if (hills[id]) continue;
       if (r <= 2) top.push(id);
       if (r >= height - 1) bottom.push(id);
     }
@@ -2341,9 +2496,9 @@ function randomLayout(shape) {
   var used = {};
   used[capitals.nord] = 1;
   used[capitals.ember] = 1;
-  var plains = all.filter(function (id) { return !HILLS[id] && !used[id]; });
+  var plains = all.filter(function (id) { return !hills[id] && !used[id]; });
   shuffleArr(plains);
-  var townDefs = shuffleArr(TOWN_DEFS.slice());
+  var townDefs = shuffleArr(townDefsFor(sh).slice());
   var towns = {};
   for (var k = 0; k < townCount && k < plains.length; k++) {
     towns[plains[k]] = { name: townDefs[k].name, militia: townDefs[k].militia };
@@ -2471,7 +2626,7 @@ function placeTreasures(tiles, layout) {
     return true;
   });
   shuffleArr(eligible);
-  var base = (layout && layout.shape && layout.shape.cols === 7) ? 3 : 2;
+  var base = treasureBaseFor((layout && layout.shape) || boardShape());
   var count = Math.min(eligible.length, base + (Math.random() < 0.5 ? 1 : 0));
   var kinds = ["gold", "armies", "relic"];
   for (var i = 0; i < count; i++) {
@@ -2544,7 +2699,7 @@ var ui = {
 
 function newState(layout) {
   // 0326: a new game has drawn nothing yet; decodeState restores it afterwards.
-  var useLayout = layout ? cloneLayout(layout) : randomLayout(V11_SHAPE);
+  var useLayout = layout ? cloneLayout(layout) : randomLayout(preferredShape());
   if (!useLayout.shape) useLayout.shape = { cols: 6, rows: 5 }; // v1.0 layout
   // Normalise an alternate capital map shaped as { tileId: side } or
   // { tileId: { side: ... } } into the canonical { nord: id, ember: id }.
@@ -2565,11 +2720,12 @@ function newState(layout) {
   for (var capSide in useLayout.capitals) capByTile[useLayout.capitals[capSide]] = capSide;
   var tiles = {};
   var shape = useLayout.shape;
+  var hills = hillsFor(shape);
   for (var r = 1; r <= shape.rows; r++) {
     for (var c = 0; c < shape.cols; c++) {
       var id = tileId(c, r);
       var t = { id: id, terrain: "plains", name: "", owner: null, armies: 0, immobile: 0, spent: 0, acquiredPly: 0, capitalSide: null, militia: 0, treasure: null, camp: false, barbarians: 0 };
-      if (HILLS[id]) t.terrain = "hills";
+      if (hills[id]) t.terrain = "hills";
       if (useLayout.towns[id]) { t.terrain = "town"; t.name = useLayout.towns[id].name; t.owner = "neutral"; t.militia = useLayout.towns[id].militia; t.armies = t.militia; }
       if (capByTile[id]) {
         var sideForCap = capByTile[id];
@@ -2577,8 +2733,9 @@ function newState(layout) {
         t.owner = sideForCap;
         // 0322: in v1.1 Nordhold (nord) always moves first, so Ember starts with
         // 4 armies at its capital to Nordhold's 3 — the second player's tempo
-        // compensation. A v1.0 6x5 game keeps the old 3/3 setup.
-        t.armies = (shape.cols === 7 && sideForCap === "ember") ? 4 : 3;
+        // compensation. A v1.0 6x5 game keeps the old 3/3 setup. 0369: the rule
+        // follows the RULES generation (cols >= 7), so 8x8 gets it too.
+        t.armies = (rulesV11(shape) && sideForCap === "ember") ? 4 : 3;
         t.acquiredPly = 0; t.capitalSide = sideForCap;
       }
       tiles[id] = t;
@@ -2608,10 +2765,10 @@ function newState(layout) {
     fogSnap: null,
     log: []
   };
-  if (shape.cols === 7) {
-    // v1.1: three hidden camps, and every tile starts face-down except the
-    // capitals' rings. A v1.0 six-wide game keeps the open board -- fog and
-    // barbarians are v1.1 rules, and an old share code must play as it did.
+  if (rulesV11(shape)) {
+    // v1.1: hidden camps, and every tile starts face-down except the capitals'
+    // rings. A v1.0 six-wide game keeps the open board -- fog and barbarians are
+    // v1.1 rules, and an old share code must play as it did.
     placeCamps(tiles, useLayout);
     if (state.fogOn) {
       state.fog = { nord: [], ember: [] };
@@ -2648,6 +2805,8 @@ function boardTouched() {
 // reveal never lands on one and the camps stay hidden until a stack comes near.
 function placeCamps(tiles, layout) {
   var caps = [layout.capitals.nord, layout.capitals.ember];
+  var shape = layout.shape || boardShape();
+  var want = campCountFor(shape);
   var eligible = Object.keys(tiles).filter(function (id) {
     var t = tiles[id];
     if (t.terrain !== "plains" || t.treasure) return false;
@@ -2660,7 +2819,7 @@ function placeCamps(tiles, layout) {
   // Camps keep at least two tiles apart, so no two stacks are ever adjacent.
   var chosen = [];
   eligible.forEach(function (id) {
-    if (chosen.length >= BARBARIAN_CAMPS) return;
+    if (chosen.length >= want) return;
     if (chosen.some(function (c) { return manhattan(c, id) < 2; })) return;
     chosen.push(id);
   });
@@ -2728,7 +2887,7 @@ function setupReveal(state) {
 // game has no fog, and a fog-off game is the open board: both keep the old
 // "capitals are face-up" behaviour exactly.
 function capsFogInPlay() {
-  return !!(S && S.fog && S.fogOn !== false && boardShape().cols === 7);
+  return !!(S && S.fog && S.fogOn !== false && rulesV11(boardShape()));
 }
 // The foe capital as THIS side knows it: its tile id once the side's fog set
 // contains it, otherwise null. Every bot read of the foe capital goes through
@@ -2834,7 +2993,7 @@ function applyDefenseLoss(t, n) {
 // town on the board adds one militia, capped at TOWN_GROWTH_MAX. A v1.0 6x5
 // game keeps its old rules, so growth applies to 7x7 boards only.
 function growTownsIfDue() {
-  if (boardShape().cols !== 7) return [];
+  if (!rulesV11(boardShape())) return [];
   if (S.ply % TOWN_GROWTH_TURNS) return [];
   var grown = [];
   for (var id in S.tiles) {
@@ -3371,6 +3530,245 @@ function isHumanTurn() {
 </script>
 <script>
 "use strict";
+/* ============ 0369 Part A: board-only zoom and pan ============
+   The board is the only thing that scales. #boardZoom wraps the board and nothing
+   else, so the header, the legend, the controls and the rest of the screen stay
+   put. The wrapper composes with the 0368 diamond transform instead of replacing
+   it, so the same handlers zoom the diamond and the flat board, and zoom works
+   with drama off (it is usability, not show).
+
+   Rules:
+     - 1x to 2.5x. The transform is translate3d(...) scale(z) with origin 0 0, so a
+       pan is a plain screen-space translation and a zoom can be anchored on a point.
+     - Pan is clamped to the wrapper's own box, so the board cannot be dragged off
+       the screen: x is kept in [W(1-z), 0], y in [H(1-z), 0].
+     - A tap is a tap: panning only starts past TAP_SLOP, and once a gesture has
+       moved, the click that follows is swallowed in the capture phase so the tile
+       under the finger is not selected by accident.
+     - Zoom resets on a new game.
+   State lives in ZOOM (a plain global) so the proof harness can read and drive it. */
+var ZOOM = {
+  z: 1, x: 0, y: 0, min: 1, max: 2.5, step: 0.5,
+  pointers: {}, mode: null, d0: 0, z0: 1, mx0: 0, my0: 0, px: 0, py: 0,
+  moved: false, suppress: false, tapHandledAt: 0
+};
+var TAP_SLOP = 6; // px a finger may travel before it is a drag, not a tap
+
+function zoomWrap() { return $("boardZoom"); }
+function zoomApply() {
+  var w = zoomWrap();
+  if (!w) return;
+  w.style.transform = (ZOOM.z === 1 && ZOOM.x === 0 && ZOOM.y === 0)
+    ? "" : "translate3d(" + ZOOM.x + "px," + ZOOM.y + "px,0) scale(" + ZOOM.z + ")";
+  // At 1x the page may still be scrolled by a one-finger vertical drag that starts
+  // on the board; zoomed in, the board owns the gesture completely.
+  w.style.touchAction = ZOOM.z > 1.001 ? "none" : "pan-y";
+  var f = w.parentNode;
+  if (f && f.classList) f.classList.toggle("zoomed", ZOOM.z > 1.001);
+  var lbl = $("zoomResetBtn");
+  if (lbl) lbl.textContent = (Math.round(ZOOM.z * 100) / 100) + "\u00d7";
+  var out = $("zoomOutBtn");
+  if (out) out.disabled = ZOOM.z <= ZOOM.min + 1e-6;
+  var inn = $("zoomInBtn");
+  if (inn) inn.disabled = ZOOM.z >= ZOOM.max - 1e-6;
+  w.setAttribute("data-zoom", String(Math.round(ZOOM.z * 100) / 100));
+}
+function zoomClampPan() {
+  var w = zoomWrap();
+  if (!w) return;
+  var W = w.offsetWidth, H = w.offsetHeight;
+  var minX = W - W * ZOOM.z, minY = H - H * ZOOM.z;
+  ZOOM.x = Math.min(0, Math.max(minX, ZOOM.x));
+  ZOOM.y = Math.min(0, Math.max(minY, ZOOM.y));
+  if (!isFinite(ZOOM.x)) ZOOM.x = 0;
+  if (!isFinite(ZOOM.y)) ZOOM.y = 0;
+}
+// Zoom to z, keeping the content point under (cx, cy) fixed. cx/cy are SCREEN
+// offsets from the element's own transformed top-left, i.e. already z*p: the
+// transform is translate(x) then scale(z), so the element's rect.left moves with x
+// and (clientX - rect.left) is the scaled distance, not the raw one. Dividing by z
+// (never by z and then subtracting x again) is what keeps the point under the
+// cursor actually still. No point given -> zoom about the frame's centre.
+function zoomTo(z, cx, cy) {
+  var w = zoomWrap();
+  if (!w) return ZOOM.z;
+  var nz = Math.min(ZOOM.max, Math.max(ZOOM.min, z));
+  if (cx == null) { cx = w.offsetWidth / 2; cy = w.offsetHeight / 2; }
+  var px = cx / ZOOM.z, py = cy / ZOOM.z;
+  ZOOM.z = nz;
+  ZOOM.x = cx - px * nz;
+  ZOOM.y = cy - py * nz;
+  if (nz <= 1.0001) { ZOOM.z = 1; ZOOM.x = 0; ZOOM.y = 0; }
+  zoomClampPan();
+  zoomApply();
+  return ZOOM.z;
+}
+function zoomReset() {
+  ZOOM.z = 1; ZOOM.x = 0; ZOOM.y = 0;
+  ZOOM.mode = null; ZOOM.pointers = {}; ZOOM.moved = false; ZOOM.suppress = false;
+  zoomApply();
+}
+function zoomStep(dir) {
+  // Whole steps from 1x: 1, 1.5, 2, 2.5 -- predictable on a phone, and every stop
+  // is one the reset label can name exactly.
+  var next = dir > 0 ? Math.floor(ZOOM.z / ZOOM.step + 1.0001) * ZOOM.step
+                     : Math.ceil(ZOOM.z / ZOOM.step - 1.0001) * ZOOM.step;
+  zoomTo(next);
+}
+function zoomPointerCount() { return Object.keys(ZOOM.pointers).length; }
+function zoomPair() {
+  var ids = Object.keys(ZOOM.pointers);
+  return ids.length >= 2 ? [ZOOM.pointers[ids[0]], ZOOM.pointers[ids[1]]] : null;
+}
+function zoomScreenPoint(e) {
+  var w = zoomWrap(), r = w.getBoundingClientRect();
+  return { x: e.clientX - r.left, y: e.clientY - r.top };
+}
+function zoomOnDown(e) {
+  var w = zoomWrap();
+  if (!w || e.target.closest(".zoomctl")) return;
+  // A new gesture is a new gesture: clear the click-suppression flag a previous pan
+  // left behind, so a quick tap right after a pan still selects.
+  if (!zoomPointerCount()) ZOOM.suppress = false;
+  // A NEW primary pointer is a new gesture: any record still in the map belongs to
+  // a gesture that ended without us seeing its pointerup (a drag that left the
+  // element, a cancelled touch). Left in place it would turn the next one-finger
+  // tap into a phantom two-finger pinch, and the tap would silently do nothing.
+  if (e.isPrimary) { ZOOM.pointers = {}; ZOOM.mode = null; }
+  var now = Date.now();
+  Object.keys(ZOOM.pointers).forEach(function (id) {
+    if (now - (ZOOM.pointers[id].t || 0) > 1500) delete ZOOM.pointers[id];
+  });
+  ZOOM.pointers[e.pointerId] = { x: e.clientX, y: e.clientY, t: now };
+  var pair = zoomPair();
+  if (pair) {
+    ZOOM.mode = "pinch";
+    ZOOM.d0 = Math.hypot(pair[0].x - pair[1].x, pair[0].y - pair[1].y) || 1;
+    ZOOM.z0 = ZOOM.z;
+    ZOOM.mx0 = (pair[0].x + pair[1].x) / 2;
+    ZOOM.my0 = (pair[0].y + pair[1].y) / 2;
+    ZOOM.moved = true; // two fingers is never a tap
+    if (w.setPointerCapture) { try { w.setPointerCapture(e.pointerId); } catch (err) {} }
+  } else {
+    ZOOM.mode = "drag";
+    ZOOM.px = e.clientX; ZOOM.py = e.clientY;
+    ZOOM.moved = false;
+  }
+}
+function zoomOnMove(e) {
+  if (!ZOOM.pointers[e.pointerId]) return;
+  ZOOM.pointers[e.pointerId] = { x: e.clientX, y: e.clientY, t: Date.now() };
+  var w = zoomWrap();
+  if (ZOOM.mode === "pinch") {
+    var pair = zoomPair();
+    if (!pair) return;
+    var d = Math.hypot(pair[0].x - pair[1].x, pair[0].y - pair[1].y) || 1;
+    var mx = (pair[0].x + pair[1].x) / 2, my = (pair[0].y + pair[1].y) / 2;
+    var r = w.getBoundingClientRect();
+    zoomTo(ZOOM.z0 * (d / ZOOM.d0), mx - r.left, my - r.top);
+    // a two-finger drag pans as well, so a pinch does not have to be centred
+    ZOOM.x += mx - ZOOM.mx0; ZOOM.y += my - ZOOM.my0;
+    ZOOM.mx0 = mx; ZOOM.my0 = my;
+    zoomClampPan(); zoomApply();
+    if (e.cancelable) e.preventDefault();
+    return;
+  }
+  if (ZOOM.mode !== "drag" || ZOOM.z <= 1.001) return;
+  var dx = e.clientX - ZOOM.px, dy = e.clientY - ZOOM.py;
+  if (!ZOOM.moved && Math.hypot(dx, dy) < TAP_SLOP) return;
+  ZOOM.moved = true;
+  ZOOM.x += dx; ZOOM.y += dy;
+  ZOOM.px = e.clientX; ZOOM.py = e.clientY;
+  zoomClampPan(); zoomApply();
+  if (e.cancelable) e.preventDefault();
+}
+// A tap is dispatched by us, not by the browser. Chromium stops synthesising a
+// click for the first tap after a long drag sequence (seen repeatably through CDP
+// touch events), so a pan followed by a tap silently selected nothing. Handling
+// the tap here makes selection independent of the platform's click synthesis; the
+// click the browser may still send is swallowed by the capture handler below, so
+// onTileTap runs exactly once and the tile is not toggled twice.
+function zoomTapAt(x, y) {
+  var el = document.elementFromPoint(x, y);
+  var tile = el && el.closest ? el.closest("#board [data-tile]") : null;
+  if (!tile) return false;
+  ZOOM.tapHandledAt = Date.now();
+  onTileTap(tile.getAttribute("data-tile"));
+  return true;
+}
+function zoomOnUp(e) {
+  if (!ZOOM.pointers[e.pointerId]) return;
+  var up = ZOOM.pointers[e.pointerId];
+  delete ZOOM.pointers[e.pointerId];
+  if (ZOOM.mode === "pinch" && zoomPointerCount() >= 1) {
+    // one finger left down: continue as a drag from where it is, not as a pinch
+    var only = ZOOM.pointers[Object.keys(ZOOM.pointers)[0]];
+    ZOOM.mode = only ? "drag" : null;
+    if (only) { ZOOM.px = only.x; ZOOM.py = only.y; }
+  }
+  if (!zoomPointerCount()) {
+    if (ZOOM.moved) {
+      ZOOM.suppress = true;
+      // if no click follows (a pinch produces none) do not leave the flag armed
+      setTimeout(function () { ZOOM.suppress = false; }, 400);
+    } else if (ZOOM.mode === "drag" && up) {
+      zoomTapAt(up.x, up.y);
+    }
+    ZOOM.mode = null;
+  }
+}
+function zoomWire() {
+  var w = zoomWrap();
+  if (!w || w.getAttribute("data-zoom-wired")) return;
+  w.setAttribute("data-zoom-wired", "1");
+  w.addEventListener("pointerdown", zoomOnDown);
+  w.addEventListener("pointermove", zoomOnMove, { passive: false });
+  w.addEventListener("pointerup", zoomOnUp);
+  w.addEventListener("pointercancel", zoomOnUp);
+  // Belt and braces: a pointerup delivered outside the wrapper still ends the
+  // gesture, so no record can outlive the finger it described.
+  window.addEventListener("pointerup", function (e) { if (ZOOM.pointers[e.pointerId]) zoomOnUp(e); });
+  window.addEventListener("pointercancel", function (e) { if (ZOOM.pointers[e.pointerId]) zoomOnUp(e); });
+  // Swallow the click a drag would otherwise turn into, before the tile handlers
+  // (attached on the buttons themselves) ever see it.
+  w.addEventListener("click", function (e) {
+    // a click from a gesture we handled as a tap, or from a pan, is a duplicate
+    if (ZOOM.suppress || (ZOOM.tapHandledAt && Date.now() - ZOOM.tapHandledAt < 700)) {
+      ZOOM.suppress = false;
+      e.stopPropagation();
+      e.preventDefault();
+    }
+  }, true);
+  w.addEventListener("wheel", function (e) {
+    e.preventDefault();
+    var p = zoomScreenPoint(e);
+    zoomTo(ZOOM.z * (e.deltaY < 0 ? 1.12 : 1 / 1.12), p.x, p.y);
+  }, { passive: false });
+  // Safari's own gesture events would page-zoom on top of ours.
+  w.addEventListener("gesturestart", function (e) { e.preventDefault(); });
+  zoomApply();
+}
+function renderBoardSizeControl() {
+  var cur = preferredSize();
+  Array.prototype.forEach.call(document.querySelectorAll(".sizebtn"), function (b) {
+    b.setAttribute("aria-pressed", b.getAttribute("data-size") === cur ? "true" : "false");
+  });
+  var blurb = $("boardSizeBlurb");
+  if (blurb) {
+    var live = !!(S && S.tiles && ui.started && !S.winner && boardTouched());
+    blurb.textContent = "The next new game will be " + cur.replace("x", "\u00d7") + "." +
+      (live ? " The game in play stays on its own board." : "");
+  }
+}
+function chooseBoardSize(key) {
+  if (!BOARD_SIZES[key]) return;
+  setBoardSize(key);
+  // An untouched board is a deal, not a game: re-deal it at the new size so the
+  // choice is immediate. A game in progress is never replaced by a size change.
+  if (S && S.tiles && !S.winner && !boardTouched()) { S = newState(); zoomReset(); }
+  render();
+}
+
 /* ============ Rendering ============ */
 var $ = function (id) { return document.getElementById(id); };
 /* 0299: illustrated tile marks. Still plain inline SVG (no images, no
@@ -3564,7 +3962,7 @@ function renderFogControl() {
   // lie. Before a game (and on the 6x5 board, which has no fog) it shows the
   // preference a new game will take.
   var inGame = !!(S && S.tiles && ui.started);
-  var seven = inGame && boardShape().cols === 7;
+  var seven = inGame && rulesV11(boardShape());
   var on = seven ? (S.fogOn !== false) : fogOnPref();
   Array.prototype.forEach.call(document.querySelectorAll(".fogbtn"), function (b) {
     b.setAttribute("aria-pressed", b.getAttribute("data-fog") === (on ? "on" : "off") ? "true" : "false");
@@ -3572,8 +3970,9 @@ function renderFogControl() {
   var blurb = $("fogBlurb");
   if (blurb) {
     blurb.textContent = !inGame
-      ? (on ? "Fog of war is on for a new 7\u00d77 game." : "Fog of war is off: a new 7\u00d77 game starts face-up.")
-      : (boardShape().cols !== 7
+      ? (on ? "Fog of war is on for a new " + shapeLabel(preferredShape()) + " game."
+            : "Fog of war is off: a new " + shapeLabel(preferredShape()) + " game starts face-up.")
+      : (!rulesV11(boardShape())
           ? "This 6\u00d75 game is always the open board \u2014 the switch has no effect on it."
           : (S.fogOn === false
               ? "Fog is off in this game: the whole field is face-up for both sides."
@@ -3585,7 +3984,7 @@ function renderFogControl() {
 // fog-off game never had one; either way then add what the stacks see now, so
 // no side is handed knowledge it could not have had a turn earlier.
 function applyFogSwitch(on) {
-  if (!S || !S.tiles || boardShape().cols !== 7) return;
+  if (!S || !S.tiles || !rulesV11(boardShape())) return;
   if (on) {
     if (S.fogOn === false) {
       if (S.fogSnap && S.fogSnap.nord && S.fogSnap.ember) {
@@ -3636,7 +4035,7 @@ function setFog(on) {
    FX is a plain global so the proof harness can count what fired and what was
    suppressed against the page's own gate, not a re-implementation of it. */
 var DRAMA_KEY = "pc-drama";
-var FX = { queue: [], fired: [], counts: {}, suppressed: 0, live: [], timers: [] };
+var FX = { queue: [], fired: [], counts: {}, suppressed: 0, fogged: 0, live: [], timers: [] };
 
 function dramaStoredPref() {
   var v = storageGet(DRAMA_KEY);
@@ -3669,7 +4068,14 @@ function renderDramaControl() {
         ? " Your device asks for reduced motion, so the board stays still."
         : "");
   }
-  if (document.body) document.body.classList.toggle("drama-on", on);
+  if (document.body) {
+    document.body.classList.toggle("drama-on", on);
+    // 0369 Part B: the diamond presentation is the drama-on table (0368 Part F).
+    // It gets its own class so "hide the header letters and the tile coordinates"
+    // is a rule about the PRESENTATION, not about the switch that happens to
+    // select it today -- the two cannot drift apart because one pass sets both.
+    document.body.classList.toggle("iso-board", on);
+  }
 }
 function setDrama(on) {
   storageSet(DRAMA_KEY, on ? "on" : "off");
@@ -3690,10 +4096,36 @@ function fxTimer(fn, ms, repeat) {
   FX.timers.push(id);
   return id;
 }
+// 0369 Part C: the fog gate. An effect that names a tile may only be drawn when the
+// HUMAN side can see that tile. A fight, a capture or a treasure claim can resolve on
+// a tile that is still face-down for the viewer -- barbarian stacks step toward the
+// nearest stack from anywhere on the map, and the bot fights out of sight -- and an
+// effect painted there would announce a hidden tile's contents: the same class of leak
+// as the deleted movement dot, and the one the 0368 encounter flash fix closed for a
+// single effect. The gate is explicit and kind-by-kind, so a new effect cannot inherit
+// an "ungated" default by accident: adding a kind here is a deliberate act.
+//   Gated: dice, damage, capture, treasure, encounter -- each carries data.tile.
+//   Not gated, and why: fog (only fires for tiles that JUST entered the reveal set),
+//   barb (same, from the same diff), income (the viewer's own gold counter).
+// A gated event with no tile is dropped rather than drawn on the wrong tile.
+var FX_TILE_KINDS = { dice: 1, damage: 1, capture: 1, treasure: 1, encounter: 1 };
+function fxTileVisible(data) {
+  if (!data || !data.tile) return false;
+  if (!S || !S.tiles) return true;           // no board yet: nothing to leak
+  if (!S.tiles[data.tile]) return false;
+  return isRevealed(humanSide(), data.tile);
+}
+function fxGate(kind, data) {
+  if (!FX_TILE_KINDS[kind]) return true;
+  return fxTileVisible(data);
+}
 // The one event entry point. Off -> counted as suppressed and dropped, which is what
-// the "drama off renders exactly as before" criterion rests on.
+// the "drama off renders exactly as before" criterion rests on. Hidden -> counted as
+// fogged and dropped, BEFORE any node exists and before any sound cue is picked, so a
+// player cannot hear a fight they are not allowed to see either.
 function fx(kind, data) {
   if (!dramaEnabled()) { FX.suppressed += 1; return false; }
+  if (!fxGate(kind, data)) { FX.fogged += 1; return false; }
   FX.fired.push(kind);
   FX.counts[kind] = (FX.counts[kind] || 0) + 1;
   FX.queue.push({ kind: kind, data: data || {} });
@@ -3705,6 +4137,9 @@ function fx(kind, data) {
 // through here so a cue can never be attached to a different beat than its effect.
 var CUE_FOR = { capture: "capture", treasure: "treasure", encounter: "encounter" };
 function ev(kind, data) {
+  // 0369 Part C: the fog gate runs before the cue, so an event on an unrevealed tile
+  // is silent as well as invisible.
+  if (!fxGate(kind, data)) { FX.fogged += 1; return false; }
   if (CUE_FOR[kind]) playCue(CUE_FOR[kind]);
   return fx(kind, data);
 }
@@ -4337,9 +4772,12 @@ function renderVerLine() {
   var el = $("verLine");
   if (!el) return;
   var sh = boardShape();
+  // 0369 Part D: the line names the board actually in play, including 8x8.
   el.innerHTML = (sh.cols === 6 && sh.rows === 5)
     ? '<b>6&times;5 game</b> &mdash; the original board: three towns, an open field, no fog of war'
-    : '<b>7&times;7 game</b> &mdash; four towns with militia growth &middot; 3-4 plain tiles carry a treasure &middot; a 6-tech tree &middot; fog of war and barbarian camps';
+    : (sh.cols >= 8
+      ? '<b>8&times;8 game</b> &mdash; five towns with militia growth &middot; 4-5 plain tiles carry a treasure &middot; four barbarian camps &middot; a 6-tech tree &middot; fog of war'
+      : '<b>7&times;7 game</b> &mdash; four towns with militia growth &middot; 3-4 plain tiles carry a treasure &middot; a 6-tech tree &middot; fog of war and barbarian camps');
 }
 
 function renderScore() {
@@ -5689,6 +6127,14 @@ function aiAdvancedTurnHard(side, foe, forcedArchetype) {
   // stops the military identities walking past free income. `townFloor` is the
   // ablation knob.
   window.__homeGuard = !!ADV_FEAT.homeGuard;
+  /* 0369 Part D (measured, NOT shipped): two Advanced commanders on an 8x8 board
+     can fortify a static front and build for ever -- 4 of 40 fog-on games still had
+     the borders unchanged at ply 400, both sides at 800+ armies, and 3 of 40 after
+     a late-game gate relaxation was trialled. The deadlock is an EV fixpoint plus a
+     fog effect (the massed stack is on the frontier while the enemy capital is
+     still unrevealed two tiles away, so no funnel forms). A 7x7 game never ran past
+     36 plies in the same sweep. The mitigation is a bot-balance decision, and 0369
+     says report those first, so nothing here is changed: see the staged reply. */
   var _revealMul = advFeatNum("revealMul", 1.0);
   var _splitMinAdd = advFeatNum("splitMinAdd", 0);
   var _townFloor = advFeatNum("townFloor", 0);
@@ -7384,7 +7830,7 @@ function decodeState(code, opts) {
   // 0331 review pass: a loaded game's switch becomes this device's setting too,
   // so the Settings control, the board and the next new game all agree instead
   // of the control reporting a preference the game in front of you contradicts.
-  if (shape.cols === 7 && opts && opts.adopt) storageSet(FOG_KEY, fresh.fogOn ? "on" : "off");
+  if (rulesV11(shape) && opts && opts.adopt) storageSet(FOG_KEY, fresh.fogOn ? "on" : "off");
   // 0326: a code written by an Advanced game carries its archetype; codes from
   // before it (and all Normal/Noob games) carry nothing and start undrawn.
   fresh.arch = (slim.arch && ARCH_NAMES[slim.arch]) ? slim.arch : null;
@@ -7454,6 +7900,7 @@ function resetGame() {
   var fallEl = $("fallOverlay");
   if (fallEl) fallEl.classList.add("hidden");
   S = newState();
+  zoomReset(); // 0369 Part A: zoom resets on a new game
   undoReset(); // 0354: a new game has no history from the old one
   ui.sel = null; ui.pendingAttack = null; ui.assault = null; ui.supportPicked = []; ui.busy = false; ui.locked = false; ui.junoGameId = null;
   // 0352: a new game has no pinned friend side yet.
@@ -7846,6 +8293,17 @@ Array.prototype.forEach.call(document.querySelectorAll(".soundbtn"), function (b
   b.addEventListener("click", function () { setMuted(b.getAttribute("data-sound") === "off"); });
 });
 renderSoundControl();
+// 0369 Part A: board zoom. Wired once the DOM exists; the controls are plain buttons
+// so a keyboard or a screen reader can drive the same state the gestures drive.
+zoomWire();
+$("zoomInBtn").addEventListener("click", function () { zoomStep(1); });
+$("zoomOutBtn").addEventListener("click", function () { zoomStep(-1); });
+$("zoomResetBtn").addEventListener("click", function () { zoomReset(); });
+// 0369 Part D: the board-size picker on the Play screen.
+Array.prototype.forEach.call(document.querySelectorAll(".sizebtn"), function (b) {
+  b.addEventListener("click", function () { chooseBoardSize(b.getAttribute("data-size")); });
+});
+renderBoardSizeControl();
 $("fallDismiss").addEventListener("click", function () {
   clearTimeout(ui.fallTimer);
   $("fallOverlay").classList.add("hidden");

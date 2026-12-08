@@ -1440,6 +1440,99 @@
       }
       .shelf-empty { color: var(--ink-soft); font-size: .95rem; margin: 0 0 14px; }
       .shelf-turn { color: var(--gold-ink); }
+
+      /* ============ 0367.2 — board depth (Part C.10) ============
+         Stephen, 2026-12-08: the board must read three-dimensional — tiles raised on
+         a table, depth under the stack chits, a gentle whole-board tilt and a slow
+         sheen / cloud shadow crossing it. Presentation only, and gated on
+         .drama-on, which dramaEnabled() owns (Settings switch, default On, with
+         prefers-reduced-motion as the un-chosen default). With drama off none of
+         these rules match, so the board renders exactly as the 0364 build did.
+
+         Geometry: the tilt lives on .board-3d, which wraps BOTH #board and
+         #fxLayer. The effects measure their tile and their layer with
+         getBoundingClientRect(), so both must sit inside the same transformed
+         element or the overlay would drift off the tiles it decorates. The angle
+         is small (5deg) and the perspective long (1500px / 1200px) to keep that
+         projective error around a pixel; case 6 of proof_0367_drama.py measures
+         both the overlay alignment and that taps still land on the tile. */
+      .drama-on .board-frame { perspective: 1500px; perspective-origin: 50% 42%; }
+      .drama-on .board-3d {
+        /* The 0.985 scale is not taste: the tilt alone projects the top edge wider
+           than the layout box (~4 px at 390 px, measured), which would scroll the
+           page. Scaling by the reciprocal keeps the projected box inside the
+           frame's padding, so the phone still has no horizontal scroll. */
+        transform: rotateX(5deg) scale(.985); transform-origin: 50% 50%;
+        transform-style: preserve-3d;
+        perspective: 1200px; perspective-origin: 50% 42%;
+        /* The tile's own light: highlight along the top bevel, shade down the
+           lower bevel, a cut edge and two shadow passes to read as lifted. */
+        --depth-shadow:
+          inset 0 1px 0 rgba(255, 255, 245, .34),
+          inset 0 -5px 7px -2px rgba(24, 14, 4, .42),
+          inset -3px 0 5px -4px rgba(24, 14, 4, .30),
+          inset 3px 0 5px -4px rgba(255, 240, 200, .10),
+          0 3px 0 0 rgba(46, 31, 14, .62),
+          0 7px 10px -3px rgba(0, 0, 0, .52),
+          0 16px 22px -14px rgba(0, 0, 0, .58);
+      }
+      .drama-on .board { transform-style: preserve-3d; }
+      .drama-on .tile { transform: translateZ(6px); box-shadow: var(--depth-shadow); }
+      /* The drama layer rides the same lift as the tiles, so an effect's centre is
+         the tile's centre: two planes 6 px apart would put a banner ~1.5 px off at
+         the board edge, which case 6 measures. */
+      .drama-on .fx-layer { transform: translateZ(6px); }
+      .drama-on .tile.owned-nord { box-shadow: inset 0 0 0 2px var(--nord), var(--depth-shadow); }
+      .drama-on .tile.owned-ember { box-shadow: inset 0 0 0 2px var(--ember), var(--depth-shadow); }
+      .drama-on .tile.owned-neutral { box-shadow: inset 0 0 0 2px var(--neutral), var(--depth-shadow); }
+      /* a pressed tile settles onto the table instead of hovering over it */
+      .drama-on .tile:active:not(:disabled) { transform: translateZ(1px) translateY(1px); }
+      /* the stack chit lifts off the tile: a soft shadow ellipse under it */
+      .drama-on .tile .armies { transform: translateZ(4px); }
+      .drama-on .tile .armies::after {
+        content: ""; position: absolute; left: 50%; top: calc(100% - 2px);
+        width: 138%; height: 52%; transform: translateX(-50%);
+        border-radius: 50%; pointer-events: none;
+        background: radial-gradient(ellipse at 50% 26%, rgba(0, 0, 0, .52), rgba(0, 0, 0, .20) 46%, rgba(0, 0, 0, 0) 74%);
+      }
+      /* the table: a recessed felt plate under the raised tiles */
+      .drama-on .board {
+        box-shadow: inset 0 0 18px rgba(0, 0, 0, .62), inset 0 2px 3px rgba(0, 0, 0, .5);
+      }
+      /* drifting cloud shadow (multiply) and the slow light sheen: transform only.
+         The clip box is what keeps a 180%-wide gradient from widening the page on a
+         phone; clipping the wrapper instead would clip the tiles' depth shadows. */
+      .board-sheen { display: none; }
+      .drama-on .board-sheen {
+        display: block; position: absolute; inset: -2px; z-index: 3;
+        border-radius: 5px; overflow: hidden; pointer-events: none;
+      }
+      .drama-on .board-sheen::before {
+        content: ""; position: absolute; inset: -14%; pointer-events: none;
+        background:
+          radial-gradient(ellipse 32% 28% at 30% 34%, rgba(8, 6, 3, .26), rgba(8, 6, 3, 0) 70%),
+          radial-gradient(ellipse 24% 22% at 72% 64%, rgba(8, 6, 3, .20), rgba(8, 6, 3, 0) 70%);
+        mix-blend-mode: multiply; will-change: transform;
+        animation: fx-board-cloud 34s ease-in-out infinite alternate;
+      }
+      .drama-on .board-sheen::after {
+        content: ""; position: absolute; top: -8%; bottom: -8%; left: -45%; width: 180%;
+        pointer-events: none; will-change: transform;
+        background: linear-gradient(104deg, rgba(255, 250, 236, 0) 40%, rgba(255, 250, 236, .10) 48%, rgba(255, 255, 255, .17) 52%, rgba(255, 250, 236, .06) 59%, rgba(255, 250, 236, 0) 68%);
+        mix-blend-mode: soft-light;
+        animation: fx-board-sheen 21s linear infinite;
+      }
+      @keyframes fx-board-cloud {
+        from { transform: translate3d(-5%, -2%, 0); }
+        to   { transform: translate3d(5%, 3%, 0); }
+      }
+      @keyframes fx-board-sheen {
+        0%   { transform: translate3d(-16%, 0, 0); opacity: 0; }
+        8%   { opacity: 1; }
+        62%  { opacity: 1; }
+        74%  { transform: translate3d(34%, 0, 0); opacity: 0; }
+        100% { transform: translate3d(34%, 0, 0); opacity: 0; }
+      }
     </style>
   </head>
   <body>
@@ -1895,10 +1988,23 @@
             <svg class="corner c4" viewBox="0 0 34 34" focusable="false"><path d="M2 32 V10 Q2 2 10 2 H32" fill="none" stroke="currentColor" stroke-width="1.4" /><path d="M8 32 V14 Q8 8 14 8 H32" fill="none" stroke="currentColor" stroke-width=".8" opacity=".7" /><circle cx="8" cy="8" r="2.2" fill="currentColor" /></svg>
           </div>
           <div class="colheads" id="colheads"></div>
-          <div class="board" id="board"></div>
-          <!-- 0367: the drama layer. Sits over the board, never inside #board, so
-               renderBoard() rewriting the tiles cannot clip a running effect. -->
-          <div class="fx-layer" id="fxLayer" aria-hidden="true"></div>
+          <!-- 0367.2: the tilt wrapper. It holds BOTH the board and the drama
+               layer so the effects, which measure their tile and their layer with
+               getBoundingClientRect(), stay in the same transformed space as the
+               tiles they decorate. Off (no .drama-on) it is a plain box: the
+               board renders exactly as it did in the 0364 build. -->
+          <div class="board-3d" id="board3d">
+            <div class="board" id="board"></div>
+            <!-- 0367: the drama layer. Sits over the board, never inside #board, so
+                 renderBoard() rewriting the tiles cannot clip a running effect. -->
+            <div class="fx-layer" id="fxLayer" aria-hidden="true"></div>
+            <!-- 0367.2: the light sheen and the drifting cloud shadows. It is its
+                 own clipped box rather than a pseudo-element of the wrapper: a
+                 pseudo wider than the board would drag the page's scroll width out
+                 on a phone, and clipping the wrapper would clip the tiles' shadows
+                 with it. -->
+            <div class="board-sheen" id="boardSheen" aria-hidden="true"></div>
+          </div>
           <div class="legend">
             <span><b>&#9650;</b> hills &mdash; defender +1</span>
             <span><b>&#8962;</b> town &mdash; 4 gold</span>
@@ -3501,6 +3607,14 @@ function fxBoxOf(id) {
   if (!layer) return null;
   var el = document.querySelector('#board [data-tile="' + id + '"]');
   if (!el) return null;
+  // 0367.2: layout-space box. The board is tilted, and under a 3D transform the
+  // tile's projected centre and the layer's projected box no longer subtract to the
+  // tile's position inside the layer -- a couple of px, enough to sit a banner off
+  // its tile. Walking the offset chain to the layer's own offset parent gives the
+  // untransformed coordinates, which the same transform then maps identically.
+  var stop = layer.offsetParent, x = 0, y = 0, n = el, guard = 0;
+  while (stop && n && n !== stop && guard < 24) { x += n.offsetLeft; y += n.offsetTop; n = n.offsetParent; guard += 1; }
+  if (stop && n === stop) return { left: x, top: y, w: el.offsetWidth, h: el.offsetHeight };
   var a = el.getBoundingClientRect(), b = layer.getBoundingClientRect();
   return { left: a.left - b.left, top: a.top - b.top, w: a.width, h: a.height };
 }

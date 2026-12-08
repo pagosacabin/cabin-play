@@ -406,7 +406,132 @@ def run():
         pg.wait_for_timeout(300)
         check("5f and drama on survives a reload too", pg.evaluate("() => dramaEnabled()") is True)
 
-        check("6 no uncaught page error during any of it", errors == [], str(errors[:3]))
+        # ------------------------------------------------ 6: board depth (Part C.10)
+        # Stephen, 2026-12-08: the board must read three-dimensional. These checks
+        # measure the mechanism (tilt, lift, chit shadow, sheen), that the effect
+        # overlay still lands on its tile under the tilt, that taps still hit, and
+        # that the tilt does not scroll the page on a phone.
+        DEPTH_SETUP = r"""() => {
+          S = newState(); S.fogOn = false; S.turn = 'nord'; S.ply = 3; S.winner = null;
+          S.gold = { nord: 12, ember: 7 };
+          var ids = Object.keys(S.tiles);
+          ids.forEach(function (id) {
+            var t = S.tiles[id];
+            if (t.terrain === 'capital') return;
+            t.owner = null; t.armies = 0; t.militia = 0; t.treasure = null; t.camp = false; t.barbarians = 0;
+          });
+          S.tiles['A1'].terrain = 'capital'; S.tiles['A1'].capitalSide = 'nord';
+          S.tiles['A1'].owner = 'nord'; S.tiles['A1'].armies = 4;
+          S.tiles['D4'].owner = 'nord'; S.tiles['D4'].armies = 2;
+          ui.started = true; ui.mode = 'friend'; ui.localSide = 'nord';
+          ui.assault = null; ui.sel = null; ui.pendingAttack = null;
+          setDrama(true); render();
+          try { showScreen('game'); } catch (e) {}
+          return true;
+        }"""
+        pg.evaluate(DEPTH_SETUP)
+        pg.wait_for_timeout(260)
+        dep = pg.evaluate(r"""() => {
+          var wrap = document.getElementById('board3d');
+          var tile = document.querySelector('#board [data-tile="A1"]');
+          var badge = document.querySelector('#board [data-tile="A1"] .armies');
+          var m = function (s) { return (String(s).match(/rgba?\(/g) || []).length; };
+          return {
+            wrap: !!wrap,
+            wrapsBoard: !!(wrap && wrap.querySelector('#board')),
+            wrapsFx: !!(wrap && wrap.querySelector('#fxLayer')),
+            inFrame: !!(wrap && wrap.parentNode && wrap.parentNode.classList.contains('board-frame')),
+            transform: getComputedStyle(wrap).transform,
+            perspective: getComputedStyle(wrap).perspective,
+            tileTransform: getComputedStyle(tile).transform,
+            tileShadowLayers: m(getComputedStyle(tile).boxShadow),
+            badgeAfter: badge ? getComputedStyle(badge, '::after').backgroundImage : '',
+            sheen: (function () { var s = document.getElementById('boardSheen');
+              return s ? getComputedStyle(s, '::after').animationName : 'missing'; })(),
+            cloud: (function () { var s = document.getElementById('boardSheen');
+              return s ? getComputedStyle(s, '::before').animationName : 'missing'; })()
+          };
+        }""")
+        check("6a #board3d wraps both #board and the drama layer, inside the frame",
+              dep["wrap"] and dep["wrapsBoard"] and dep["wrapsFx"] and dep["inFrame"], str(dep))
+        tr = dep["transform"] or ""
+        check("6b the whole board is tilted (rotateX, with the 0.985 no-scroll scale)",
+              tr.startswith("matrix3d") and tr.split(",")[0].endswith("0.985"), tr[:60])
+        check("6c the tilt has a perspective on the wrapper", dep["perspective"] not in ("", "none"),
+              str(dep["perspective"]))
+        tz = dep["tileTransform"] or ""
+        lifted = False
+        if tz.startswith("matrix3d"):
+            parts = [float(x) for x in tz[tz.index("(") + 1:tz.rindex(")")].split(",")]
+            lifted = abs(parts[14] - 6) < 0.01
+        check("6d each tile is lifted off the table (translateZ 6px)", lifted, tz[:60])
+        check("6e tiles carry the bevel + drop-shadow stack (>=6 shadow passes)",
+              dep["tileShadowLayers"] >= 6, "layers=%d" % dep["tileShadowLayers"])
+        check("6f stack chits cast a soft shadow ellipse (::after radial gradient)",
+              "radial-gradient" in (dep["badgeAfter"] or ""), dep["badgeAfter"][:50])
+        check("6g the sheen and the drifting cloud shadow are both animating",
+              dep["sheen"] == "fx-board-sheen" and dep["cloud"] == "fx-board-cloud",
+              "%s / %s" % (dep["sheen"], dep["cloud"]))
+
+        align = pg.evaluate(r"""() => {
+          var out = [];
+          ['A1', 'D4', 'G7'].forEach(function (id) {
+            var b = fxBoxOf(id);
+            var n = fxCenter('fx-float', b, 'x');
+            var t = document.querySelector('#board [data-tile="' + id + '"]').getBoundingClientRect();
+            var r = n.getBoundingClientRect();
+            out.push({ id: id,
+                       dx: +((r.left + r.width / 2) - (t.left + t.width / 2)).toFixed(2),
+                       dy: +((r.top + r.height / 2) - (t.top + t.height / 2)).toFixed(2) });
+            fxDrop(n);
+          });
+          return out;
+        }""")
+        worst = max(max(abs(a["dx"]), abs(a["dy"])) for a in align)
+        check("6h under the tilt an effect still centres on its tile (<=1.5 px off)",
+              worst <= 1.5, "worst %.2f px %s" % (worst, align))
+
+        spot = pg.evaluate(r"""() => { var t = document.querySelector('#board [data-tile="A1"]'); var r = t.getBoundingClientRect();
+          return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; }""")
+        pg.mouse.click(spot["x"], spot["y"])
+        pg.wait_for_timeout(150)
+        sel = pg.evaluate("() => ui.sel")
+        check("6i a tap still lands on the tile through the tilt (A1 selected)", sel == "A1", str(sel))
+        pg.evaluate("() => { ui.sel = null; render(); }")
+
+        ov = []
+        for w in (390, 360, 320):
+            pg.set_viewport_size({"width": w, "height": 844})
+            pg.wait_for_timeout(120)
+            r = pg.evaluate("() => ({ s: document.documentElement.scrollWidth, i: window.innerWidth })")
+            ov.append((w, r["s"], r["i"]))
+        check("6j the tilted board does not scroll the page at 390/360/320 px",
+              all(s <= i for _, s, i in ov), str(ov))
+        pg.set_viewport_size({"width": 390, "height": 844})
+
+        offdep = pg.evaluate(r"""() => {
+          setDrama(false); render();
+          var wrap = document.getElementById('board3d');
+          var tile = document.querySelector('#board [data-tile="A1"]');
+          var sh = document.getElementById('boardSheen');
+          return { transform: getComputedStyle(wrap).transform,
+                   sheen: sh ? getComputedStyle(sh, '::after').animationName : 'missing',
+                   sheenBox: sh ? getComputedStyle(sh).display : 'missing',
+                   perspective: getComputedStyle(wrap).perspective,
+                   tileShadowLayers: (String(getComputedStyle(tile).boxShadow).match(/rgba?\(/g) || []).length };
+        }""")
+        pg.wait_for_timeout(200)
+        offdep2 = pg.evaluate("() => ({ tileTransform: getComputedStyle(document.querySelector('#board [data-tile=\"A1\"]')).transform })")
+        check("6k drama off: no tilt, no perspective, no sheen box, plain tile shadow",
+              offdep["transform"] == "none" and offdep["sheen"] == "none" and
+              offdep["sheenBox"] == "none" and
+              offdep["perspective"] in ("none", "") and offdep["tileShadowLayers"] <= 3,
+              str(offdep))
+        check("6l drama off: the tiles are not lifted",
+              (offdep2["tileTransform"] in ("none", "")), str(offdep2))
+        pg.evaluate("() => { setDrama(true); render(); }")
+
+        check("7 no uncaught page error during any of it", errors == [], str(errors[:3]))
         browser.close()
 
     print("")

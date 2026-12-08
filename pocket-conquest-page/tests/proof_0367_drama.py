@@ -213,6 +213,66 @@ def run():
         else:
             check("3e treasure claimed -> golden burst + reward float", False, str(tres))
 
+        # 0368 Part B regression, the leak the dot caused: an ENEMY stack moving onto a
+        # tile nord has not revealed must draw no movement indicator for anyone, and the
+        # destination must still render face-down ('?' only) for nord. The deleted dot
+        # rendered through fog, so this case is the one that would have caught it.
+        enemy_move = pg.evaluate(r"""
+        () => {
+          S = newState();
+          S.fogOn = true;
+          S.winner = null;
+          var cap = null, id;
+          for (id in S.tiles) if (S.tiles[id].terrain === 'capital' && S.tiles[id].capitalSide === 'nord') { cap = id; break; }
+          if (!cap) return { error: 'no nord capital' };
+          // nord's capital is a stack; an ember stack sits beside it, and one of ITS
+          // neighbours stays outside nord's fog set.
+          var capT = S.tiles[cap];
+          capT.owner = 'nord'; capT.armies = 8; capT.immobile = 0; capT.spent = 0;
+          S.fog = { nord: [cap].concat(neighbors(cap)), ember: [cap].concat(neighbors(cap)) };
+          var ember = null, dest = null;
+          neighbors(cap).forEach(function (n) {
+            if (ember) return;
+            var t = S.tiles[n];
+            if (!t || t.terrain === 'capital' || t.terrain === 'town') return;
+            var far = neighbors(n).filter(function (m) {
+              var u = S.tiles[m];
+              return u && m !== cap && S.fog.nord.indexOf(m) < 0 && u.owner !== 'nord'
+                && u.terrain !== 'capital' && u.terrain !== 'town' && !u.camp;
+            })[0];
+            if (!far) return;
+            t.owner = 'ember'; t.armies = 3; t.immobile = 0; t.spent = 0;
+            ember = n; dest = far;
+          });
+          if (!ember) return { error: 'no ember staging tile beside the nord capital' };
+          var before = { revealedNord: isRevealed('nord', dest), fogNodes: document.querySelectorAll('#board .tile.fog').length };
+          var ok = doMove('ember', ember, dest, 1, null);
+          render();
+          var el = document.querySelector('#board [data-tile="' + dest + '"]');
+          return {
+            ok: ok, dest: dest, ember: ember,
+            revealedBefore: before.revealedNord,
+            revealedAfter: isRevealed('nord', dest),
+            slideNodes: document.querySelectorAll('#fxLayer .fx-slide, #board .slide, .move-dot').length,
+            slideCount: (window.FX && FX.counts && FX.counts.slide) || 0,
+            stillFog: !!(el && el.classList.contains('fog')),
+            text: el ? el.textContent.trim() : null,
+            hasFogmark: !!(el && el.querySelector('.fogmark')),
+            contentNodes: el ? el.querySelectorAll('.armies, .count, .stack, .badge, .militia').length : -1,
+          };
+        }""")
+        check("3f2 an enemy stack moving onto an unrevealed tile draws no movement indicator",
+              bool(enemy_move) and not enemy_move.get("error")
+              and enemy_move.get("ok") is True
+              and enemy_move.get("slideNodes") == 0 and enemy_move.get("slideCount") == 0,
+              str(enemy_move))
+        check("3f3 that tile stays face-down for nord after the move (the dot leaked enemy position)",
+              bool(enemy_move) and not enemy_move.get("error")
+              and enemy_move.get("revealedBefore") is False and enemy_move.get("revealedAfter") is False
+              and enemy_move.get("stillFog") is True and enemy_move.get("hasFogmark") is True
+              and enemy_move.get("contentNodes") == 0,
+              str(enemy_move))
+
         pg.evaluate(RESET_FX)
         pg.evaluate("() => { endPly(); render(); }")
         pg.wait_for_timeout(300)

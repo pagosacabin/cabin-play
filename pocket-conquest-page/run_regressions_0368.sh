@@ -49,4 +49,9 @@ echo "base page : $BASE_PAGE"
 PC_BASE_PAGE="$BASE_PAGE" /usr/bin/python3 tests/proof_0367_drama.py "$NEW_PAGE" > "$OUT/suite-drama-0368.log" 2>&1; echo "drama rc=$?"
 
 grep -c "^PASS" "$OUT"/suite-engine.log "$OUT"/suite-0354-undo.log "$OUT"/suite-0364-validation.log "$OUT"/suite-drama-0368.log
+# 0368 Part B: the movement-dot emitter must be gone from the page's source, not just
+# unobserved at runtime. On the 0367 page this count is 1 (fx("slide", ...)); the dot is
+# what rendered through fog of war, so its absence at source is the discriminating check.
+echo "movement-dot emitters in index.html: $(grep -c 'fx("slide"' index.html) (expected 0)"
+
 grep -c "^FAIL" "$OUT"/suite-engine.log "$OUT"/suite-0354-undo.log "$OUT"/suite-0364-validation.log "$OUT"/suite-drama-0368.log

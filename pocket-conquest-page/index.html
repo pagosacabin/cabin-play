@@ -1056,10 +1056,12 @@
          already resolved. */
       .fx-encounter {
         border-radius: 5px;
+        background: rgba(232, 74, 48, .26);
         box-shadow: inset 0 0 0 3px rgba(232, 74, 48, .95), inset 0 0 26px rgba(232, 74, 48, .55);
         animation: fx-encounter 1s ease-out both;
       }
       .fx-encounter.stack {
+        background: rgba(255, 132, 60, .26);
         box-shadow: inset 0 0 0 3px rgba(255, 150, 78, .95), inset 0 0 26px rgba(255, 132, 60, .5);
       }
       @keyframes fx-encounter {
@@ -3951,8 +3953,16 @@ function dramaSync() {
       // own line names the tile and the defender, so this can only describe a fight
       // that already resolved -- never anticipate one.
       if (/round 1:/.test(e.text)) {
-        ev("encounter", { tile: (e.text.match(/assaults ([A-G]\d)/) || [])[1] || null,
-                          barb: /the barbarians/.test(e.text) });
+        // One flash per fight, not per render: the same round-1 line can be seen by
+        // more than one render inside a single assault, so a short per-tile cooldown
+        // is what makes "once per encounter" true rather than aspirational.
+        var encTile = (e.text.match(/assaults ([A-G]\d)/) || [])[1] || null;
+        var encNow = Date.now();
+        if (!FX.lastEnc) FX.lastEnc = {};
+        if (encTile && (!FX.lastEnc[encTile] || encNow - FX.lastEnc[encTile] > 1500)) {
+          FX.lastEnc[encTile] = encNow;
+          ev("encounter", { tile: encTile, barb: /the barbarians/.test(e.text) });
+        }
       }
     }
   });

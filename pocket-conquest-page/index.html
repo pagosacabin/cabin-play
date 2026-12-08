@@ -1048,6 +1048,27 @@
         30% { opacity: 1; }
         100% { opacity: 0; transform: scale(1.08); }
       }
+      /* 4b. 0368 Part C: the ENCOUNTER flash. Stephen asked for the red flash to
+         hold long enough to read: 1000 ms, two pulses, on the tile the assault
+         lands on. It fires for a barbarian space (the case he named) and for an
+         enemy stack (the same "we are fighting here" beat), and it is built from
+         the battle line the engine logged, so it can only describe a fight that
+         already resolved. */
+      .fx-encounter {
+        border-radius: 5px;
+        box-shadow: inset 0 0 0 3px rgba(232, 74, 48, .95), inset 0 0 26px rgba(232, 74, 48, .55);
+        animation: fx-encounter 1s ease-out both;
+      }
+      .fx-encounter.stack {
+        box-shadow: inset 0 0 0 3px rgba(255, 150, 78, .95), inset 0 0 26px rgba(255, 132, 60, .5);
+      }
+      @keyframes fx-encounter {
+        0%   { opacity: 0; }
+        12%  { opacity: 1; }
+        46%  { opacity: .25; }
+        64%  { opacity: 1; }
+        100% { opacity: 0; }
+      }
       /* 5. fog flip: newly revealed tiles fade in with an ink wash */
       .tile.fx-fog-in { animation: fx-fog-in .55s ease-out both; }
       @keyframes fx-fog-in { from { opacity: .25; filter: saturate(.5); } to { opacity: 1; filter: none; } }
@@ -3748,6 +3769,15 @@ function fxPlay(e) {
     });
     return;
   }
+  if (e.kind === "encounter") {
+    // 0368 Part C: 1000 ms, two pulses. The class is the same for both defender
+    // kinds; only the hue differs (red for barbarians, ember for a stack).
+    var be = fxBoxOf(d.tile);
+    if (!be) return;
+    var flash = fxNode("fx-encounter" + (d.barb ? "" : " stack"), be, "");
+    fxTimer(function () { fxDrop(flash); }, 1000);
+    return;
+  }
   if (e.kind === "income") {
     var el2 = document.querySelector(".side." + d.side + " .goldline b");
     if (!el2) return;
@@ -3840,7 +3870,20 @@ function dramaSync() {
   // Dice + damage: one battle line per resolved round is the whole trigger.
   var newLog = S.log.slice(prev.logLen);
   var battle = null;
-  newLog.forEach(function (e) { if (e.kind === "battle" && /assaults .* round \d+/.test(e.text)) battle = e; });
+  newLog.forEach(function (e) {
+    if (e.kind !== "battle") return;
+    if (/assaults .* round \d+/.test(e.text)) {
+      battle = e;
+      // 0368 Part C: the encounter beat is the FIRST round of a fight, so it fires
+      // once per assault however the rounds are split across renders. The engine's
+      // own line names the tile and the defender, so this can only describe a fight
+      // that already resolved -- never anticipate one.
+      if (/round 1:/.test(e.text)) {
+        ev("encounter", { tile: (e.text.match(/assaults ([A-G]\d)/) || [])[1] || null,
+                          barb: /the barbarians/.test(e.text) });
+      }
+    }
+  });
   if (battle) {
     var rolls = DRAMA_ROLLS.slice(-2);
     var m = /=\s*(\d+)\s+vs\b[\s\S]*?=\s*(\d+)\./.exec(battle.text);

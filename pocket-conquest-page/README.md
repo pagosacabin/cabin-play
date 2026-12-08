@@ -1,6 +1,6 @@
 # Pocket Conquest
 
-A two-player strategy board game that plays on paper or in the browser: build your kingdom, discover hidden treasures, command your armies, conquer the crown. Two holds — Emberhold and Nordhold — face off on a tile board (6×5 or 7×7) with fog of war, banking, research, and dice combat. Every rule runs on dice, tokens, and simple arithmetic; the browser version keeps no hidden state the paper game doesn't have.
+A two-player strategy board game that plays on paper or in the browser: build your kingdom, discover hidden treasures, command your armies, conquer the crown. Two holds — Emberhold and Nordhold — face off on a tile board (6×5, 7×7 or 8×8) with fog of war, banking, research, and dice combat. Every rule runs on dice, tokens, and simple arithmetic; the browser version keeps no hidden state the paper game doesn't have.
 
 ## Play it
 

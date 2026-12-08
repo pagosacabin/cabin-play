@@ -1,0 +1,96 @@
+# 0365 — rung 1 host-board test, ESP32 DevKit V1 (Type-C), HOST ONLY.
+#
+# The bench rig's host board changed mid-task: the ESP32-C3 Super Mini proved
+# mechanically unreliable seated in the breadboard (bent header pins, torsional
+# load), and a second C3 did not enumerate at all. This board — silkscreen
+# "ESP32 DEVKIT V1 TYPE-C", ESP32-D0WD-V3, 4 MB — is the one now on the bench.
+#
+# Differences from propane-bench-test.yaml (the C3 version), all forced by the
+# hardware and none of them project choices:
+#   - board esp32doit-devkit-v1 instead of esp32-c3-devkitm-1
+#   - console on UART0 through the CP2102 bridge, not USB Serial/JTAG
+#   - onboard LED is GPIO2 on this board, not GPIO8
+#
+# Everything else is the skeleton v1.0.0 layers unchanged: portal provisioning,
+# API+OTA, diagnostics. Still no sensor, no ADS1115, no buzzer.
+
+substitutions:
+  device_name: propane-bench-test-32
+  friendly_name: Propane Bench Test 32
+  board: esp32doit-devkit-v1
+  setup_ap_password: "provision-me"
+  skeleton_version: "1.0.0"
+
+esphome:
+  name: ${device_name}
+  friendly_name: ${friendly_name}
+  project:
+    name: nordtronics.skeleton
+    version: ${skeleton_version}
+
+esp32:
+  board: ${board}
+  framework:
+    type: esp-idf
+
+# --- LAYER 1 — portal provisioning (no station credentials here, by design) ---
+wifi:
+  # Same fallback as the C3 build: a wrong stored passphrase must not leave the
+  # board retrying forever with no way back in.
+  ap:
+    ssid: "${device_name} setup"
+    password: ${setup_ap_password}
+    ap_timeout: 60s
+
+captive_portal:
+
+# --- LAYER 2 — firmware defaults ---
+logger:
+  # This board logs over the CP2102 UART bridge on UART0; the C3's USB_SERIAL_JTAG
+  # line would leave this console empty.
+  level: INFO
+
+api:
+  encryption:
+    key: !secret api_encryption_key
+
+ota:
+  - platform: esphome
+
+time:
+  - platform: sntp
+    id: sntp_time
+    timezone: America/Denver
+
+sensor:
+  - platform: uptime
+    name: "Uptime"
+    update_interval: 60s
+
+  - platform: wifi_signal
+    name: "WiFi Signal"
+    update_interval: 60s
+
+text_sensor:
+  - platform: wifi_info
+    ip_address:
+      name: "IP Address"
+
+button:
+  - platform: restart
+    name: "Restart"
+
+# --- LAYER 3 — the one project addition: a pin that visibly toggles ---
+# GPIO2 is the DevKit V1's onboard LED.
+output:
+  - platform: gpio
+    id: bench_led
+    pin:
+      number: GPIO2
+
+interval:
+  - interval: 500ms
+    then:
+      - output.turn_on: bench_led
+      - delay: 250ms
+      - output.turn_off: bench_led

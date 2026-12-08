@@ -1,0 +1,319 @@
+# 0367 — MQ-6 burn-in + empirical alarm, on the ESP32 DevKit V1 (Type-C).
+#
+# Rung 3, built on the ADS1115 bus proof (0366b) and the three decisions made
+# before the alarm goes live:
+#
+#   1. BURN-IN. The heater stays powered overnight (24 h minimum, 48 h better).
+#      Rs is logged hourly so the settling curve can be watched flatten. An
+#      "Rs Hourly Sample" sensor gives one point per hour in HA history; the
+#      log line carries the same number for a local record.
+#
+#   2. EMPIRICAL THRESHOLD. No absolute voltage. The 2.50 V number belonged to a
+#      different board, a different sensor, and no divider. Trip is a fraction
+#      of the settled clean-air Rs (default 0.55 = 55 % of baseline), averaged
+#      over ~30 s, latched, with a HIGHER reset point (default 0.75) so it
+#      cannot chatter. Both fractions are number entities in HA. R0 is captured
+#      from the settled reading with the "Capture Baseline" button.
+#
+#   3. PARKED CHANNELS. A1/A2/A3 float at ~0.55 V; they must be tied to GND with
+#      10 kOhm before the alarm is trusted. They stay published here as
+#      diagnostics: after parking they should read ~0.000 V.
+#
+# Alarm is DISABLED by default and only arms after R0 is captured, so a burn-in
+# night cannot produce a false alarm.
+#
+# Wiring (unchanged from 0366b):
+#   ADS1115  VDD 3V3, GND GND, SDA GPIO21, SCL GPIO22, ADDR GND, ALRT open
+#   MQ-6     heater (pins 2/5) -> 5 V and GND, ~150 mA
+#            electrode A -> 5 V, electrode B -> RL 10 kOhm -> GND
+#            A0 taps that node through the 100k/100k divider
+#
+# Rs = RL * (Vcc - Vs) / Vs   with Vs = ADS volts * divider_scale
+# Cold MQ-6 (Rs ~190 kOhm) gives Vs ~0.26 V -> ADS ~0.12 V, as measured.
+
+substitutions:
+  device_name: propane-bench-test-32
+  friendly_name: Propane Bench Test 32
+  fw_version: "0367.1"
+
+  # --- sensor constants: MQ-6 + 100k/100k divider + 10k load resistor ---
+  sensor_vcc: "5.0"        # electrode supply rail, measured at the sensor
+  load_resistor_k: "10.0"  # RL in kOhm
+  divider_scale: "2.1"     # ADS volts -> sensor node volts (100k loading)
+
+esphome:
+  name: ${device_name}
+  friendly_name: ${friendly_name}
+  project:
+    name: nordtronics.propane
+    version: ${fw_version}
+  on_boot:
+    priority: -100
+    then:
+      - lambda: |-
+          ESP_LOGI("burnin", "MQ-6 burn-in firmware %s: alarm %s, R0=%.1f kOhm",
+                   "${fw_version}", id(alarm_enabled) ? "ARMED" : "disabled", id(r0_kohm));
+
+esp32:
+  board: esp32doit-devkit-v1
+  framework:
+    type: esp-idf
+
+wifi:
+  ap:
+    ssid: "${device_name} setup"
+    password: "provision-me"
+    ap_timeout: 60s
+
+captive_portal:
+
+logger:
+  level: INFO
+
+api:
+  encryption:
+    key: !secret api_encryption_key
+
+ota:
+  - platform: esphome
+
+i2c:
+  sda: GPIO21
+  scl: GPIO22
+  scan: true
+  frequency: 100kHz
+
+ads1115:
+  - address: 0x48
+
+# --- state that must survive a reboot mid-burn-in ---
+globals:
+  - id: r0_kohm
+    type: float
+    restore_value: true
+    initial_value: "0.0"
+  - id: alarm_enabled
+    type: bool
+    restore_value: true
+    initial_value: "false"
+  - id: alarm_latched
+    type: bool
+    restore_value: false
+    initial_value: "false"
+
+sensor:
+  - platform: uptime
+    name: "Uptime"
+    update_interval: 60s
+
+  # A0 is the only live channel. 2 s sampling, 15-sample window => ~30 s
+  # averaging, published every 10 s. Filters the heater's own ripple.
+  - platform: ads1115
+    id: a0_ads
+    multiplexer: A0_GND
+    gain: 6.144
+    name: "ADS A0"
+    update_interval: 2s
+    filters:
+      - sliding_window_moving_average:
+          window_size: 15
+          send_every: 5
+
+  # Parked diagnostics: after 10k to GND these must read ~0.000 V.
+  - platform: ads1115
+    multiplexer: A1_GND
+    gain: 6.144
+    name: "ADS A1 (parked)"
+    update_interval: 10s
+  - platform: ads1115
+    multiplexer: A2_GND
+    gain: 6.144
+    name: "ADS A2 (parked)"
+    update_interval: 10s
+  - platform: ads1115
+    multiplexer: A3_GND
+    gain: 6.144
+    name: "ADS A3 (parked)"
+    update_interval: 10s
+
+  # Sensor-node volts after undoing the divider.
+  - platform: template
+    id: sensor_volts
+    name: "MQ-6 Sensor Volts"
+    unit_of_measurement: "V"
+    accuracy_decimals: 3
+    update_interval: 5s
+    lambda: |-
+      if (isnan(id(a0_ads).state)) return NAN;
+      return id(a0_ads).state * ${divider_scale};
+
+  # Rs in kOhm.
+  - platform: template
+    id: rs_kohm
+    name: "MQ-6 Rs"
+    unit_of_measurement: "kΩ"
+    accuracy_decimals: 1
+    update_interval: 5s
+    lambda: |-
+      const float vs = id(a0_ads).state * ${divider_scale};
+      if (isnan(vs) || vs <= 0.01f) return NAN;
+      if (vs >= ${sensor_vcc}) return 0.0f;
+      return ${load_resistor_k} * (${sensor_vcc} - vs) / vs;
+
+  - platform: template
+    id: rs_ratio
+    name: "Rs over R0"
+    accuracy_decimals: 2
+    update_interval: 5s
+    lambda: |-
+      const float r0 = id(r0_kohm);
+      if (r0 <= 0.1f || isnan(id(rs_kohm).state)) return NAN;
+      return id(rs_kohm).state / r0;
+
+  # One point per hour: the settling curve, without needing 10 s resolution.
+  - platform: template
+    id: rs_hourly
+    name: "Rs Hourly Sample"
+    unit_of_measurement: "kΩ"
+    accuracy_decimals: 1
+    update_interval: 1h
+    lambda: return id(rs_kohm).state;
+
+# --- hourly burn-in log line ---
+interval:
+  - interval: 1h
+    then:
+      - lambda: |-
+          ESP_LOGI("burnin",
+                   "H+%u  Rs=%.1f kOhm  Vs=%.3f V  A0=%.3f V  R0=%.1f  ratio=%.2f",
+                   (unsigned)(millis() / 3600000ULL),
+                   id(rs_kohm).state, id(sensor_volts).state, id(a0_ads).state,
+                   id(r0_kohm), id(rs_ratio).state);
+
+  # --- alarm tick: trip/reset decision, 5 s ---
+  - interval: 5s
+    then:
+      - lambda: |-
+          if (!id(alarm_enabled)) {
+            if (id(alarm_latched)) {
+              id(alarm_latched) = false;
+              id(propane_alarm).publish_state(false);
+            }
+            return;
+          }
+          const float rs = id(rs_kohm).state;
+          const float r0 = id(r0_kohm);
+          if (isnan(rs) || r0 <= 0.1f) return;
+
+          const float ratio = rs / r0;
+          if (!id(alarm_latched) && ratio <= id(trip_fraction).state) {
+            id(alarm_latched) = true;
+            id(propane_alarm).publish_state(true);
+            ESP_LOGW("burnin", "ALARM: ratio %.2f <= trip %.2f", ratio, id(trip_fraction).state);
+          } else if (id(alarm_latched) && ratio >= id(reset_fraction).state) {
+            id(alarm_latched) = false;
+            id(propane_alarm).publish_state(false);
+            ESP_LOGI("burnin", "alarm cleared: ratio %.2f >= reset %.2f", ratio, id(reset_fraction).state);
+          }
+
+# --- HA-adjustable alarm parameters ---
+number:
+  - platform: template
+    name: "Alarm Trip Fraction"
+    id: trip_fraction
+    optimistic: true
+    restore_value: true
+    initial_value: 0.55
+    min_value: 0.30
+    max_value: 0.95
+    step: 0.01
+    mode: box
+    icon: mdi:gas-cylinder
+
+  - platform: template
+    name: "Alarm Reset Fraction"
+    id: reset_fraction
+    optimistic: true
+    restore_value: true
+    initial_value: 0.75
+    min_value: 0.40
+    max_value: 1.20
+    step: 0.01
+    mode: box
+    icon: mdi:restart
+
+  - platform: template
+    name: "R0 Baseline"
+    id: r0_number
+    optimistic: true
+    restore_value: true
+    initial_value: 0.0
+    min_value: 0.0
+    max_value: 500.0
+    step: 0.1
+    unit_of_measurement: "kΩ"
+    mode: box
+    icon: mdi:chart-bell-curve
+    on_value:
+      - lambda: id(r0_kohm) = x;
+
+switch:
+  - platform: template
+    name: "Alarm Enabled"
+    id: alarm_enable_sw
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+    icon: mdi:shield-check
+    on_turn_on:
+      - lambda: |-
+          id(alarm_enabled) = true;
+          ESP_LOGI("burnin", "alarm ARMED: trip at %.0f%% of R0, reset at %.0f%%",
+                   100.0f * id(trip_fraction).state, 100.0f * id(reset_fraction).state);
+    on_turn_off:
+      - lambda: |-
+          id(alarm_enabled) = false;
+          id(alarm_latched) = false;
+          id(propane_alarm).publish_state(false);
+          ESP_LOGI("burnin", "alarm disabled");
+
+button:
+  - platform: restart
+    name: "Restart"
+
+  - platform: template
+    name: "Capture Baseline (R0 = current Rs)"
+    icon: mdi:crosshairs-gps
+    on_press:
+      - lambda: |-
+          const float rs = id(rs_kohm).state;
+          if (!isnan(rs) && rs > 1.0f) {
+            id(r0_kohm) = rs;
+            id(r0_number).publish_state(rs);
+            ESP_LOGI("burnin", "baseline captured: R0 = %.1f kOhm", rs);
+          } else {
+            ESP_LOGW("burnin", "baseline NOT captured: Rs=%.1f is not a usable value", rs);
+          }
+
+  - platform: template
+    name: "Reset Alarm"
+    icon: mdi:alarm-off
+    on_press:
+      - lambda: |-
+          id(alarm_latched) = false;
+          id(propane_alarm).publish_state(false);
+          ESP_LOGI("burnin", "alarm latch cleared");
+
+# --- the alarm itself: gas makes Rs FALL, so trip is below R0 ---
+# The template binary_sensor has no update_interval of its own, so it only
+# mirrors the latch; the 5 s interval below owns the trip/reset decision.
+binary_sensor:
+  - platform: template
+    name: "Propane Alarm"
+    id: propane_alarm
+    device_class: gas
+    lambda: return id(alarm_latched);
+
+text_sensor:
+  - platform: wifi_info
+    ip_address:
+      name: "IP Address"

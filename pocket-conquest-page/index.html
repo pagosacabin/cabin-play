@@ -1051,15 +1051,12 @@
       /* 5. fog flip: newly revealed tiles fade in with an ink wash */
       .tile.fx-fog-in { animation: fx-fog-in .55s ease-out both; }
       @keyframes fx-fog-in { from { opacity: .25; filter: saturate(.5); } to { opacity: 1; filter: none; } }
-      /* 6. movement: the stack slides instead of teleporting */
-      .fx-slide {
-        border-radius: 50%; width: 26px; height: 26px; margin: -13px 0 0 -13px;
-        display: grid; place-items: center; font: 700 .8rem/1 "Marcellus", Georgia, serif;
-        color: #10202e; background: radial-gradient(circle, #cfe6ff, #7fb2e0);
-        box-shadow: 0 3px 9px rgba(0, 0, 0, .55);
-        transition: transform .4s cubic-bezier(.3, .9, .3, 1);
-      }
-      .fx-slide.ember { color: #2a0f06; background: radial-gradient(circle, #ffd2ba, #e07a4e); }
+      /* 6. movement: 0368 Part B -- the "who moved" dot is GONE. Stephen: "I don't
+         know that it's needed and it just seems like extra stuff." It flashed too
+         quickly to read, and an enemy stack's dot rendered through fog of war
+         (leaking the position of a stack that had just moved on an unrevealed
+         tile). No movement indicator is drawn at all now; the rule's own result --
+         the counters moving -- is the only cue. */
       /* 7. income tick */
       .inc { font-style: normal; font-size: .74rem; font-weight: 700; color: #cfe0a8; margin-left: 4px; }
       .fx-goldfloat {
@@ -3742,20 +3739,6 @@ function fxPlay(e) {
     });
     return;
   }
-  if (e.kind === "slide") {
-    var from = fxBoxOf(d.from), to = fxBoxOf(d.to);
-    if (!from || !to) return;
-    var ghost = fxCenter("fx-slide" + (d.side === "ember" ? " ember" : ""),
-      { left: from.left + from.w / 2 - 13, top: from.top + from.h / 2 - 13, w: 0, h: 0 },
-      String(d.count));
-    if (!ghost) return;
-    var dx = (to.left + to.w / 2) - (from.left + from.w / 2);
-    var dy = (to.top + to.h / 2) - (from.top + from.h / 2);
-    // One frame later, so the browser sees the start position before the transition.
-    fxTimer(function () { ghost.style.transform = "translate(" + dx + "px, " + dy + "px)"; }, 16);
-    fxTimer(function () { fxDrop(ghost); }, 620);
-    return;
-  }
   if (e.kind === "income") {
     var el2 = document.querySelector(".side." + d.side + " .goldline b");
     if (!el2) return;
@@ -3876,27 +3859,8 @@ function dramaSync() {
     if (!b || !b.treasure || a.treasure) continue;
     fx("treasure", { tile: id, text: dramaTreasureText(b.treasure.kind, b.treasure.bonus) });
   }
-  // A plain move: one friendly tile down, an adjacent friendly tile up, no capture.
-  if (!battle) {
-    var ups = [];
-    for (id in now.tiles) {
-      a = now.tiles[id]; b = prev.tiles[id];
-      if (!b) continue;
-      if (a.armies > b.armies && (a.owner === b.owner || (a.owner && !b.owner))) ups.push({ id: id, n: a.armies - b.armies });
-    }
-    for (id in now.tiles) {
-      a = now.tiles[id]; b = prev.tiles[id];
-      if (!b) continue;
-      if (!(a.armies < b.armies && a.owner === b.owner && a.owner)) continue;
-      var down = { id: id, n: b.armies - a.armies };
-      for (var k = 0; k < ups.length; k++) {
-        if (neighbors(ups[k].id).indexOf(down.id) >= 0) {
-          fx("slide", { from: down.id, to: ups[k].id, count: ups[k].n, side: a.owner });
-          break;
-        }
-      }
-    }
-  }
+  // 0368 Part B: the plain-move "who moved" dot is gone; a move now draws nothing
+  // of its own. (The diff below used to build the blue/red ghost here.)
   // Fog and barbarians: what this render newly revealed to the human side.
   if (now.fog && prev.fog) {
     var seen = {};

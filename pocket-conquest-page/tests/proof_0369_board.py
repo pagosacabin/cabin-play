@@ -227,6 +227,29 @@ def run():
         check("A3e a cancelled pointer is not a tap", pg.evaluate("() => ui.sel") is None,
               "sel=%s" % pg.evaluate("() => ui.sel"))
 
+        # 0369 (Nova re-review): a cancel delivered at the WINDOW (outside the wrapper)
+        # must not become a tap either -- that fallback used to end the gesture as an up.
+        pg.evaluate("() => { zoomReset(); ui.sel = null; render(); }")
+        pt2 = pg.evaluate("""() => {
+          var el = document.querySelector('#board .tile');
+          var r = el.getBoundingClientRect();
+          return {x: r.x + r.width / 2, y: r.y + r.height / 2};
+        }""")
+        touch(cdp, "touchStart", [{"x": pt2["x"], "y": pt2["y"], "id": 41}])
+        pg.wait_for_timeout(40)
+        win = pg.evaluate("""() => {
+          var ids = Object.keys(ZOOM.pointers);
+          ids.forEach(function (id) {
+            window.dispatchEvent(new PointerEvent('pointercancel', {pointerId: Number(id), bubbles: true}));
+          });
+          return {ids: ids, left: Object.keys(ZOOM.pointers).length, sel: ui.sel};
+        }""")
+        pg.wait_for_timeout(100)
+        touch(cdp, "touchCancel", [])
+        check("A3f a pointercancel delivered at the window is not a tap either",
+              win["ids"] and win["left"] == 0 and win["sel"] is None and pg.evaluate("() => ui.sel") is None,
+              str(win))
+
         # wheel zoom, anchored on the cursor
         pg.evaluate("() => zoomReset()")
         anchor = pg.evaluate("""() => { var r = document.getElementById('boardZoom').getBoundingClientRect();

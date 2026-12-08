@@ -3751,7 +3751,9 @@ function zoomWire() {
   // Belt and braces: a pointerup delivered outside the wrapper still ends the
   // gesture, so no record can outlive the finger it described.
   window.addEventListener("pointerup", function (e) { if (ZOOM.pointers[e.pointerId]) zoomOnUp(e); });
-  window.addEventListener("pointercancel", function (e) { if (ZOOM.pointers[e.pointerId]) zoomOnUp(e); });
+  // 0369 (Nova re-review): a cancel delivered OUTSIDE the wrapper must take the same
+  // road as one inside it -- routing it to zoomOnUp turned a stolen gesture into a tap.
+  window.addEventListener("pointercancel", function (e) { if (ZOOM.pointers[e.pointerId]) zoomOnCancel(e); });
   // Swallow the click a drag would otherwise turn into, before the tile handlers
   // (attached on the buttons themselves) ever see it.
   w.addEventListener("click", function (e) {

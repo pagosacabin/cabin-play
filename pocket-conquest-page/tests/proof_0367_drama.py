@@ -507,7 +507,12 @@ def run():
             wrap: !!wrap,
             wrapsBoard: !!(wrap && wrap.querySelector('#board')),
             wrapsFx: !!(wrap && wrap.querySelector('#fxLayer')),
-            inFrame: !!(wrap && wrap.parentNode && wrap.parentNode.classList.contains('board-frame')),
+            // 0369 Part A: the board now sits inside #boardZoom (the zoom wrapper)
+            // inside the frame; the chain is board3d -> boardZoom -> board-frame.
+            inFrame: !!(wrap && wrap.parentNode &&
+              ((wrap.parentNode.classList.contains('board-frame')) ||
+               (wrap.parentNode.id === 'boardZoom' && wrap.parentNode.parentNode &&
+                wrap.parentNode.parentNode.classList.contains('board-frame')))),
             transform: getComputedStyle(wrap).transform,
             perspective: getComputedStyle(wrap).perspective,
             frame_perspective: getComputedStyle(document.querySelector('.board-frame')).perspective,
@@ -850,7 +855,10 @@ def run():
             var hit = el && el.closest ? el.closest('[data-tile]') : null;
             if (!hit || hit.getAttribute('data-tile') !== t.getAttribute('data-tile')) bad.push(t.getAttribute('data-tile'));
           });
-          var coord = document.querySelector('#board [data-tile="D4"] .coord');
+          // 0369 Part B hides the per-tile coordinate on the diamond, so the
+          // upright-label check measures the glyph that is still drawn there.
+          var coord = document.querySelector('#board [data-tile="D4"] .glyph') ||
+                      document.querySelector('#board [data-tile="D4"] .armies');
           var cs = coord ? getComputedStyle(coord) : null;
           var first = tiles[0].getBoundingClientRect();
           return {
@@ -862,7 +870,7 @@ def run():
         }""")
         check("12a all 49 tiles are on the board", geo["count"] == 49, str(geo["count"]))
         check("12b each tile projects as a diamond (width ~1.9x height)", 1.75 <= geo["ratio"] <= 2.15, "%.2f" % geo["ratio"])
-        check("12c tile labels are counter-rotated upright (a -45deg matrix with no skew left)",
+        check("12c tile contents are counter-rotated upright (a matrix, not the identity; the coordinate itself is hidden on the diamond by 0369 Part B)",
               geo["coordTf"].startswith("matrix") and geo["coordH"] >= 6.0,
               "%s h=%.1f" % (geo["coordTf"][:40], geo["coordH"]))
         check("12d no two tiles' labels overlap", geo["overlaps"] == [], str(geo["overlaps"][:4]))

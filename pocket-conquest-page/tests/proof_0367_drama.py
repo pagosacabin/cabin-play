@@ -216,30 +216,33 @@ def run():
         check("3g turn end -> income tick on the gold counter", s3["counts"].get("income", 0) >= 1, str(s3["counts"]))
         print("      action: End turn (income collected, counter ticks)", flush=True)
 
-        # barbarian pulse: reveal a camp by moving a stack beside it
+        # barbarian pulse: reveal a camp by moving a stack beside it.
+        # 0367.2: this case used to scan a randomly laid out board for a plains tile
+        # beside a nord stack; on some layouts the scan landed on a tile whose fog
+        # entry was already seeded, so no reveal was diffed and the case failed
+        # intermittently (seen once in three full runs). The board is now written out
+        # explicitly, exactly like SETUP_ASSAULT, so the case tests the pulse and not
+        # the layout.
         barb = pg.evaluate(r"""
         () => {
           S = newState(); S.fogOn = true; S.turn = 'nord'; S.ply = 5; S.winner = null;
-          S.fog = { nord: [], ember: [] }; S.barbSeen = {};
-          ui.started = true; ui.mode = 'friend'; ui.localSide = 'nord'; ui.assault = null; ui.sel = null;
-          var spot = null, id;
-          for (id in S.tiles) {
+          Object.keys(S.tiles).forEach(function (id) {
             var t = S.tiles[id];
-            if (t.terrain !== 'plains' || t.owner || t.treasure) continue;
-            var ns = neighbors(id);
-            for (var i = 0; i < ns.length; i++) {
-              var f = S.tiles[ns[i]];
-              if (f && f.owner === 'nord' && movable(f) > 0) { spot = { from: ns[i], to: id }; break; }
-            }
-            if (spot) break;
-          }
-          if (!spot) return { error: 'no camp spot' };
-          S.tiles[spot.to].camp = true; S.tiles[spot.to].barbarians = 2;
+            if (t.terrain === 'capital') return;
+            t.owner = null; t.armies = 0; t.militia = 0; t.treasure = null; t.camp = false; t.barbarians = 0;
+          });
+          S.tiles['A1'].terrain = 'capital'; S.tiles['A1'].capitalSide = 'nord';
+          S.tiles['A1'].owner = 'nord'; S.tiles['A1'].armies = 4;
+          S.tiles['A1'].immobile = 0; S.tiles['A1'].spent = 0;
+          S.tiles['A2'].terrain = 'plains'; S.tiles['A2'].owner = null;
+          S.tiles['A2'].camp = true; S.tiles['A2'].barbarians = 2;
+          S.fog = { nord: ['A1'], ember: ['A1'] }; S.barbSeen = {};
+          ui.started = true; ui.mode = 'friend'; ui.localSide = 'nord'; ui.assault = null; ui.sel = null;
           render();                       // seed the drama snapshot on this board
           FX.fired.length = 0; FX.counts = {}; FX.suppressed = 0;
           revealFor('nord');
           render();                       // the reveal is drawn as a fade + a camp pulse
-          return spot;
+          return { from: 'A1', to: 'A2', revealed: isRevealed('nord', 'A2') };
         }""")
         if not barb.get("error"):
             check("3h a newly revealed barbarian camp -> red pulse", pg.evaluate("() => FX.counts.barb || 0") >= 1,

@@ -6421,6 +6421,15 @@ function aiAdvancedTurnHard(side, foe, forcedArchetype) {
       // no-feed ratio as any other assault.
       var earlyGrab = sTarget.terrain === "town" && defenseOf(sTarget) <= 1 && S.ply <= 6;
       var gate = (sTarget.terrain === "capital") ? 0.45 : (earlyGrab ? 0 : advFeatNum("gate", G.gate));
+      // 0370 (Nova 0362 finding 1): the strike pass never enforced the no-feed ratio,
+      // so a town that had grown past militia 1 could still be hit under `minRatio`
+      // times its defence -- the exact bypass Nova flagged. The militia-1 opening grab
+      // is the one documented exception; every other strike is held to the ratio the
+      // generic assault path already applies.
+      if (!earlyGrab && sTarget.terrain !== "capital") {
+        var mrStrike = advFeatNum("minRatio", 1.5);
+        if (mrStrike && force < mrStrike * defenseOf(sTarget)) return;
+      }
       if (odds.pw >= gate && score > winScore) { winScore = score; winStack = id; winSupport = sup; }
     });
     if (winStack) {
@@ -6460,13 +6469,18 @@ function aiAdvancedTurnHard(side, foe, forcedArchetype) {
     var t = S.tiles[id];
     if (!t || t.owner !== side || movable(t) <= 0) return;
     var myCount = movable(t);
+    // 0370 (Nova 0362 finding 2): evaluate the force that is actually SENT. A
+    // garrisoning archetype leaves one army behind when it leaves a town it owns,
+    // so modelling `myCount` let a stack cross both the EV gate and the minRatio
+    // gate on armies it never sends.
+    var send = garrisonCount(t, side, myCount, W);
     var ns = neighbors(id);
     var best = null, bestSupportId = null, bestScore = -1e9;
     ns.forEach(function (n) {
       var nt = S.tiles[n];
       if (!(isAttackTarget(nt, side) && isRevealed(side, n))) return;
       var sup = bestSupport(id, n);
-      var force = myCount + (sup ? movable(S.tiles[sup]) : 0);
+      var force = send + (sup ? movable(S.tiles[sup]) : 0);
       var odds = advOdds(side, id, n, force, sup);
       var vs = advTileValue(nt);
       var score = odds.pw * vs + (odds.ed - (force - odds.ea));
@@ -6494,7 +6508,7 @@ function aiAdvancedTurnHard(side, foe, forcedArchetype) {
       if (key > bestScore) { bestScore = key; best = n; bestSupportId = sup; }
     });
     if (best) {
-      doMove(side, id, best, garrisonCount(t, side, myCount, W), bestSupportId);
+      doMove(side, id, best, send, bestSupportId);
       committed[id] = true; committed[best] = true;
       return;
     }

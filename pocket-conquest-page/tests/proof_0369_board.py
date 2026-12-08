@@ -185,6 +185,48 @@ def run():
               after_sel["sel"] is None and after_sel["x"] != before_sel["x"],
               "%s -> %s" % (before_sel, after_sel))
 
+        # 0369 (Nova review finding 1): a slide at 1x is a slide, not a tap. It used
+        # to return before setting ZOOM.moved, so the page-scroll gesture ended by
+        # selecting whatever the finger lifted over -- and a selected stack moved
+        # there on the next tap.
+        pg.evaluate("() => { zoomReset(); ui.sel = null; render(); }")
+        one = pg.evaluate("""() => {
+          var out = null;
+          document.querySelectorAll('#board .tile').forEach(function (el) {
+            if (out) return;
+            var id = el.getAttribute('data-tile');
+            var t = S.tiles[id];
+            if (t && t.owner === 'nord' && movable(t) > 0) {
+              var r = el.getBoundingClientRect();
+              out = {id: id, x: r.x + r.width / 2, y: r.y + r.height / 2,
+                     armies: t.armies, owner: t.owner};
+            }
+          });
+          return out;
+        }""")
+        drag(pg, cdp, one["x"], one["y"], 45, 30, pid=21)
+        pg.wait_for_timeout(500)
+        slide = pg.evaluate("""(id) => ({sel: ui.sel, z: ZOOM.z,
+             armies: S.tiles[id].armies, owner: S.tiles[id].owner})""", one["id"])
+        check("A3d a slide at 1x neither selects nor moves a stack",
+              slide["sel"] is None and slide["z"] == 1
+              and slide["armies"] == one["armies"] and slide["owner"] == one["owner"],
+              "%s -> %s" % (one, slide))
+
+        # and a pointer the browser cancels (it took the gesture to scroll) is not a tap
+        pg.evaluate("() => { zoomReset(); ui.sel = null; render(); }")
+        pt = pg.evaluate("""() => {
+          var el = document.querySelector('#board .tile');
+          var r = el.getBoundingClientRect();
+          return {x: r.x + r.width / 2, y: r.y + r.height / 2};
+        }""")
+        touch(cdp, "touchStart", [{"x": pt["x"], "y": pt["y"], "id": 31}])
+        pg.wait_for_timeout(40)
+        touch(cdp, "touchCancel", [])
+        pg.wait_for_timeout(300)
+        check("A3e a cancelled pointer is not a tap", pg.evaluate("() => ui.sel") is None,
+              "sel=%s" % pg.evaluate("() => ui.sel"))
+
         # wheel zoom, anchored on the cursor
         pg.evaluate("() => zoomReset()")
         anchor = pg.evaluate("""() => { var r = document.getElementById('boardZoom').getBoundingClientRect();
@@ -202,6 +244,29 @@ def run():
         check("A4b the point under the cursor stays put",
               abs(after_pt["px"] - before_pt["px"]) < 1.5 and abs(after_pt["py"] - before_pt["py"]) < 1.5,
               "%s -> %s" % (before_pt, after_pt))
+
+        # 0369 (Nova review finding 2): the anchor must survive an existing pan. The
+        # old formula divided the screen offset by z and forgot ZOOM.x, so any wheel
+        # zoom after a pan jumped the board by the pan distance.
+        pg.evaluate("() => { zoomTo(1.6); ZOOM.x = -60; ZOOM.y = -40; zoomClampPan(); zoomApply(); }")
+        anchor_p = pg.evaluate("""() => { var r = document.getElementById('boardZoom').getBoundingClientRect();
+             return {x: r.x + r.width * 0.35, y: r.y + r.height * 0.65}; }""")
+        before_p = pg.evaluate("""(a) => { var r = document.getElementById('boardZoom').getBoundingClientRect();
+             return {px: (a.x - r.left) / ZOOM.z, py: (a.y - r.top) / ZOOM.z,
+                     z: ZOOM.z, x: ZOOM.x}; }""", anchor_p)
+        pg.evaluate("""(a) => {
+            document.getElementById('boardZoom').dispatchEvent(new WheelEvent('wheel',
+              {deltaY: -120, clientX: a.x, clientY: a.y, bubbles: true, cancelable: true}));
+        }""", anchor_p)
+        pg.wait_for_timeout(120)
+        after_p = pg.evaluate("""(a) => { var r = document.getElementById('boardZoom').getBoundingClientRect();
+             return {px: (a.x - r.left) / ZOOM.z, py: (a.y - r.top) / ZOOM.z,
+                     z: ZOOM.z, x: ZOOM.x}; }""", anchor_p)
+        check("A4c wheel zoom after a pan still holds the point under the cursor",
+              after_p["z"] > before_p["z"]
+              and abs(after_p["px"] - before_p["px"]) < 1.5
+              and abs(after_p["py"] - before_p["py"]) < 1.5,
+              "%s -> %s" % (before_p, after_p))
 
         # range + reset
         pg.evaluate("() => { for (var i = 0; i < 10; i++) zoomStep(1); }")
@@ -381,6 +446,61 @@ def run():
         check("D1e no new state fields: paper-playable with the same tokens",
               e8["keys8"] == e8["keys7"] and e8["tileKeys8"] == e8["tileKeys7"],
               "state %s vs %s" % (e8["keys8"], e8["keys7"]))
+
+        # 0369 (Nova review finding 3): the drama parsers only matched columns A-G, so
+        # a fight on an 8x8 column-H tile produced a dice floater with a null tile (or
+        # was dropped by the fog gate) even on a revealed tile.
+        hcol = pg.evaluate(r"""() => {
+          localStorage.setItem('pc-boardsize', '8x8');
+          S = newState(randomLayout(V12_SHAPE)); S.fogOn = true; S.winner = null;
+          S.turn = 'nord'; S.ply = 3;
+          var ids = Object.keys(S.tiles).sort();
+          var to = ids.filter(function (i) {
+            var t = S.tiles[i];
+            return i[0] === 'H' && t.terrain === 'plains' && !t.owner && !t.camp && !t.treasure;
+          })[0];
+          if (!to) return {error: 'no free H tile'};
+          var from = neighbors(to)[0];
+          S.fog = { nord: [to, from], ember: [] };
+          S.tiles[to].barbarians = 2;
+          S.tiles[from].owner = 'ember'; S.tiles[from].armies = 8;
+          S.tiles[from].spent = 0; S.tiles[from].immobile = 0;
+          ui.started = true; ui.mode = 'friend'; ui.localSide = 'nord';
+          ui.sel = null; ui.assault = null; ui.busy = false;
+          showScreen('game'); render();
+          FX.fired.length = 0; FX.counts = {}; FX.fogged = 0; FX.suppressed = 0;
+          FX.queue.length = 0; clearFx();
+          runFullAssault('ember', from, to, 8, []);
+          render();
+          return {to: to, from: from, seen: isRevealed('nord', to),
+                  counts: JSON.parse(JSON.stringify(FX.counts)), fogged: FX.fogged,
+                  round1: S.log.filter(function (e) {
+                    return /assaults .* round 1:/.test(e.text || '');
+                  }).slice(-1)[0] && S.log.filter(function (e) {
+                    return /assaults .* round 1:/.test(e.text || '');
+                  }).slice(-1)[0].text};
+        }""")
+        # the floater must LAND ON the H tile: a null tile draws nothing at all
+        # (fxBoxOf(null) misses), so a node centred on the tile is the parse working.
+        pg.wait_for_timeout(500)
+        hdom = pg.evaluate("""(to) => {
+          var nodes = Array.prototype.slice.call(document.querySelectorAll('#fxLayer .fx-dice'));
+          var tel = document.querySelector('#board [data-tile="' + to + '"]');
+          var tr = tel && tel.getBoundingClientRect();
+          return {n: nodes.length,
+                  centres: nodes.map(function (n) {
+                    var r = n.getBoundingClientRect();
+                    return [Math.round(r.x + r.width / 2), Math.round(r.y + r.height / 2)];
+                  }),
+                  tile: tr ? [Math.round(tr.x + tr.width / 2), Math.round(tr.y + tr.height / 2)] : null};
+        }""", hcol["to"])
+        near = bool(hdom["centres"]) and hdom["tile"] is not None and max(
+                abs(hdom["centres"][0][0] - hdom["tile"][0]),
+                abs(hdom["centres"][0][1] - hdom["tile"][1])) < 80
+        check("D7 a fight on an 8x8 column-H tile still resolves to its own tile",
+              not hcol.get("error") and hcol.get("seen") is True and hcol.get("counts", {}).get("dice") == 1
+              and near and hdom["tile"] is not None and hcol["to"].startswith("H"),
+              "tile=%s near=%s dom=%s log=%s" % (hcol.get("to"), near, hdom, str(hcol.get("round1"))[:120]))
 
         headless = pg.evaluate("""() => {
           var out = [];

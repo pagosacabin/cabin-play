@@ -280,7 +280,9 @@ with sync_playwright() as pw:
       var t = document.querySelector('#board [data-tile]');
       t.classList.add('reachable');
       var r = t.getBoundingClientRect();
-      return {box:[r.left, r.top, r.width, r.height], name: t.getAttribute('data-tile')};
+      return {box:[r.left, r.top, r.width, r.height], name: t.getAttribute('data-tile'),
+              z: ZOOM.z, dy: AUTOPAN.dy, sel: ui.sel,
+              dockOpen: document.getElementById('sheetSel').classList.contains('open')};
     }""")
     pg.wait_for_timeout(150)
     shot = Image.open(io.BytesIO(pg.screenshot()))
@@ -288,7 +290,9 @@ with sync_playwright() as pw:
     band = extreme_colour(shot, ring["box"], False)
     r_ring = ratio(terrain, band)
     check("C move-highlight light band >= 4.5:1 against terrain", r_ring >= 4.5,
-          "%s terrain=%s band=%s ratio=%.2f" % (ring["name"], terrain, band, r_ring))
+          "%s box=%s z=%s dy=%s sel=%s dock=%s terrain=%s band=%s ratio=%.2f" % (
+              ring["name"], [round(v) for v in ring["box"]], ring["z"], ring["dy"],
+              ring["sel"], ring["dockOpen"], terrain, band, r_ring))
     pg.screenshot(path=os.path.join(SHOTS, "highlight.png"))
 
     # ---------------------------------------------------------------- E

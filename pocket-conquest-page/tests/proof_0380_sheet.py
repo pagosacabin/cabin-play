@@ -126,11 +126,20 @@ MEASURE = """(o) => {
   function box(el) { if (!el) return null; var r = el.getBoundingClientRect();
     return { w: r.width, h: r.height, l: r.left, t: r.top, b: r.bottom, r: r.right }; }
   function col(el) { return el ? getComputedStyle(el).color : null; }
+  function gradCol(n) {
+    /* 0383: a gradient surface has backgroundColor rgba(0,0,0,0); the colour the
+       text actually sits on is the gradient's last stop (both ramps here are
+       opaque and same-family), so take it instead of falling through to white. */
+    var gi = getComputedStyle(n).backgroundImage || "";
+    var m = gi.match(/rgba?\([^)]+\)/g);
+    return m ? m[m.length - 1] : null;
+  }
   function bgs(el) {
     var out = [], n = el;
     while (n && n !== document.documentElement) {
       var b = getComputedStyle(n).backgroundColor;
       if (b && b !== 'rgba(0, 0, 0, 0)' && b !== 'transparent') out.push(b);
+      else { var g = gradCol(n); if (g) out.push(g); }
       n = n.parentElement;
     }
     var page = getComputedStyle(document.body).backgroundColor;
@@ -196,6 +205,11 @@ SHEET_MEASURE = """(o) => {
     while (m && m !== document.documentElement) {
       var c = getComputedStyle(m).backgroundColor;
       if (c && c !== 'rgba(0, 0, 0, 0)' && c !== 'transparent') chain.push(c);
+      else {
+        var gi = getComputedStyle(m).backgroundImage || "";
+        var gm = gi.match(/rgba?\([^)]+\)/g);
+        if (gm) chain.push(gm[gm.length - 1]);   /* 0383: a gradient's last stop */
+      }
       m = m.parentElement;
     }
     chain.push(getComputedStyle(document.body).backgroundColor);

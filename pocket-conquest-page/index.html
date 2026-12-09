@@ -2278,6 +2278,96 @@
         #screen-game .sheet .shbody .stepper button { width: 44px; height: 44px; }
       }
 
+      /* ---- 0383: the orders sheet is a compact, dark walnut panel ----
+         Stephen's playtest: the open sheet read as a white settings page pasted
+         over the game, and in its fullest state it covered half the phone. The
+         panel now speaks the frame's walnut/gold palette and is content-sized --
+         the 54% cap is gone because the body below is short enough not to need
+         it (measured: 200 px at the fullest state on a 360x640 phone). */
+      #screen-game #sheetSel.open {
+        max-height: none;
+        background: linear-gradient(180deg, #3a2b1c, #261b11);
+        border-top: 2px solid rgba(200, 164, 90, .85);
+        color: #f3e6c9;
+        box-shadow: 0 -8px 22px rgba(0, 0, 0, .55);
+      }
+      #screen-game #sheetSel.open .sh {
+        min-height: 44px; padding: 2px 6px 2px 12px;
+        border-bottom: 1px solid rgba(200, 164, 90, .32);
+        background: linear-gradient(180deg, rgba(0, 0, 0, .10), rgba(0, 0, 0, .26));
+      }
+      /* The header carries the selected tile's faction, matching the HUD cards. */
+      #screen-game #sheetSel[data-faction="nord"].open .sh {
+        background: linear-gradient(180deg, #27456f, #182c4a);
+        border-bottom-color: rgba(200, 164, 90, .5);
+      }
+      #screen-game #sheetSel[data-faction="ember"].open .sh {
+        background: linear-gradient(180deg, #6d3322, #47200f);
+        border-bottom-color: rgba(200, 164, 90, .5);
+      }
+      #screen-game #sheetSel .sh h2 { color: #f6e9c9; font-size: .8rem; }
+      #screen-game #sheetSel .shx {
+        width: 44px; height: 44px; color: #f3e6c9;
+        border-color: rgba(200, 164, 90, .55); background: rgba(255, 255, 255, .07);
+      }
+      #screen-game #sheetSel .shd { color: #e8d3a4; }
+      #screen-game #sheetSel .shbody { padding: 0 8px 6px; color: #f3e6c9; --ink-soft: #cbb894; }
+      #screen-game #sheetSel .shbody .panel {
+        background: #33261a; color: #f3e6c9;
+        box-shadow: inset 0 0 0 1px rgba(200, 164, 90, .30);
+        padding: 3px 7px 5px; margin: 4px 0 0; border-radius: 9px;
+      }
+      #screen-game #sheetSel .shbody p,
+      #screen-game #sheetSel .shbody .row .lbl,
+      #screen-game #sheetSel .shbody .row .aside {
+        color: #f3e6c9; font-size: .82rem; line-height: 1.25; margin: 1px 0;
+      }
+      /* The page's global <b> is dark ink, which disappears on the walnut panel. */
+      #screen-game #sheetSel .shbody b { color: #fff3d3; }
+      /* One info line: name, kind, ready, gold. */
+      #screen-game #sheetSel .summary {
+        display: flex; flex-wrap: nowrap; align-items: baseline; gap: 0 5px;
+        font-size: .82rem; line-height: 1.25; color: #d8c7a2; margin: 0;
+        white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+      }
+      #screen-game #sheetSel .summary .where {
+        font-family: "Marcellus", Georgia, serif; font-size: .95rem; color: #f6e9c9;
+      }
+      #screen-game #sheetSel .summary b { color: #fff3d3; font-weight: 700; }
+      #screen-game #sheetSel .summary .dot { color: rgba(200, 164, 90, .85); font-style: normal; }
+      #screen-game #sheetSel .actrow {
+        display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; margin-top: 4px;
+      }
+      #screen-game #sheetSel .actrow .btn {
+        flex: 0 1 auto; min-width: 0; min-height: 44px; padding: 0 8px; font-size: .8rem;
+        white-space: nowrap;
+      }
+      #screen-game #sheetSel .actrow .stepper button {
+        width: 44px; height: 44px; background: #241a11;
+        border-color: rgba(200, 164, 90, .5); color: #f3e6c9;
+      }
+      #screen-game #sheetSel .actrow .stepper .val { color: #f6e9c9; font-size: 1rem; }
+      #screen-game #sheetSel .btn.gold {
+        background: linear-gradient(180deg, #d8b264, #b8923f); color: #241a10;
+        border-color: #e2c27c; font-weight: 700;
+      }
+      #screen-game #sheetSel .btn.bronze {
+        background: linear-gradient(180deg, #4d3826, #3a2a1c); color: #f3e6c9;
+        border-color: rgba(200, 164, 90, .55);
+      }
+      #screen-game #sheetSel .note { font-size: .68rem; line-height: 1.2; color: #cbb894; margin: 2px 0 0; }
+      #screen-game #sheetSel .shbody .chips { display: flex; flex-wrap: nowrap; gap: 4px; flex: 1 1 auto; min-width: 0; }
+      #screen-game #sheetSel .shbody .chips .chip {
+        flex: 1 1 auto; min-width: 44px; min-height: 44px; overflow: hidden;
+        text-overflow: ellipsis; white-space: nowrap;
+        background: #3d2d1e; color: #e8d3a4; border-color: rgba(200, 164, 90, .45);
+      }
+      #screen-game #sheetSel .shbody .chips .chip.on {
+        background: linear-gradient(180deg, #d8b264, #b8923f); color: #241a10; border-color: #e2c27c;
+      }
+      #screen-game #sheetSel .buildat { display: flex; align-items: center; gap: 5px; margin-top: 4px; }
+      #screen-game #sheetSel .buildat .lbl { font-size: .74rem; color: #cbb894; font-weight: 600; }
+
       /* Research: the tech bar was a one-line strip; in the sheet it stacks. */
       #screen-game .sheet .techbar { display: block; padding: 0; background: none; border: 0; }
       #screen-game .sheet .techbar .tside {
@@ -4293,13 +4383,20 @@ var ZOOM = {
   moved: false, suppress: false, tapHandledAt: 0
 };
 var TAP_SLOP = 6; // px a finger may travel before it is a drag, not a tap
+/* 0383: the selection auto-pan. A separate, additive screen-space offset so the
+   gesture clamp (and its proof) keeps its exact existing semantics; AUTO-PAN only
+   ever moves the plate within the free band, and `dy` is what the shell writes. */
+var AUTOPAN = { dy: 0 };
 
 function zoomWrap() { return $("boardZoom"); }
 function zoomApply() {
   var w = zoomWrap();
   if (!w) return;
-  w.style.transform = (ZOOM.z === 1 && ZOOM.x === 0 && ZOOM.y === 0)
-    ? "" : "translate3d(" + ZOOM.x + "px," + ZOOM.y + "px,0) scale(" + ZOOM.z + ")";
+  /* 0383: the selection auto-pan is additive; translate3d then scale, so a dy in
+     screen pixels is a plain pan at every zoom level. */
+  var ty = ZOOM.y + AUTOPAN.dy;
+  w.style.transform = (ZOOM.z === 1 && ZOOM.x === 0 && ty === 0)
+    ? "" : "translate3d(" + ZOOM.x + "px," + ty + "px,0) scale(" + ZOOM.z + ")";
   // At 1x the page may still be scrolled by a one-finger vertical drag that starts
   // on the board; zoomed in, the board owns the gesture completely.
   w.style.touchAction = ZOOM.z > 1.001 ? "none" : "pan-y";
@@ -4356,7 +4453,7 @@ function zoomTo(z, cx, cy) {
   return ZOOM.z;
 }
 function zoomReset() {
-  ZOOM.z = 1; ZOOM.x = 0; ZOOM.y = 0;
+  ZOOM.z = 1; ZOOM.x = 0; ZOOM.y = 0; AUTOPAN.dy = 0;
   ZOOM.mode = null; ZOOM.pointers = {}; ZOOM.moved = false; ZOOM.suppress = false;
   zoomApply();
 }
@@ -6109,7 +6206,7 @@ if (typeof window !== "undefined") {
 function readyGeo() {
   var game = typeof $ === "function" && $("screen-game");
   var hidden = !!(game && game.classList && game.classList.contains("hidden"));
-  return (hidden ? "hidden" : "shown") + "|" + RCACHE.shapeKey + "|" + RVW.w + "|" + ZOOM.z + "|" + ZOOM.x + "|" + ZOOM.y;
+  return (hidden ? "hidden" : "shown") + "|" + RCACHE.shapeKey + "|" + RVW.w + "|" + ZOOM.z + "|" + ZOOM.x + "|" + ZOOM.y + "|" + AUTOPAN.dy;
 }
 /* Invalidate the measured geometry: the next renderReady re-measures the ready
    tiles' rects. Called on zoom, pan, resize and board rebuild. */
@@ -6197,39 +6294,52 @@ function renderSel() {
     return;
   }
   var t = S.tiles[ui.sel];
-  var terrainName = t.terrain === "capital" ? "Capital" : t.terrain === "town" ? "Town" :
-    t.terrain === "hills" ? "Hills — defender +1" : "Plains";
-  var tapHint = "";
-  var ownerTag = t.owner ? '<span class="tag ' + t.owner + '">' + SIDE_NAME[t.owner] + "</span>" : '<span class="tag">Unclaimed</span>';
-  var html = '<div class="selhead"><span class="where">' + label(ui.sel) + "</span>" + ownerTag + "</div>" +
-    "<p>" + terrainName + " · <b>" + t.armies + "</b> " + (t.armies === 1 ? "army" : "armies") + " here" +
-    (t.owner === side ? " · <b>" + movable(t) + "</b> ready to move" : "") +
-    (t.spent > 0 ? " · <span style=\"color:var(--ink-soft)\">" + t.spent + " spent</span>" : "") + "</p>" +
-    (t.treasure ? "<p><b>" + treasureDesc(t) + "</b></p>" : "");
-
+  /* 0383: the open sheet is tinted by the selected tile's faction, matching the
+     HUD cards -- the "which side is this" cue the paper tag used to carry. */
+  var sheet = $("sheetSel");
+  if (sheet) sheet.setAttribute("data-faction", t.owner || "none");
+  var kind = t.terrain === "capital" ? "Capital" : t.terrain === "town" ? "Town" :
+    t.terrain === "hills" ? "Hills (+1 def)" : "Plains";
+  /* 0383: one info line -- name, kind, owner/ready, gold. The old multi-paragraph
+     block was half the sheet's height and repeated what the header says. */
+  var facts = '<span class="where">' + label(ui.sel) + '</span>' +
+    '<i class="dot">·</i><span>' + kind + '</span>';
+  if (t.owner) facts += '<i class="dot">·</i><span>' + SIDE_NAME[t.owner] + '</span>';
+  if (t.owner === side) {
+    facts += '<i class="dot">·</i><span><b>' + movable(t) + '</b> ready</span>' +
+      '<i class="dot">·</i><span><b>' + S.gold[side] + '</b> gold</span>';
+  } else if (t.armies > 0) {
+    facts += '<i class="dot">·</i><span><b>' + t.armies + '</b> ' + (t.armies === 1 ? "army" : "armies") + '</span>';
+  }
+  if (t.spent > 0) facts += '<i class="dot">·</i><span>' + t.spent + ' spent</span>';
+  var html = '<div class="selhead"><span class="summary">' + facts + '</span></div>';
+  /* 0383: stepper and both build buttons share ONE row; the cost moved into the
+     info line so the buttons can stay short enough to fit a 360 px phone. */
+  var canBuild = isHumanTurn() && canBuildAt(t, side);
+  var acts = "";
   if (isHumanTurn() && t.owner === side && movable(t) > 0) {
     ui.moveCount = Math.max(1, Math.min(ui.moveCount, movable(t)));
-    /* 0380: stepper and its "of N ready" note share one compact row, so the build
-       buttons below it stay inside the dock instead of under a scroll edge. */
-    html += '<div class="row tight"><span class="lbl">Armies to send</span>' +
-      '<span class="stepper"><button type="button" id="mcMinus" aria-label="Fewer armies">−</button>' +
+    acts += '<span class="stepper"><button type="button" id="mcMinus" aria-label="Fewer armies">−</button>' +
       '<span class="val" id="mcVal">' + ui.moveCount + '</span>' +
-      '<button type="button" id="mcPlus" aria-label="More armies">+</button></span>' +
-      '<span class="aside">of ' + movable(t) + ' ready</span></div>';
-    tapHint = "Tap a tile to move or attack.";
+      '<button type="button" id="mcPlus" aria-label="More armies">+</button></span>';
   }
-  if (isHumanTurn() && canBuildAt(t, side)) {
-    html += '<div class="row tight"><button type="button" class="btn nordb" id="buildBtn" ' +
-      (S.gold[side] < ARMY_COST ? "disabled" : "") + ">Build 1 army — " + ARMY_COST + " gold</button>" +
-      '<button type="button" class="btn" id="buildMaxBtn" ' + (S.gold[side] < ARMY_COST ? "disabled" : "") + ">Build max (" + Math.floor(S.gold[side] / ARMY_COST) + ")</button></div>" +
-      '<p class="hint">New armies can\u2019t move until next turn \u2014 you have <b>' +
-      S.gold[side] + " gold</b>. " + tapHint + "</p>";
-    tapHint = "";
-  } else if (isHumanTurn() && t.owner === side && (t.terrain === "capital" || t.terrain === "town") && t.acquiredPly >= S.ply) {
+  if (canBuild) {
+    var afford = S.gold[side] >= ARMY_COST;
+    acts += '<button type="button" class="btn gold" id="buildBtn"' + (afford ? "" : " disabled") + '>Build 1</button>' +
+      '<button type="button" class="btn bronze" id="buildMaxBtn"' + (afford ? "" : " disabled") + '>Build max</button>';
+  }
+  if (acts) html += '<div class="row actrow">' + acts + '</div>';
+  /* 0383: the standing paragraph is gone. Only the one sentence that prevents a
+     real mistake survives, as a one-line note: built armies cannot move this turn.
+     The move prompt is the other one-liner (it tells the player the next gesture). */
+  if (canBuild) html += '<p class="note">Built armies can’t move until next turn.</p>';
+  else if (isHumanTurn() && t.owner === side && movable(t) > 0) html += '<p class="note">Tap a highlighted tile to move or attack.</p>';
+  if (t.treasure) html += '<p class="tre"><b>' + treasureDesc(t) + '</b></p>';
+  if (isHumanTurn() && t.owner === side && (t.terrain === "capital" || t.terrain === "town") && t.acquiredPly >= S.ply && !canBuild) {
     html += "<p>Just captured — this stronghold can build from next turn.</p>";
   }
-  if (tapHint) html += '<p class="hint">' + tapHint + "</p>";
-  html += strongholdChips(side);
+  /* 0383: the "Build at" row is a chooser; with one site it is dead weight. */
+  if (isHumanTurn() && buildSites(side).length > 1) html += strongholdChips(side);
   // 0372 Part C: only a changed panel is rebuilt; unchanged panels keep their DOM
   // and their already-bound listeners.
   if (!setCachedHtml(p, "sel", html)) return;
@@ -6255,7 +6365,7 @@ function strongholdChips(side) {
   if (!isHumanTurn()) return "";
   var sites = buildSites(side);
   if (!sites.length) return "";
-  var html = '<div class="row" style="margin-top:10px"><span style="font-size:.86rem;color:var(--ink-soft);font-weight:600">Build at:</span><span class="chips">';
+  var html = '<div class="buildat"><span class="lbl">Build at</span><span class="chips">';
   sites.forEach(function (id) {
     html += '<button type="button" class="chip' + (ui.sel === id ? " on" : "") + '" data-chip="' + id +
       '" title="' + label(id) + '" aria-label="Build at ' + label(id) + '">' + label(id) + "</button>";
@@ -9683,6 +9793,9 @@ bootScreens();
     refreshScrim();
     refreshSelHead();
     fitBoard();
+    /* 0383: opening the sheet over a selection narrows the visible band, so the
+       tile is re-checked against the new band. Closing never re-pans (no snap-back). */
+    if (name === "sel") requestAnimationFrame(autoPanToSel);
   }
 
   function closeSheet(name) {
@@ -9750,6 +9863,59 @@ bootScreens();
     if (!k) return open ? "Field orders \u2014 tap to close" : "Field orders \u2014 tap a stack";
     return "Orders \u2014 " + k + (open ? " \u00b7 tap to close" : " \u00b7 tap to open");
   }
+  /* --- 0383: auto-pan the board so the selected tile is visible above the sheet ---
+     The pan is an additive screen-space dy (see AUTOPAN / zoomApply) computed from
+     live rects: the visible band runs from the HUD's bottom to whichever is higher,
+     the open sheet's top edge or the bar's. If the tile is already fully inside the
+     band nothing moves (the player's own zoom/pan wins); otherwise the plate shifts
+     by the smallest amount that brings the tile in, and when the whole plate fits
+     the band it is centred on the tile. Clamped so the plate itself never leaves the
+     band's own bounds. Instant, not animated: a glide under a finger reads as lag. */
+  var AP = { key: null };
+  function bandTop() { return hudHeight() + 2; }
+  function bandBottom() {
+    var b = window.innerHeight;
+    if (selSheet && selSheet.classList.contains("open")) {
+      var sr = selSheet.getBoundingClientRect();
+      if (sr.top > 0) b = Math.min(b, sr.top);
+    }
+    if (bar) b = Math.min(b, bar.getBoundingClientRect().top);
+    return b - 2;
+  }
+  function autoPanToSel() {
+    if (!plate || !ui.sel) return;
+    if (ui.assault) return;                       /* the assault sheet owns the board */
+    if (ZOOM.mode === "drag" || ZOOM.mode === "pinch") return;
+    var node = document.querySelector('#board [data-tile="' + ui.sel + '"]');
+    if (!node) return;
+    var top = bandTop(), bottom = bandBottom();
+    if (bottom - top < 80) return;
+    var tr = node.getBoundingClientRect();
+    var pr = plate.getBoundingClientRect();
+    var baseTop = pr.top - AUTOPAN.dy;            /* plate position with no auto offset */
+    var plateH = pr.height;
+    /* Absolute dy limits that keep the plate inside the band while there is room. */
+    var lo = Math.min(top - baseTop, bottom - (baseTop + plateH));
+    var hi = Math.max(top - baseTop, bottom - (baseTop + plateH));
+    function clampDy(v) { return Math.round(Math.max(lo, Math.min(hi, v))); }
+    function insideAt(dy) {
+      var t0 = tr.top - AUTOPAN.dy + dy;
+      return t0 >= top - 0.5 && t0 + tr.height <= bottom + 0.5;
+    }
+    /* Centre the tile in the band when the clamp allows it; otherwise shift by the
+       smallest amount that brings it inside (a zoomed plate cannot be centred). */
+    var want = clampDy((top + bottom) / 2 - (tr.top - AUTOPAN.dy + tr.height / 2));
+    var dy = want;
+    if (!insideAt(dy)) {
+      var need = tr.bottom > bottom ? bottom - tr.bottom : top - tr.top;
+      var cand = clampDy(AUTOPAN.dy + need);
+      if (insideAt(cand)) dy = cand;
+    }
+    if (dy === AUTOPAN.dy) return;
+    AUTOPAN.dy = dy;
+    if (typeof zoomApply === "function") zoomApply();
+  }
+
   function syncSel() {
     var k = selKey();
     var title = $("sheetSelTitle");
@@ -9768,6 +9934,12 @@ bootScreens();
       if (openSet.sel) closeSheet("sel");
     }
     fitBoard();
+    /* 0383: a NEW selection re-pans the board; the same selection (a stepper tap
+       or a build) does not, so the board never moves under a repeating control. */
+    if (k !== AP.key) {
+      AP.key = k;
+      if (k) requestAnimationFrame(autoPanToSel);
+    }
   }
   if (selP) new MutationObserver(syncSel).observe(selP, { childList: true, subtree: true });
 

@@ -136,23 +136,28 @@ OLD_PICK = """() => {
   return {e7_old: oldAt(p[0], p[1]), point: p};
 }"""
 
+# 0381: the frame is now the whole board table (it runs to the screen's bottom
+# edge), so the plate (#boardZoom) is what "the board's own box" means. The
+# ratio is measured against the plate and a width-fill check is added, so the
+# assertion still fails if the board collapses to a sliver.
 GEOM = """() => {
-  var frame = document.querySelector('.board-frame');
+  var plate = document.getElementById('boardZoom');
   var tiles = [].slice.call(document.querySelectorAll('#board [data-tile]'));
-  var top = 1e9, bot = -1e9;
+  var top = 1e9, bot = -1e9, left = 1e9, right = -1e9;
   tiles.forEach(function(t){
     var r = t.getBoundingClientRect();
     [[r.left,r.top],[r.right,r.top],[r.left,r.bottom],[r.right,r.bottom]].forEach(function(p){
       if (p[1] < top) top = p[1];
       if (p[1] > bot) bot = p[1];
+      if (p[0] < left) left = p[0];
+      if (p[0] > right) right = p[0];
     });
   });
-  var f = frame.getBoundingClientRect(), cs = getComputedStyle(frame);
-  var iTop = f.top + parseFloat(cs.borderTopWidth) + parseFloat(cs.paddingTop);
-  var iBot = f.bottom - parseFloat(cs.borderBottomWidth) - parseFloat(cs.paddingBottom);
-  return {inner_h: iBot - iTop, grid_h: bot - top,
-          top_gap: top - iTop, bottom_gap: iBot - bot,
-          ratio: Math.round(((bot - top) / (iBot - iTop)) * 1000) / 1000,
+  var p = plate.getBoundingClientRect();
+  return {inner_h: p.height, inner_w: p.width, grid_h: bot - top, grid_w: right - left,
+          top_gap: top - p.top, bottom_gap: p.bottom - bot,
+          ratio: Math.round(((bot - top) / p.height) * 1000) / 1000,
+          width_ratio: Math.round(((right - left) / p.width) * 1000) / 1000,
           scrollWidth: document.documentElement.scrollWidth, innerWidth: window.innerWidth};
 }"""
 
@@ -205,9 +210,12 @@ with sync_playwright() as pw:
     pg.evaluate(SETUP, {"drama": True})
     pg.wait_for_timeout(200)
     g = pg.evaluate(GEOM)
-    check("B grid/frame height at 1x >= 0.40 of the inner height", g["ratio"] >= 0.40,
+    check("B grid height at 1x >= 0.40 of the plate's height", g["ratio"] >= 0.40,
           "ratio=%s grid=%dpx inner=%dpx gaps %d/%d" % (g["ratio"], g["grid_h"], g["inner_h"],
                                                         g["top_gap"], g["bottom_gap"]))
+    check("B the plate fills the frame's width at 1x (the board is not a sliver)",
+          g["width_ratio"] >= 0.90, "grid_w=%d plate_w=%d ratio=%s" % (
+              g["grid_w"], g["inner_w"], g["width_ratio"]))
     check("B no horizontal overflow at 390px", g["scrollWidth"] == g["innerWidth"],
           "%d/%d" % (g["scrollWidth"], g["innerWidth"]))
     pg.screenshot(path=os.path.join(SHOTS, "board-1x.png"))

@@ -212,12 +212,15 @@ def run():
           var above = {y: vr.top - 6, tile: tileAt(cx, vr.top - 6)};
           return {overflow: getComputedStyle(vp).overflow,
                   zoomed: frame.classList.contains('zoomed'),
-                  vpH: vr.height, boardH: br.height, z: ZOOM.z,
+                  vpH: vr.height, boardH: br.height,
+                  vpW: vr.width, boardW: br.width, z: ZOOM.z,
                   below: below, above: above};
         }""")
         check("B1 the viewport clips while zoomed and the scaled board really overflows it",
-              clip["overflow"] == "hidden" and clip["zoomed"] and clip["boardH"] > clip["vpH"] + 4,
-              "overflow %s, board %.0f vs viewport %.0f, z=%.1f" % (clip["overflow"], clip["boardH"], clip["vpH"], clip["z"]))
+              clip["overflow"] == "hidden" and clip["zoomed"]
+              and (clip["boardH"] > clip["vpH"] + 4 or clip["boardW"] > clip["vpW"] + 4),
+              "overflow %s, board %.0fx%.0f vs viewport %.0fx%.0f, z=%.1f" % (
+                  clip["overflow"], clip["boardW"], clip["boardH"], clip["vpW"], clip["vpH"], clip["z"]))
         check("B2 the zoomed board paints nothing just outside its clip box",
               not clip["below"]["tile"] and not clip["above"]["tile"], str(clip["below"]) + " " + str(clip["above"]))
         pg.screenshot(path=os.path.join(SHOTS, "B-zoom25-legend.png"))

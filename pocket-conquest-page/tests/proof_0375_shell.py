@@ -70,6 +70,7 @@ MEASURE = """() => {
     sheets[id] = s ? s.classList.contains('open') : null;
   });
   var br = bar.getBoundingClientRect(), hr = hud.getBoundingClientRect(), fr = frame.getBoundingClientRect();
+  var plate = document.getElementById('boardZoom'), pr = plate.getBoundingClientRect();
   var bg = band.getBoundingClientRect();
   var btns = [].slice.call(bar.querySelectorAll('button')).map(function (e) {
     var r = e.getBoundingClientRect();
@@ -83,7 +84,11 @@ MEASURE = """() => {
     hud: [Math.round(hr.top), Math.round(hr.bottom)], bar: [Math.round(br.top), Math.round(br.bottom)],
     band: [Math.round(bg.top), Math.round(bg.bottom)], frame: [Math.round(fr.left), Math.round(fr.top), Math.round(fr.width), Math.round(fr.height)],
     sheets: sheets, buttons: btns,
-    boardVisible: fr.height > 0 && fr.top >= hr.bottom - 1 && fr.bottom <= br.top + 1
+    /* 0381: the frame is the board table and runs to the screen's bottom edge; the
+       board itself is the plate, and THAT is what must stay between the HUD and
+       the bar. */
+    plate: [Math.round(pr.left), Math.round(pr.top), Math.round(pr.width), Math.round(pr.height)],
+    boardVisible: pr.height > 0 && pr.top >= hr.bottom - 1 && pr.bottom <= br.top + 1
   };
 }"""
 
@@ -163,11 +168,13 @@ def main():
               bool(end) and end[0]["right"] == max(b["right"] for b in vis), str(end and end[0]))
         check("2d End Turn is the largest button",
               bool(end) and end[0]["w"] > max(b["w"] for b in vis if b["id"] != "endTurnBtn"), str(end and end[0]))
-        check("2e HUD is above the board band and the bar is below it",
-              m["hud"][1] <= m["band"][0] + 1 and m["band"][1] <= m["bar"][0] + 1,
-              "hud=%s band=%s bar=%s" % (m["hud"], m["band"], m["bar"]))
-        check("3a the board frame sits between the HUD and the bar", m["boardVisible"],
-              "frame=%s hud=%s bar=%s" % (m["frame"], m["hud"], m["bar"]))
+        # 0381: the band now runs to the screen's bottom edge and the bar floats
+        # over it; the HUD still sits above the band.
+        check("2e HUD is above the board band and the band reaches the screen's bottom edge",
+              m["hud"][1] <= m["band"][0] + 1 and abs(m["band"][1] - m["clientH"]) <= 1,
+              "hud=%s band=%s clientH=%s" % (m["hud"], m["band"], m["clientH"]))
+        check("3a the board plate sits between the HUD and the bar", m["boardVisible"],
+              "plate=%s hud=%s bar=%s" % (m["plate"], m["hud"], m["bar"]))
 
         # ---- 1: no page scroll, in every sheet state, at three phone widths
         def noscroll(tag, w, h):
@@ -323,8 +330,10 @@ def main():
         }""")
         check("3h the zoomed board is clipped inside its frame (inside the band)",
               z["vp"][0] >= z["band"][0] - 1 and z["vp"][1] <= z["band"][1] + 1, str(z))
-        check("3i the zoomed board stays clear of the HUD and the bar",
-              z["vp"][0] >= z["hudBottom"] - 1 and z["vp"][1] <= z["barTop"] + 1, str(z))
+        # 0381: zoomed, the board is clipped at the frame's bottom edge and may run
+        # behind the translucent bar; it must still stay clear of the HUD.
+        check("3i the zoomed board stays clear of the HUD and is clipped at the frame's bottom edge",
+              z["vp"][0] >= z["hudBottom"] - 1 and z["vp"][1] <= z["frame"][1] + 1, str(z))
         pg.screenshot(path=os.path.join(SHOTS, "0375-board-2_5x-390.png"))
 
         # ---- dynamically created controls live in the right sheet

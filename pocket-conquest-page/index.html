@@ -2166,6 +2166,16 @@
       #screen-game .sheet .shbody .btn { min-height: 44px; padding: 0 10px; font-size: .9rem; }
       #screen-game .sheet .shbody .stepper button { width: 44px; height: 44px; }
       #screen-game .sheet .shbody .chip { min-height: 44px; padding: 0 12px; }
+      /* 0380: an 8x8 board can carry six strongholds (five towns + the capital). Six
+         full chips wrap to three lines at 360 px and push the dock over its cap, so the
+         chip row stays on one line: each chip keeps a 44 px target and truncates its
+         name with an ellipsis (the full label stays in the button's title/aria-label)
+         instead of hiding whole chips below a scroll edge. */
+      #screen-game .sheet.dock .shbody .chips { display: flex; flex-wrap: nowrap; gap: 4px; flex: 1 1 auto; min-width: 0; }
+      #screen-game .sheet.dock .shbody .chips .chip {
+        flex: 1 1 auto; min-width: 44px; overflow: hidden;
+        text-overflow: ellipsis; white-space: nowrap;
+      }
       #screen-game .sheet .shbody .selhead .where { font-size: 1rem; }
       /* 0380: short viewports (a 640 px-tall phone) put the dock and the board in
          direct competition. The dock is content-sized, so the last few pixels come
@@ -6164,7 +6174,8 @@ function strongholdChips(side) {
   if (!sites.length) return "";
   var html = '<div class="row" style="margin-top:10px"><span style="font-size:.86rem;color:var(--ink-soft);font-weight:600">Build at:</span><span class="chips">';
   sites.forEach(function (id) {
-    html += '<button type="button" class="chip' + (ui.sel === id ? " on" : "") + '" data-chip="' + id + '">' + label(id) + "</button>";
+    html += '<button type="button" class="chip' + (ui.sel === id ? " on" : "") + '" data-chip="' + id +
+      '" title="' + label(id) + '" aria-label="Build at ' + label(id) + '">' + label(id) + "</button>";
   });
   return html + "</span></div>";
 }
@@ -9635,11 +9646,11 @@ bootScreens();
      the body was visibly open and scrolling, which is the confusion Stephen hit. */
   function refreshSelHead() {
     var t = $("sheetSelTitle");
-    if (t && selKey()) t.textContent = selHeadLabel(selKey());
+    if (t) t.textContent = selHeadLabel(selKey());
   }
   function selHeadLabel(k) {
     var open = selSheet && selSheet.classList.contains("open");
-    if (!k) return "Field orders \u2014 tap a stack";
+    if (!k) return open ? "Field orders \u2014 tap to close" : "Field orders \u2014 tap a stack";
     return "Orders \u2014 " + k + (open ? " \u00b7 tap to close" : " \u00b7 tap to open");
   }
   function syncSel() {

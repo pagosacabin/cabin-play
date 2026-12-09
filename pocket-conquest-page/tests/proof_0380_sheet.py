@@ -50,7 +50,7 @@ def check(name, cond, detail=""):
 
 # state builder: one of idle / plains / town / capital / treasure / enemy / captured
 SETUP = """(o) => {
-  localStorage.setItem('pc-boardsize', '7x7');
+  localStorage.setItem('pc-boardsize', o.board || '7x7');
   localStorage.removeItem('pc-save');
   setDrama(false);
   S = newState(); S.winner = null; S.turn = 'nord'; S.ply = 8;
@@ -65,6 +65,26 @@ SETUP = """(o) => {
   });
   var ids = Object.keys(S.tiles).sort();
   var spots = ids.filter(function (id) { return !S.tiles[id].capitalSide; });
+  if (o.crowded) {
+    // 8x8 with five owned towns + the capital: six stronghold chips, the most the
+    // board supports (Nova 0380 finding 1 -- the 7x7 states never reached six).
+    for (var i = 0; i < 5; i++) {
+      var st = S.tiles[spots[i]];
+      st.terrain = 'town'; st.owner = 'nord'; st.name = ['Southmere', 'Frosthold', 'Ashby', 'Nordkeep', 'Ravenmoor'][i];
+      st.militia = 2; st.armies = 2; st.acquiredPly = -1;
+    }
+    var cr = ids.filter(function (id) { return S.tiles[id].capitalSide === 'nord'; })[0];
+    S.tiles[cr].terrain = 'town'; S.tiles[cr].capitalSide = null; S.tiles[cr].owner = 'nord';
+    S.tiles[cr].name = 'Capital'; S.tiles[cr].armies = 4; S.tiles[cr].militia = 2; S.tiles[cr].acquiredPly = -1;
+    S.tiles[spots[0]].treasure = { kind: 'armies' };
+    ui.started = true; ui.mode = 'friend'; ui.localSide = 'nord';
+    ui.sel = spots[0]; ui.moveCount = 1; ui.assault = null; ui.busy = false;
+    showScreen('game'); zoomReset(); render();
+    var dk = document.getElementById('sheetSel');
+    if (!dk.classList.contains('open')) dk.querySelector('.sh').click();
+    return { id: spots[0], state: 'crowded', open: dk.classList.contains('open'),
+             chips: document.querySelectorAll('#selPanel .chip').length };
+  }
   // two buildable strongholds so strongholdChips() renders a row
   S.tiles[spots[0]].terrain = 'town'; S.tiles[spots[0]].owner = 'nord';
   S.tiles[spots[0]].militia = 2; S.tiles[spots[0]].armies = 2; S.tiles[spots[0]].name = 'A';
@@ -141,6 +161,7 @@ MEASURE = """(o) => {
     build: [box(document.getElementById('buildBtn')), box(document.getElementById('buildMaxBtn'))],
     chips: Array.prototype.map.call(panel.querySelectorAll('.chip'), box),
     frame: box(frame),
+    tile: box(document.querySelector('#board .tile')),
     has: {
       stepper: !!document.getElementById('mcMinus'),
       build: !!document.getElementById('buildBtn'),
@@ -281,14 +302,17 @@ with sync_playwright() as pw:
             check("%s: page does not scroll" % tag,
                   m["pageScrollH"] <= m["innerH"] and m["pageScrollW"] <= m["innerW"],
                   "%dx%d vs %dx%d" % (m["pageScrollW"], m["pageScrollH"], m["innerW"], m["innerH"]))
-            # The declared trade-off at 360x640: with every control on screen the dock
-            # needs ~277 px, so the board band is ~127 px while it is open; the header
-            # tap collapses the dock to its 44 px header and the band returns (~350).
-            # 412x915 has the room to keep a full-size board with the dock open.
+            # The declared trade-off at 360x640 (Nova 0380 nit 3): with every control on
+            # screen the dock needs ~318 px, so the board FRAME is ~127 px while the dock
+            # is open -- that is not a claim that the board is fully usable, only that the
+            # frame still exists and a tile is still painted. The collapse check below is
+            # what proves the board comes back.
             min_band = 110 if vw == 360 else 200
-            check("%s: board keeps a usable band" % tag, m["frame"] and m["frame"]["h"] >= min_band,
-                  "frame h=%.0f (bar %d) dock h=%.0f" % (m["frame"]["h"] if m["frame"] else -1,
-                                                         min_band, m["dock"]["h"]))
+            check("%s: board frame survives the open dock (declared trade-off)" % tag,
+                  m["frame"] and m["frame"]["h"] >= min_band,
+                  "frame h=%.0f (declared min %d) tile h=%s dock h=%.0f" % (
+                      m["frame"]["h"] if m["frame"] else -1, min_band,
+                      "%.0f" % m["tile"]["h"] if m["tile"] else "none", m["dock"]["h"]))
             # 4. header truth
             if st == "idle":
                 check("%s: idle header names the dock, not a state" % tag,
@@ -353,6 +377,18 @@ with sync_playwright() as pw:
               m["frame"] and m["frame"]["h"] >= (300 if vw == 360 else 450),
               "frame h=%.0f" % (m["frame"]["h"] if m["frame"] else -1))
 
+        # 4c. the IDLE dock opened by its own header must also say "tap to close"
+        # (Nova 0380 nit 2: the no-selection path never updated the label).
+        pg.evaluate(SETUP, {"state": "idle"})
+        pg.evaluate("() => { var d = document.getElementById('sheetSel'); if (!d.classList.contains('open')) d.querySelector('.sh').click(); }")
+        mi = pg.evaluate(MEASURE, {})
+        check("%s: an opened idle dock says tap to close" % vname,
+              mi["open"] and "tap to close" in mi["title"] and "tap a stack" not in mi["title"],
+              "open=%s title=%r" % (mi["open"], mi["title"]))
+        check("%s: an opened idle dock fits its hint and chips without scrolling" % vname,
+              mi["shScroll"] <= mi["shClient"],
+              "scrollHeight=%d clientHeight=%d" % (mi["shScroll"], mi["shClient"]))
+
         # 3b. the shared .panel restyle also lands on Menu and Research, so re-prove
         # those two sheets legible (task 0380 criterion 3).
         for sname, sid, btn in (("menu", "sheetMenu", "barMenuBtn"),
@@ -392,6 +428,41 @@ with sync_playwright() as pw:
             check("%s: %s sheet does not make the page scroll" % (vname, sname),
                   sm["pageScrollW"] <= sm["innerW"] and sm["pageScrollH"] <= sm["innerH"],
                   "%dx%d vs %dx%d" % (sm["pageScrollW"], sm["pageScrollH"], sm["innerW"], sm["innerH"]))
+
+        # 7b. crowded 8x8: five towns + the capital -> six chips (Nova 0380 finding 1).
+        # The 7x7 states never carry more than three chips, so this is the case that
+        # exposed the overflow; it is measured with the same no-scroll rule.
+        stc = pg.evaluate(SETUP, {"state": "crowded", "board": "8x8", "crowded": True})
+        mc = pg.evaluate(MEASURE, {})
+        tagc = "%s crowded-8x8" % vname
+        check("%s: six stronghold chips are rendered" % tagc, stc["chips"] == 6,
+              "chips=%s" % stc.get("chips"))
+        check("%s: dock body has no scrollable overflow" % tagc,
+              mc["shScroll"] <= mc["shClient"],
+              "scrollHeight=%d clientHeight=%d" % (mc["shScroll"], mc["shClient"]))
+        check("%s: page does not scroll" % tagc,
+              mc["pageScrollH"] <= mc["innerH"] and mc["pageScrollW"] <= mc["innerW"],
+              "%dx%d vs %dx%d" % (mc["pageScrollW"], mc["pageScrollH"], mc["innerW"], mc["innerH"]))
+        check("%s: all six chips sit on one row" % tagc,
+              len(set(round(b["t"]) for b in mc["chips"] if b)) == 1,
+              "rows=%s tops=%s" % (len(set(round(b["t"]) for b in mc["chips"] if b)),
+                                   [round(b["t"]) for b in mc["chips"] if b]))
+        check("%s: open header says tap to close" % tagc,
+              "tap to close" in mc["title"] and "tap to open" not in mc["title"], mc["title"])
+        smallc = ["%s %.0fx%.0f" % (n, b["w"], b["h"]) for n, b in
+                  ([("header", mc["header"]), ("close", mc["close"])] +
+                   [("chip", b) for b in mc["chips"]])
+                  if b and b["w"] > 0 and (b["w"] < 44 or b["h"] < 44)]
+        check("%s: header, close and every truncated chip keep a 44x44 target" % tagc,
+              not smallc, "; ".join(smallc))
+        if mc["chips"]:
+            chip_el = mc["els"].get("chip")
+            if chip_el:
+                fg = parse_rgba(chip_el["color"])
+                bg = eff_bg(chip_el["bg"])
+                rc = ratio(over(fg, bg) if fg[3] < 1 else fg, bg)
+                check("%s: chip text is >=4.5:1" % tagc, rc >= 4.5, "%.2f:1" % rc)
+        pg.screenshot(path=os.path.join(SHOTS, "0380-crowded-%s.png" % vname))
 
         # 3. contrast, on the worst state
         for key, r, weight, text in ratios:

@@ -49,6 +49,7 @@ PC_SHOTS_DIR="$OUT/shots" /usr/bin/python3 tests/proof_0369_board.py "$NEW_PAGE"
 PC_SHOTS_DIR="$OUT/shots" /usr/bin/python3 tests/proof_0372_page.py "$NEW_PAGE" > "$OUT/suite-0372.log" 2>&1; echo "page0372 rc=$?"
 /usr/bin/python3 tests/proof_0373_picks.py "$NEW_PAGE" --base "$BASE_PAGE" --shots "$OUT/shots" > "$OUT/suite-0373.log" 2>&1; echo "picks0373 rc=$?"
 PC_SHOTS_DIR="$OUT/shots" /usr/bin/python3 tests/proof_0374_badges.py "$NEW_PAGE" > "$OUT/suite-0374.log" 2>&1; echo "badges0374 rc=$?"
+PC_SHOTS_DIR="$OUT/shots" /usr/bin/python3 tests/proof_0374_pieces.py "$NEW_PAGE" > "$OUT/suite-0374-pieces.log" 2>&1; echo "pieces0374 rc=$?"
 /usr/bin/python3 tests/perf_0372_frames.py "$BASE_PAGE" --label base-0373 > "$OUT/perf-base.log" 2>&1; echo "perf-base rc=$?"
 /usr/bin/python3 tests/perf_0372_frames.py "$NEW_PAGE" --label new-0374 > "$OUT/perf-new.log" 2>&1; echo "perf-new rc=$?"
 

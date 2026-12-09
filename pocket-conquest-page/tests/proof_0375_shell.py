@@ -168,10 +168,12 @@ def main():
               bool(end) and end[0]["right"] == max(b["right"] for b in vis), str(end and end[0]))
         check("2d End Turn is the largest button",
               bool(end) and end[0]["w"] > max(b["w"] for b in vis if b["id"] != "endTurnBtn"), str(end and end[0]))
-        # 0381: the band now runs to the screen's bottom edge and the bar floats
-        # over it; the HUD still sits above the band.
-        check("2e HUD is above the board band and the band reaches the screen's bottom edge",
-              m["hud"][1] <= m["band"][0] + 1 and abs(m["band"][1] - m["clientH"]) <= 1,
+        # 0382: the band is a full-viewport layer behind the HUD and the bar; the
+        # HUD floats above it (its bottom is inside the band's box).
+        check("2e the HUD floats above a full-viewport band that reaches the screen's bottom edge",
+              m["hud"][0] == 0 and m["band"][0] == 0
+              and abs(m["band"][0] + m["band"][1] - m["clientH"]) <= 1
+              and m["hud"][0] + m["hud"][1] < m["clientH"],
               "hud=%s band=%s clientH=%s" % (m["hud"], m["band"], m["clientH"]))
         check("3a the board plate sits between the HUD and the bar", m["boardVisible"],
               "plate=%s hud=%s bar=%s" % (m["plate"], m["hud"], m["bar"]))

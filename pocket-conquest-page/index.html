@@ -1970,11 +1970,14 @@
       body.shell-game { overflow: hidden; height: 100%; overscroll-behavior: none; }
       body.shell-game .wrap { padding: 0; max-width: none; }
 
+      /* 0382: the shell is a plain block. The board band is an absolutely
+         positioned layer covering the WHOLE viewport, so no in-flow sibling --
+         the HUD, the banner or the action bar -- can reserve height from it. The
+         HUD and the banner ride above it as their own layers. */
       #screen-game.game-shell {
         position: fixed; inset: 0; z-index: 20;
-        height: 100dvh; max-height: 100dvh;
         margin: 0; padding: 0;
-        display: flex; flex-direction: column;
+        display: block;
         overflow: hidden;
         background:
           radial-gradient(ellipse at 50% 0%, rgba(255, 226, 174, .10), transparent 62%),
@@ -1984,6 +1987,7 @@
 
       /* ---- Top HUD: the scoreboard, with the title line folded small ---- */
       #screen-game .ghud {
+        position: relative; z-index: 3;
         flex: 0 0 auto; padding: 4px 8px 3px;
         background: linear-gradient(rgba(12, 9, 6, .55), rgba(12, 9, 6, .25));
         border-bottom: 1px solid rgba(200, 164, 90, .28);
@@ -2029,36 +2033,40 @@
       #screen-game .score .turnbox .twho { font-size: .6rem; }
 
       /* Banner: in the HUD band, never below the fold. */
-      #screen-game #banner { flex: 0 0 auto; padding: 0 8px; }
+      #screen-game #banner { position: relative; z-index: 3; flex: 0 0 auto; padding: 0 8px; }
       #screen-game #banner:empty { display: none; }
       #screen-game #banner .banner { margin: 2px 0; font-size: .74rem; }
 
-      /* ---- Board band: runs to the bottom edge; the bar floats over it ----
-         0381: the band is the last thing in the shell's flow, so it reaches the
-         screen's bottom edge and the board's table shows behind the translucent
-         bar. The felt matches .board-frame's, so the table reads as one surface.
-         fitBoard() reserves the bar (and the dock's own strip) as the viewport's
-         bottom padding: every tile stays clear of the bar at 1x, while a zoomed
-         plate overflows its layout box and can be panned down behind the bar. */
+      /* ---- Board band: the whole screen, behind everything ---- 
+         0382: the band is a full-viewport layer (inset 0), not a flex child, so
+         its height can never be reduced by the HUD, the banner or the bar. The
+         frame inside it also fills the viewport: its felt, ornament and gilt edge
+         run to all four screen edges, and the tiles are kept clear of the HUD and
+         the bar by the viewport's padding (set in fitBoard), never by shrinking
+         the frame. */
       #screen-game .gband {
-        flex: 1 1 auto; min-height: 0; position: relative;
+        position: absolute; inset: 0; z-index: 1;
         display: flex; align-items: center; justify-content: center;
-        overflow: hidden; padding: 4px 6px;
+        overflow: hidden; padding: 0;
         background:
           radial-gradient(ellipse at 50% 0%, rgba(255, 226, 174, .10), transparent 62%),
           repeating-linear-gradient(93deg, rgba(0, 0, 0, .13) 0 2px, transparent 2px 15px),
           repeating-linear-gradient(87deg, rgba(255, 240, 200, .04) 0 1px, transparent 1px 11px),
           linear-gradient(150deg, #3b3226, var(--frame-dark, #241d15) 46%, #2e271e);
       }
-      /* The frame IS the table now: it fills the band's height, the plate is
-         centred in the space the bar and the dock leave free, and the felt,
-         ornament and gilt border run to the bottom edge behind the bar. */
+      /* The frame IS the table: full viewport height, width fitted, no radius at
+         the screen's edges so the table reads as the surface, not a card. */
       #screen-game .gband .board-frame {
         margin: 0 auto; padding: 9px; height: 100%;
+        border-radius: 0; box-shadow: none;
         display: flex; flex-direction: column; align-items: stretch;
       }
+      /* The clip box spans the frame's whole content box; fitBoard() sets its
+         padding-bottom to the bar's height and the frame's padding-top to the
+         HUD's, so the plate is laid out in the free band between them. */
       #screen-game .gband .board-viewport {
         flex: 1 1 auto; min-height: 0; width: 100%;
+        box-sizing: border-box;
         display: flex; align-items: center; justify-content: center;
       }
       /* A flex item would otherwise shrink to its content width, and the grid's
@@ -2078,20 +2086,21 @@
          data, the screen keeps its height. */
       #screen-game .gband .legend { display: none; }
 
-      /* ---- Action bar: four circular thumb buttons, floating over the board ----
-         0381: an overlay, not a flex sibling. Frosted, so the board's shapes and
-         motion stay perceptible beneath it; the buttons themselves stay opaque so
-         a label never loses its contrast. The nav takes no pointer events -- a tap
-         between the buttons belongs to the tile under it -- its buttons do. */
+      /* ---- Action bar: four circular thumb buttons, floating on the board ----
+         0382: zero-opacity by Stephen's direction. No gradient, no blur, no
+         border, no shadow: the buttons sit directly on the board, Polytopia
+         style, and the board keeps its full height behind them. The nav takes no
+         pointer events -- a tap between the buttons belongs to the tile under it
+         -- its buttons do. */
       #screen-game .gbar {
         position: absolute; left: 0; right: 0; bottom: 0;
         display: flex; align-items: center; justify-content: space-around;
         gap: 6px; padding: 5px 10px calc(5px + env(safe-area-inset-bottom, 0px));
-        background: linear-gradient(rgba(20, 15, 10, .52), rgba(12, 9, 6, .62));
-        -webkit-backdrop-filter: blur(9px) saturate(1.05);
-        backdrop-filter: blur(9px) saturate(1.05);
-        border-top: 1px solid rgba(200, 164, 90, .38);
-        box-shadow: 0 -6px 16px rgba(0, 0, 0, .38);
+        background: none;
+        -webkit-backdrop-filter: none;
+        backdrop-filter: none;
+        border-top: 0;
+        box-shadow: none;
         z-index: 7;
         pointer-events: none;
       }
@@ -2169,6 +2178,30 @@
         border-radius: 12px 12px 0 0;
         box-shadow: 0 -4px 12px rgba(0, 0, 0, .28);
       }
+      #screen-game .sheet.dock.open {
+        border-radius: 12px 12px 0 0;
+      }
+      /* 0382: the collapsed dock is no longer a strip over the board. With
+         nothing selected it is hidden outright (the board is the interface; a
+         tap on a stack brings the dock back). With a selection it collapses to a
+         small translucent pill above the bar -- legible, but not a panel. The
+         OPEN dock keeps its 0380 panel: solid cream, one sheet at a time. */
+      #screen-game .sheet.dock:not(.open) {
+        background: none; border-top: 0; box-shadow: none;
+        left: 8px; right: auto; width: max-content; max-width: calc(100% - 16px);
+      }
+      #screen-game .sheet.dock:not(.open).idle { display: none; }
+      #screen-game .sheet.dock:not(.open) .sh {
+        min-height: 40px; padding: 3px 12px;
+        border: 1px solid rgba(200, 164, 90, .45);
+        border-radius: 20px;
+        background: rgba(14, 10, 7, .62);
+        color: #f4e3c0;
+        -webkit-backdrop-filter: blur(3px);
+        backdrop-filter: blur(3px);
+      }
+      #screen-game .sheet.dock:not(.open) .sh h2 { font-size: .78rem; }
+      #screen-game .sheet.dock:not(.open) .shd { color: #f0dca8; }
       #screen-game .sheet .sh {
         flex: 0 0 auto; display: flex; align-items: center; gap: 8px;
         padding: 6px 10px; border-bottom: 1px solid rgba(150, 120, 70, .28);
@@ -9613,6 +9646,17 @@ bootScreens();
     return h;
   }
 
+  /* 0382: the HUD and the bar float over a full-viewport board, so the band
+     reports the same height as the screen whatever is open. fitBoard() reserves
+     them as padding inside the frame instead, which keeps the felt and the gilt
+     edge running to every screen edge. */
+  function hudHeight() {
+    var hud = game.querySelector(".ghud");
+    if (!hud) return 0;
+    var r = hud.getBoundingClientRect();
+    return Math.max(0, Math.round(r.bottom));
+  }
+
   /* The scrim is for the two information sheets only. The selection dock and the
      attack sheet must leave the board tappable: choosing a destination tile or a
      support is part of the same gesture that opened them. */
@@ -9709,6 +9753,9 @@ bootScreens();
   function syncSel() {
     var k = selKey();
     var title = $("sheetSelTitle");
+    /* 0382: with nothing selected the collapsed dock is hidden outright, so the
+       board is not carrying a dead strip; a selection brings the pill back. */
+    if (selSheet) selSheet.classList.toggle("idle", !k);
     if (k) {
       if (title) title.textContent = selHeadLabel(k);
       /* A tile that can BUILD opens the dock by itself: the build controls are the
@@ -9734,7 +9781,7 @@ bootScreens();
   }
   if (atkP) new MutationObserver(syncAttack).observe(atkP, { attributes: true, attributeFilter: ["class"] });
 
-  /* --- fit the board to whatever the bands leave, then re-measure --- */
+  /* --- fit the board to the free band between HUD and bar, then re-measure --- */
   var fitting = false;
   function fitBoard() {
     if (!frame || fitting) return;
@@ -9742,15 +9789,18 @@ bootScreens();
     fitting = true;
     try {
       barHeight();
-      /* 0381: the frame fills the band's height and the plate is centred in the
-         viewport's content box, with the bar reserved as the viewport's bottom
-         padding. So the plate's layout box ends above the bar at 1x, while a
-         zoomed plate overflows that box, is clipped at the screen's bottom edge,
-         and can be panned down behind the bar. */
-      var vh = viewport ? viewport.clientHeight : (band.clientHeight - 8);
+      /* 0382: the frame fills the viewport, so the HUD and the bar are reserved
+         as padding INSIDE it: the frame's top padding keeps the column headers
+         and the plate below the HUD, the viewport's bottom padding keeps them
+         above the bar. Nothing shrinks the frame itself. */
       var bh = bar ? bar.offsetHeight : 0;
-      var aw = band.clientWidth - 12;
-      var ah = vh - bh - 10;
+      var hh = hudHeight();
+      var gap = 6;
+      frame.style.paddingTop = (hh + gap) + "px";
+      frame.style.paddingBottom = gap + "px";
+      var vh = viewport ? viewport.clientHeight : (band.clientHeight - hh - bh - 2 * gap);
+      var aw = band.clientWidth - 18;
+      var ah = vh - bh - 2 * gap;
       if (aw < 120 || ah < 90) return;
       var w = aw, guard = 0;
       frame.style.width = w + "px";
@@ -9760,13 +9810,10 @@ bootScreens();
         w = Math.max(180, Math.floor(w * (ah / h)) - 1);
         frame.style.width = w + "px";
       }
-      /* The dock floats over the board too. Give it the slack above the plate
-         when there is any, then let it overlap: a board that shrank away from
-         every open dock would jump under the finger that opened it. */
-      var dh = dock ? dock.offsetHeight : 0;
-      var natural = plate ? plate.offsetHeight : 0;
-      var insetDock = Math.max(0, Math.min(dh, ah - natural));
-      if (viewport) viewport.style.paddingBottom = (bh + 6 + insetDock) + "px";
+      /* The bar is the only bottom reservation now: the collapsed dock is a
+         floating pill (or hidden), the open dock is a translucent-bottom sheet
+         that deliberately overlaps the board rather than shrinking it. */
+      if (viewport) viewport.style.paddingBottom = (bh + gap) + "px";
       /* The ready-marker layer keys its cached geometry on the window width, not
          on the frame's, so a fitted frame must invalidate it explicitly. */
       if (typeof readyDirty === "function") readyDirty();

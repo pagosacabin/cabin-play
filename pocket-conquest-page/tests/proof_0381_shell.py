@@ -244,10 +244,11 @@ with sync_playwright() as pw:
               "pos=%s bottom=%s bar=%s vh=%s" % (bs["position"], bs["bottom"], m["bar"], m["vh"]))
         check("%s: the bar is above the board (z-index over the band)" % tag,
               int(bs["z"]) >= 6, "z=%s" % bs["z"])
-        check("%s: the bar background is semi-transparent" % tag,
-              bool(bs["alphas"]) and all(a < 0.8 for a in bs["alphas"]),
+        # 0382 supersedes 0381's translucent bar: it is zero-opacity now.
+        check("%s: the bar background is fully transparent (0382)" % tag,
+              not bs["alphas"] and bs["bg"].split("|")[0] in ("none", "transparent"),
               "alphas=%s %s" % (bs["alphas"], bs["bg"][:100]))
-        check("%s: the bar carries a backdrop blur" % tag, bs["bd"] not in (None, "", "none"), bs["bd"])
+        check("%s: the bar carries no backdrop blur (0382)" % tag, bs["bd"] in (None, "", "none"), bs["bd"])
         check("%s: the bar nav takes no pointer events, its buttons do" % tag,
               bs["pe"] == "none" and all(b["pe"] == "auto" for b in m["buttons"]),
               "nav=%s buttons=%s" % (bs["pe"], [b["pe"] for b in m["buttons"]]))
@@ -445,11 +446,14 @@ with sync_playwright() as pw:
           var bar = document.getElementById('gameBar').getBoundingClientRect();
           var btns = [].slice.call(document.querySelectorAll('#gameBar button')).map(function (b) { return b.getBoundingClientRect(); });
           var tiles = [].slice.call(document.querySelectorAll('#board [data-tile]'));
+          var vp = document.getElementById('boardViewport').getBoundingClientRect();
           var W = window.innerWidth, H = window.innerHeight;
           for (var i = 0; i < tiles.length; i++) {
             var b = tiles[i].getBoundingClientRect();
-            var y0 = Math.max(bar.top + 5, b.top + 3), y1 = Math.min(H - 6, b.bottom - 3);
-            var x0 = Math.max(3, b.left + 3), x1 = Math.min(W - 3, b.right - 3);
+            /* 0382: a zoomed tile's rect can extend past the clip box, where it is
+               not visible and not tappable; the probe must stay inside both. */
+            var y0 = Math.max(bar.top + 5, vp.top + 3, b.top + 3), y1 = Math.min(H - 6, vp.bottom - 4, b.bottom - 3);
+            var x0 = Math.max(vp.left + 2, b.left + 3), x1 = Math.min(W - 3, vp.right - 3, b.right - 3);
             if (y1 <= y0 || x1 <= x0) continue;
             for (var fy = 0.15; fy <= 0.9; fy += 0.15) {
               for (var fx = 0.2; fx <= 0.85; fx += 0.15) {

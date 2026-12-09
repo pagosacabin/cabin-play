@@ -416,8 +416,12 @@ with sync_playwright() as pw:
                   "open=%s panel=%s samples=%d" % (sm["open"], sm["panelBox"], len(sm["samples"])))
             if sm["hasPanel"]:
                 pbg = parse_rgba(sm["panelBg"] or "")
-                check("%s: %s panel is opaque, not a wash over the gradient" % (vname, sname),
-                      bool(pbg) and pbg[3] >= 1.0, str(sm["panelBg"]))
+                # 0384: the card is deliberately translucent now (frosted glass over
+                # the board). The bar moves from "opaque" to "the declared wash": the
+                # worst-case contrast is measured in proof_0384_frosted.py against
+                # the BRIGHTEST board tile behind the panel, not against the page.
+                check("%s: %s panel is the declared frosted walnut card" % (vname, sname),
+                      bool(pbg) and 0.4 <= pbg[3] <= 0.85, str(sm["panelBg"]))
             else:
                 # Research renders a .techbar, not a .panel: the shared .panel restyle
                 # cannot reach it. Its tech buttons measured 36 px tall before 0380 and

@@ -2278,52 +2278,97 @@
         #screen-game .sheet .shbody .stepper button { width: 44px; height: 44px; }
       }
 
-      /* ---- 0383: the orders sheet is a compact, dark walnut panel ----
-         Stephen's playtest: the open sheet read as a white settings page pasted
-         over the game, and in its fullest state it covered half the phone. The
-         panel now speaks the frame's walnut/gold palette and is content-sized --
-         the 54% cap is gone because the body below is short enough not to need
-         it (measured: 200 px at the fullest state on a 360x640 phone). */
-      #screen-game #sheetSel.open {
-        max-height: none;
-        background: linear-gradient(180deg, #3a2b1c, #261b11);
+      /* ---- 0384: every sheet is the same frosted-glass walnut panel ----
+         0383 dressed only the orders sheet in dark walnut; Stephen's Dec 9
+         playtest found the Attack sheet still rendering the old cream card, and
+         asked for panels that show the board through them while the words stay
+         readable. So the treatment is one shared rule for all four sheets: a 70%
+         dark-walnut wash plus a 12 px backdrop blur. The blur is what keeps text
+         crisp when the panel floats over a bright (snow/sand) tile -- plain
+         translucency would let a white tile through at 30% and drop 4.5:1. Where
+         backdrop-filter is unsupported the wash goes to 94% so contrast never
+         depends on it. Inner .panel cards are a second, darker 55% layer. */
+      #screen-game .sheet.open {
+        max-height: calc(100% - var(--barh, 84px) - 6px);
+        background: rgba(38, 27, 17, .70);
+        -webkit-backdrop-filter: blur(12px) saturate(1.12);
+        backdrop-filter: blur(12px) saturate(1.12);
         border-top: 2px solid rgba(200, 164, 90, .85);
         color: #f3e6c9;
         box-shadow: 0 -8px 22px rgba(0, 0, 0, .55);
       }
-      #screen-game #sheetSel.open .sh {
+      @supports not ((backdrop-filter: blur(2px)) or (-webkit-backdrop-filter: blur(2px))) {
+        #screen-game .sheet.open { background: rgba(30, 21, 13, .94); }
+      }
+      #screen-game .sheet.open .sh {
         min-height: 44px; padding: 2px 6px 2px 12px;
         border-bottom: 1px solid rgba(200, 164, 90, .32);
         background: linear-gradient(180deg, rgba(0, 0, 0, .10), rgba(0, 0, 0, .26));
       }
-      /* The header carries the selected tile's faction, matching the HUD cards. */
-      #screen-game #sheetSel[data-faction="nord"].open .sh {
+      /* A sheet with a faction context (orders, and the attack sheet while a
+         stack is selected) tints its header the way the HUD cards do. */
+      #screen-game .sheet[data-faction="nord"].open .sh {
         background: linear-gradient(180deg, #27456f, #182c4a);
         border-bottom-color: rgba(200, 164, 90, .5);
       }
-      #screen-game #sheetSel[data-faction="ember"].open .sh {
+      #screen-game .sheet[data-faction="ember"].open .sh {
         background: linear-gradient(180deg, #6d3322, #47200f);
         border-bottom-color: rgba(200, 164, 90, .5);
       }
-      #screen-game #sheetSel .sh h2 { color: #f6e9c9; font-size: .8rem; }
-      #screen-game #sheetSel .shx {
+      #screen-game .sheet.open .sh h2 { color: #f6e9c9; font-size: .8rem; }
+      #screen-game .sheet.open .shx {
         width: 44px; height: 44px; color: #f3e6c9;
         border-color: rgba(200, 164, 90, .55); background: rgba(255, 255, 255, .07);
       }
-      #screen-game #sheetSel .shd { color: #e8d3a4; }
-      #screen-game #sheetSel .shbody { padding: 0 8px 6px; color: #f3e6c9; --ink-soft: #cbb894; }
-      #screen-game #sheetSel .shbody .panel {
-        background: #33261a; color: #f3e6c9;
+      #screen-game .sheet.open .shd { color: #e8d3a4; }
+      #screen-game .sheet.open .shbody { padding: 0 8px 6px; color: #f3e6c9; --ink-soft: #cbb894; }
+      #screen-game .sheet.open .shbody .panel {
+        background: rgba(26, 18, 12, .55); color: #f3e6c9;
         box-shadow: inset 0 0 0 1px rgba(200, 164, 90, .30);
         padding: 3px 7px 5px; margin: 4px 0 0; border-radius: 9px;
       }
-      #screen-game #sheetSel .shbody p,
-      #screen-game #sheetSel .shbody .row .lbl,
-      #screen-game #sheetSel .shbody .row .aside {
+      #screen-game .sheet.open .shbody p,
+      #screen-game .sheet.open .shbody .row .lbl,
+      #screen-game .sheet.open .shbody .row .aside,
+      #screen-game .sheet.open .shbody p.hint {
         color: #f3e6c9; font-size: .82rem; line-height: 1.25; margin: 1px 0;
       }
+      #screen-game .sheet.open .shbody h3 { color: #f6e9c9; font-size: .88rem; margin: 1px 0 3px; }
       /* The page's global <b> is dark ink, which disappears on the walnut panel. */
-      #screen-game #sheetSel .shbody b { color: #fff3d3; }
+      #screen-game .sheet.open .shbody b { color: #fff3d3; }
+      #screen-game .sheet.open .shbody .tag { color: #e8d3a4; border-color: rgba(200, 164, 90, .55); }
+      #screen-game .sheet.open .shbody .tag.nord { color: #cfe0ff; border-color: #5b7cab; }
+      #screen-game .sheet.open .shbody .tag.ember { color: #ffd7c2; border-color: #a8613f; }
+      /* Secondary actions are bronze; the primary action on any sheet is gold. */
+      #screen-game .sheet.open .shbody .btn {
+        min-height: 44px; padding: 0 10px; font-size: .84rem;
+        background: linear-gradient(180deg, #4d3826, #3a2a1c); color: #f3e6c9;
+        border-color: rgba(200, 164, 90, .55);
+      }
+      #screen-game .sheet.open .shbody .btn.gold,
+      #screen-game .sheet.open .shbody .btn.primary {
+        background: linear-gradient(180deg, #d8b264, #b8923f); color: #241a10;
+        border-color: #e2c27c; font-weight: 700;
+      }
+      /* No red button survives the unify: an assault is a gold primary now.
+         Danger red would sit at 4.06:1 against the cream ink, under the bar, and
+         the sheet already says "Assault" in its heading. */
+      #screen-game .sheet.open .shbody .btn.danger {
+        background: linear-gradient(180deg, #d8b264, #b8923f); color: #241a10;
+        border-color: #e2c27c; font-weight: 700;
+      }
+      #screen-game .sheet.open .shbody .btn:disabled { opacity: .5; }
+      #screen-game .sheet.open .shbody .stepper button {
+        width: 44px; height: 44px; background: #241a11;
+        border-color: rgba(200, 164, 90, .5); color: #f3e6c9;
+      }
+      #screen-game .sheet.open .shbody .stepper .val { color: #f6e9c9; font-size: 1rem; }
+      #screen-game .sheet.open .shbody .chip {
+        background: #3d2d1e; color: #e8d3a4; border-color: rgba(200, 164, 90, .45);
+      }
+      #screen-game .sheet.open .shbody .chip.on {
+        background: linear-gradient(180deg, #d8b264, #b8923f); color: #241a10; border-color: #e2c27c;
+      }
       /* One info line: name, kind, ready, gold. */
       #screen-game #sheetSel .summary {
         display: flex; flex-wrap: nowrap; align-items: baseline; gap: 0 5px;
@@ -2335,10 +2380,12 @@
       }
       #screen-game #sheetSel .summary b { color: #fff3d3; font-weight: 700; }
       #screen-game #sheetSel .summary .dot { color: rgba(200, 164, 90, .85); font-style: normal; }
-      #screen-game #sheetSel .actrow {
+      #screen-game #sheetSel .actrow,
+      #screen-game #sheetAttack .actrow {
         display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; margin-top: 4px;
       }
-      #screen-game #sheetSel .actrow .btn {
+      #screen-game #sheetSel .actrow .btn,
+      #screen-game #sheetAttack .actrow .btn {
         flex: 0 1 auto; min-width: 0; min-height: 44px; padding: 0 8px; font-size: .8rem;
         white-space: nowrap;
       }
@@ -2347,7 +2394,8 @@
         border-color: rgba(200, 164, 90, .5); color: #f3e6c9;
       }
       #screen-game #sheetSel .actrow .stepper .val { color: #f6e9c9; font-size: 1rem; }
-      #screen-game #sheetSel .btn.gold {
+      #screen-game #sheetSel .btn.gold,
+      #screen-game #sheetAttack .btn.gold {
         background: linear-gradient(180deg, #d8b264, #b8923f); color: #241a10;
         border-color: #e2c27c; font-weight: 700;
       }
@@ -2355,18 +2403,57 @@
         background: linear-gradient(180deg, #4d3826, #3a2a1c); color: #f3e6c9;
         border-color: rgba(200, 164, 90, .55);
       }
-      #screen-game #sheetSel .note { font-size: .68rem; line-height: 1.2; color: #cbb894; margin: 2px 0 0; }
-      #screen-game #sheetSel .shbody .chips { display: flex; flex-wrap: nowrap; gap: 4px; flex: 1 1 auto; min-width: 0; }
-      #screen-game #sheetSel .shbody .chips .chip {
+      #screen-game .sheet.open .note { font-size: .68rem; line-height: 1.2; color: #cbb894; margin: 2px 0 0; }
+      #screen-game #sheetSel .shbody .chips,
+      #screen-game #sheetAttack .shbody .chips { display: flex; flex-wrap: nowrap; gap: 4px; flex: 1 1 auto; min-width: 0; }
+      #screen-game #sheetSel .shbody .chips .chip,
+      #screen-game #sheetAttack .shbody .chips .chip {
         flex: 1 1 auto; min-width: 44px; min-height: 44px; overflow: hidden;
         text-overflow: ellipsis; white-space: nowrap;
-        background: #3d2d1e; color: #e8d3a4; border-color: rgba(200, 164, 90, .45);
-      }
-      #screen-game #sheetSel .shbody .chips .chip.on {
-        background: linear-gradient(180deg, #d8b264, #b8923f); color: #241a10; border-color: #e2c27c;
       }
       #screen-game #sheetSel .buildat { display: flex; align-items: center; gap: 5px; margin-top: 4px; }
       #screen-game #sheetSel .buildat .lbl { font-size: .74rem; color: #cbb894; font-weight: 600; }
+      /* ---- 0384: the attack sheet, compact (Stephen: "blocky and chunky") ----
+         Same content-sized body as the orders sheet: the odds on one line, one
+         two-line rule sentence, the support chips on one row and both actions on
+         one row. The old three-sentence explainer is gone (declared in the reply);
+         nothing decision-relevant went with it. */
+      #screen-game #sheetAttack .shbody .panel { padding: 3px 7px 5px; }
+      #screen-game #sheetAttack .shbody .vs { font-size: .82rem; margin: 0 0 2px; }
+      #screen-game #sheetAttack .shbody .vs b { font-size: .95rem; }
+      #screen-game #sheetAttack .shbody .sups { display: flex; flex-wrap: nowrap; gap: 4px; margin: 3px 0 0; min-width: 0; }
+      #screen-game #sheetAttack .shbody .sups .chip {
+        flex: 1 1 auto; min-width: 44px; min-height: 44px; overflow: hidden;
+        text-overflow: ellipsis; white-space: nowrap;
+      }
+      #screen-game #sheetAttack .shbody .rule { font-size: .76rem; line-height: 1.2; color: #d8c7a2; margin: 2px 0 0; }
+
+      /* 0384: the research tech bar and the menu legend/wardog list are light
+         surfaces of their own -- on the dark sheet they need the sheet's ink. */
+      #screen-game .sheet.open .techbar .techbtn,
+      #screen-game .sheet.open .techbar .tresearch .tconfirm {
+        background: linear-gradient(180deg, #4d3826, #3a2a1c); color: #f3e6c9;
+        border-color: rgba(200, 164, 90, .55); box-shadow: none;
+        /* 0384: 0380 left the 36 px tech buttons outside its control list; the
+           unify takes them to the same 44 px tap floor as every other action. */
+        min-height: 44px;
+      }
+      #screen-game .sheet.open .techbar .tname,
+      #screen-game .sheet.open .techbar .tlabel,
+      #screen-game .sheet.open .techbar .tresearch .tlabel { color: #f6e9c9; }
+      #screen-game .sheet.open .techbar .techown { color: #e8d3a4; border-color: rgba(200, 164, 90, .45); }
+      /* The 44 px floor costs 8 px per button row; the research sheet wins it back
+         from the rows' own padding and gaps, so it lands at its 0383 height. */
+      #screen-game .sheet.open .techbar .tside,
+      #screen-game .sheet.open .techbar .tresearch { padding: 0; row-gap: 4px; }
+      #screen-game .sheet.open .techbar .techbtn { padding: 0 8px; border-bottom-width: 2px; }
+      #screen-game .sheet.open .shbody { padding-bottom: 4px; }
+      #screen-game .sheet.open .techbar .techbtn .cost { color: #f0d799; }
+      #screen-game .sheet.open .techbar .techbtn .short { color: #ffb9a0; }
+      #screen-game .sheet.open .menu-legend { color: #f3e6c9; padding: 0 2px 4px; }
+      #screen-game .sheet.open .menu-legend b { color: #fff3d3; }
+      #screen-game .sheet.open .log div { color: #f3e6c9; border-bottom-color: rgba(200, 164, 90, .22); }
+      #screen-game .sheet.open .log .lt { color: #cbb894; }
 
       /* Research: the tech bar was a one-line strip; in the sheet it stacks. */
       #screen-game .sheet .techbar { display: block; padding: 0; background: none; border: 0; }
@@ -6385,6 +6472,12 @@ function bindChips() {
 
 function renderAttack() {
   var p = $("attackPanel");
+  /* 0384: the attack sheet's header is tinted by the attacker's faction, the way
+     the orders sheet's is by the selected tile's owner. Cleared when idle so a
+     later non-faction sheet state cannot inherit a stale tint. */
+  var attSide = ui.assault ? ui.assault.side : (ui.pendingAttack ? S.turn : null);
+  if (attSide) $("sheetAttack").setAttribute("data-faction", attSide);
+  else $("sheetAttack").removeAttribute("data-faction");
   if (ui.assault) {
     var as = ui.assault;
     var defTile = S.tiles[as.to];
@@ -6408,15 +6501,17 @@ function renderAttack() {
   var from = S.tiles[a.from], to = S.tiles[a.to];
   var total = a.count;
   ui.supportPicked.forEach(function (sid) { total += movable(S.tiles[sid]); });
+  /* 0384 review of size: the support chips sit on one nowrap row, and the old
+     explanatory paragraph is folded into the single rule line below. */
   var supHtml = "";
   if (a.supports.length) {
-    supHtml = '<div class="row"><span style="font-weight:600">Combine into the assault:</span><span class="chips">';
+    supHtml = '<div class="sups" role="group" aria-label="Combine into the assault">';
     a.supports.forEach(function (sid) {
       var on = ui.supportPicked.indexOf(sid) >= 0;
-      supHtml += '<button type="button" class="chip' + (on ? " on" : "") + '" data-sup="' + sid + '">' +
-        sid + " joins with " + movable(S.tiles[sid]) + "</button>";
+      supHtml += '<button type="button" class="chip' + (on ? " on" : "") + '" data-sup="' + sid + '" title="' +
+        sid + " joins with " + movable(S.tiles[sid]) + '">' + sid + " +" + movable(S.tiles[sid]) + "</button>";
     });
-    supHtml += "</span></div><p>Combined stacks are summed each round. They stay put — only the main stack advances if the tile falls — and every stack that fights is spent for the turn.</p>";
+    supHtml += "</div>";
   }
   var defBonus = to.terrain === "hills" ? " +1 hills" : "";
   var relicNote = "";
@@ -6426,13 +6521,16 @@ function renderAttack() {
   });
   if (atkRelicTiles.length) relicNote += " Your attack relic at " + atkRelicTiles[0] + " adds +2 to your rolls.";
   if (to.treasure && to.treasure.kind === "relic" && to.treasure.bonus === "defense") relicNote += " The defenders hold a defense relic here: +2 to their rolls.";
+  /* 0384: content-sized, like the 0383 orders sheet. Odds on one line, one
+     two-line rule sentence (round loss rule + press-on/break-off + the 0-defender
+     capture rule), the support chips on one row, both actions on one row. The
+     old three-sentence explainer said nothing the rule line does not. */
   var askHtml = "<h3>Assault " + label(a.to) + "?</h3>" +
-    '<p class="vs">Your <b>' + total + "</b> from " + a.from + (ui.supportPicked.length ? " (combined)" : "") + ' + 🎲 vs their <b>' + to.armies + "</b>" + defBonus + " + 🎲. " +
-    "An assault is fought in rounds: the loser of a round loses 1 army plus 1 more per 3 points of margin, the winner loses none. " +
-    "After each round you can press on or break off. The tile falls only at 0 defenders." + relicNote + "</p>" +
+    '<p class="vs">You <b>' + total + "</b>" + (ui.supportPicked.length ? " (combined)" : "") + " + 🎲 vs them <b>" + to.armies + "</b>" + defBonus + " + 🎲</p>" +
+    '<p class="rule">Loser of a round loses 1 army + 1 per 3 points of margin; winner loses none. Press on or break off after each round — the tile falls at 0 defenders.' + relicNote + "</p>" +
     supHtml +
-    '<div class="row"><button type="button" class="btn danger" id="attackGo">Begin assault</button>' +
-    '<button type="button" class="btn" id="attackCancel">Hold position</button></div>';
+    '<div class="row actrow"><button type="button" class="btn gold" id="attackGo">Begin assault</button>' +
+    '<button type="button" class="btn bronze" id="attackCancel">Hold position</button></div>';
   p.classList.remove("hidden");
   if (!setCachedHtml(p, "attack", askHtml)) return;
   var supBtns = p.querySelectorAll("[data-sup]");

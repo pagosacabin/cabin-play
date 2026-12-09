@@ -284,6 +284,26 @@ def main():
         check("3k2 the mid-assault controls live inside the Attack sheet",
               bool(began) and all(v and v["host"] == "Attack sheet" for v in dyn_mid.values()),
               str(dyn_mid))
+        # 3n — a running assault must keep its sheet. While ui.assault is set the board
+        # taps and End Turn are blocked, so a dismissed or replaced Attack sheet would
+        # strand Press on / Break off (Nova 0375 finding 1).
+        refused = pg.evaluate("""() => {
+          var s = document.getElementById('sheetAttack');
+          var b = s.querySelector('[data-close]'); if (b) b.click();
+          return s.classList.contains('open');
+        }""")
+        pg.wait_for_timeout(250)
+        kept = pg.evaluate("""() => ({open: document.getElementById('sheetAttack').classList.contains('open'),
+            stop: (function(){ var e = document.getElementById('assaultStop'); if (!e) return false;
+                               var r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; })(),
+            assault: !!ui.assault})""")
+        check("3n a running assault cannot dismiss its Attack sheet",
+              bool(refused) and kept["open"] and kept["stop"] and kept["assault"], str(kept))
+        pg.click("#barResearchBtn"); pg.wait_for_timeout(300)
+        sw = pg.evaluate("""() => ({attack: document.getElementById('sheetAttack').classList.contains('open'),
+            research: document.getElementById('sheetResearch').classList.contains('open')})""")
+        check("3n2 another sheet cannot replace the running assault's sheet",
+              sw["attack"] and not sw["research"], str(sw))
         pg.evaluate("""() => { var b = document.getElementById('assaultStop'); if (b) b.click(); else ui.assault = null; }""")
         pg.wait_for_timeout(250)
 

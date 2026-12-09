@@ -9406,6 +9406,10 @@ bootScreens();
   function openSheet(name, fromAuto) {
     var el = sheets[name];
     if (!el) return;
+    /* A running assault is decided in its own panel: while ui.assault is set the
+       board and End Turn are blocked, so replacing the Attack sheet would make
+       Press on / Break off unreachable (Nova 0375 finding 1). */
+    if (ui.assault && name !== "attack") return;
     /* one sheet at a time */
     for (var k in sheets) {
       if (k === name || !sheets[k]) continue;
@@ -9422,6 +9426,8 @@ bootScreens();
   function closeSheet(name) {
     var el = sheets[name];
     if (!el) return;
+    /* Keep the panel that decides a running assault on screen (see openSheet). */
+    if (name === "attack" && ui.assault) return;
     el.classList.remove("open");
     openSet[name] = false;
     refreshScrim();

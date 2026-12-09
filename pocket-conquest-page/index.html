@@ -6853,10 +6853,17 @@ function botTileIncome(t, side) {
 }
 // Owned strongholds (the tiles that can build) with the strongest revealed enemy
 // stack next to each, and how far short of holding it stands.
+// What actually holds a stronghold: defenseOf() is the ASSAULT-ROUND value (a
+// town's militia replaces its armies there), so a threat estimate must add the
+// garrison back or a heavily held town reads as permanently threatened and eats
+// the whole build budget (0385 review).
+function botHold(t) {
+  return (t.armies || 0) + (t.terrain === "town" ? (t.militia || 0) : 0);
+}
 function botThreats(side) {
   var out = [];
   buildSites(side).forEach(function (id) {
-    var def = defenseOf(S.tiles[id]);
+    var def = botHold(S.tiles[id]);
     var worst = 0;
     neighbors(id).forEach(function (n) {
       var t = S.tiles[n];
@@ -7018,8 +7025,13 @@ function aiNormalDrivenTurn(side, foe) {
       neighbors(id).forEach(function (n) {
         var nt = S.tiles[n];
         if (isAttackTarget(nt, side) && isRevealed(side, n)) return;
-        var d = manhattan(n, gTarget);
-        var score = -d * 10 + (nt.owner !== side ? 4 : 0) + (nt.terrain === "town" ? 3 : 0) + Math.random() * 1.5;
+        // 0385 review: ownership and terrain are fog-gated. A face-down tile is
+        // scored on distance alone -- the bot may blunder into it (doMove
+        // resolves that honestly) but it may not choose by what it cannot see.
+        var known = isRevealed(side, n);
+        var score = -manhattan(n, gTarget) * 10
+                  + (known && nt.owner !== side ? 4 : 0)
+                  + (known && nt.terrain === "town" ? 3 : 0) + Math.random() * 1.5;
         if (score > stepScore) { stepScore = score; step = n; }
       });
       if (step) { doMove(side, id, step, myCount, null); return; }
@@ -7036,7 +7048,10 @@ function aiNormalDrivenTurn(side, foe) {
     neighbors(id).forEach(function (n) {
       var nt = S.tiles[n];
       if (isAttackTarget(nt, side) && isRevealed(side, n)) return;
-      var score = -manhattan(n, cap) * 10 + (nt.owner !== side ? 6 : 0) + (nt.terrain === "town" ? 5 : 0) + Math.random() * 2;
+      var known = isRevealed(side, n);
+      var score = -manhattan(n, cap) * 10
+                + (known && nt.owner !== side ? 6 : 0)
+                + (known && nt.terrain === "town" ? 5 : 0) + Math.random() * 2;
       if (score > bestScore2) { bestScore2 = score; best = n; }
     });
     if (best && manhattan(best, cap) <= bestD) doMove(side, id, best, myCount, null);

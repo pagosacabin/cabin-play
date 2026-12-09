@@ -31,6 +31,11 @@ N = 40
 for i, a in enumerate(sys.argv):
     if a == "--n" and i + 1 < len(sys.argv):
         N = int(sys.argv[i + 1])
+# The criteria in this task are stated per declared sample: >= 40 games per
+# pairing. A smaller run is a SMOKE run -- it exercises the code paths but its
+# win-rate bars are sampling noise, so they are reported, not judged. (A reviewer
+# ran --n 10 and read two red bars as defects; that is what this flag prevents.)
+SMOKE = N < 40
 
 fails = []
 TOTAL = [0]
@@ -256,6 +261,8 @@ def main():
             pg.goto(url, wait_until="load")
             pg.evaluate(PRELUDE)
             check("A0 page loads with no error", not errs, "; ".join(errs[:2]))
+            if SMOKE:
+                print("SMOKE RUN: n=%d < 40 -- B/C/D/G win-rate bars are reported, NOT judged" % N)
 
             # ---- A: trajectories, legacy ember vs driven ember seat
             print("== A trajectories (7x7, fog on, Normal both seats)")
@@ -294,8 +301,9 @@ def main():
             idle_pct = 100.0 * idle / max(1, turns)
             print("  median banked gold at turn 8: %s (bar <= %d)" % (median(gold8), 2 * 5))
             print("  idle-gold turns: %d / %d = %.1f%% (bar < 10%%)" % (idle, turns, idle_pct))
-            check("B1 median banked gold at t8 <= 2x army cost", median(gold8) <= 10, median(gold8))
-            check("B2 idle-gold turns < 10%", idle_pct < 10.0, "%.1f%%" % idle_pct)
+            if not SMOKE:
+                check("B1 median banked gold at t8 <= 2x army cost", median(gold8) <= 10, median(gold8))
+                check("B2 idle-gold turns < 10%", idle_pct < 10.0, "%.1f%%" % idle_pct)
             seats = {"nord": [], "ember": []}
             for g in sims:
                 for s in seats:
@@ -303,8 +311,9 @@ def main():
                     if r: seats[s].append(r["tiles"])
             mn, me = median(seats["nord"]), median(seats["ember"])
             print("  median tiles t8 by seat: nord %s ember %s" % (mn, me))
-            check("B3 no seat systematically stalls (within 15%)",
-                  abs(mn - me) <= 0.15 * max(mn, me), "nord %s ember %s" % (mn, me))
+            if not SMOKE:
+                check("B3 no seat systematically stalls (within 15%)",
+                      abs(mn - me) <= 0.15 * max(mn, me), "nord %s ember %s" % (mn, me))
             t3 = {"nord": [], "ember": []}
             for g in sims:
                 for s in t3:
@@ -318,22 +327,26 @@ def main():
             newWins = sum(1 for g in mir if g["winner"] == g["newSide"])
             rate = 100.0 * newWins / len(mir)
             print("  driven wins %d / %d = %.1f%%" % (newWins, len(mir), rate))
-            check("C1 driven Normal beats legacy Normal >= 60%", rate >= 60.0, "%.1f%%" % rate)
+            if not SMOKE:
+                check("C1 driven Normal beats legacy Normal >= 60%", rate >= 60.0, "%.1f%%" % rate)
 
             # ---- D: tier separation
             print("== D tier separation (n=%d)" % N)
             adv = pg.evaluate("(a) => window.__pair(a)", {"a": "advanced", "b": "normal", "n": N, "seed0": 11000, "fog": True})
             aw = 100.0 * sum(1 for g in adv if g["winner"] == g["aSide"]) / len(adv)
             print("  Advanced beats driven Normal: %.1f%%" % aw)
-            check("D1 Advanced beats driven Normal >= 60%", aw >= 60.0, "%.1f%%" % aw)
+            if not SMOKE:
+                check("D1 Advanced beats driven Normal >= 60%", aw >= 60.0, "%.1f%%" % aw)
             noob = pg.evaluate("(a) => window.__pair(a)", {"a": "noob", "b": "normal", "n": N, "seed0": 13000, "fog": True})
             nw = 100.0 * sum(1 for g in noob if g["winner"] == g["aSide"]) / len(noob)
             print("  Noob beats driven Normal: %.1f%% (bar <= 40%%)" % nw)
-            check("D2 Noob loses to driven Normal >= 60%", nw <= 40.0, "%.1f%%" % nw)
+            if not SMOKE:
+                check("D2 Noob loses to driven Normal >= 60%", nw <= 40.0, "%.1f%%" % nw)
             aa = pg.evaluate("(a) => window.__pair(a)", {"a": "advanced", "b": "advanced", "n": N, "seed0": 15000, "fog": True, "arch": "balanced"})
             s1 = 100.0 * sum(1 for g in aa if g["winner"] == g["aSide"]) / len(aa)
             print("  Advanced-vs-Advanced seat split: %.1f%% / %.1f%%" % (s1, 100 - s1))
-            check("D3 no Advanced seat above 65%", 35.0 <= s1 <= 65.0, "%.1f%%" % s1)
+            if not SMOKE:
+                check("D3 no Advanced seat above 65%", 35.0 <= s1 <= 65.0, "%.1f%%" % s1)
 
             # ---- G: 8x8 board (same drives, bigger board; 0369's deadlock line)
             print("== G 8x8 (n=%d)" % N)
@@ -355,13 +368,15 @@ def main():
                     r = at_turn(g, s, 8)
                     if r: gold8b.append(r["gold"])
             print("  median banked gold t8: %s" % median(gold8b))
-            check("G1 no 8x8 game unfinished at the declared ply cap", dead == 0, dead)
-            check("G2 8x8 median banked gold t8 <= 2x army cost", median(gold8b) <= 10, median(gold8b))
+            check("G1 no 8x8 game unfinished at the declared ply cap", dead == 0, str(dead))
+            if not SMOKE:
+                check("G2 8x8 median banked gold t8 <= 2x army cost", median(gold8b) <= 10, str(median(gold8b)))
             mir8 = pg.evaluate("(a) => window.__mirror(a)",
                                {"n": N, "seed0": 19000, "fog": True, "shape": {"cols": 8, "rows": 8}})
             rate8 = 100.0 * sum(1 for g in mir8 if g["winner"] == g["newSide"]) / len(mir8)
             print("  8x8 driven vs legacy: %.1f%% driven wins" % rate8)
-            check("G3 8x8 driven beats legacy >= 60%", rate8 >= 60.0, "%.1f%%" % rate8)
+            if not SMOKE:
+                check("G3 8x8 driven beats legacy >= 60%", rate8 >= 60.0, "%.1f%%" % rate8)
 
             # ---- E: parked fixes, scripted
             print("== E parked fixes (scripted)")

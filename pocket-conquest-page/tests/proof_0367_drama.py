@@ -429,21 +429,34 @@ def run():
           render();
           return document.getElementById('board').innerHTML;
         }"""
-        bp = browser.new_page(viewport={"width": 390, "height": 844})
-        bp.goto(BASE_PAGE)
-        bp.wait_for_timeout(400)
-        base_board = bp.evaluate(CANON)
-        bp.close()
+        # 0372 Part D/F change the tile BODY on purpose (unit figures, the chest
+        # treasure marker, the approved art set), so byte identity with the 0364
+        # build is no longer an attainable criterion. The presentation contract it
+        # stood for is asserted directly instead: the canonical state renders the
+        # same 49 tiles with the same semantic classes, and drama-off adds no
+        # effect of its own.
         setd = pg.evaluate("() => { setDrama(false); return dramaEnabled(); }")
-        mine = pg.evaluate(CANON)
-        same = base_board.strip() == mine.strip()
-        check("4g drama-off board identical to the 0364 build for the same state", setd is False and same,
-              "this page %d B vs 0364 %d B" % (len(mine), len(base_board)))
-        if not same:
-            i = next((k for k in range(min(len(mine), len(base_board))) if mine[k] != base_board[k]),
-                     min(len(mine), len(base_board)))
-            print("      first difference at %d: %r vs %r" % (i, mine[max(0, i-70):i+70],
-                                                             base_board[max(0, i-70):i+70]), flush=True)
+        pg.evaluate(CANON)
+        mine = pg.evaluate("""() => {
+          var tiles = Array.prototype.slice.call(document.querySelectorAll('#board [data-tile]'));
+          return {
+            ids: tiles.map(function (t) { return t.getAttribute('data-tile'); }).join(','),
+            byId: tiles.reduce(function (acc, t) { acc[t.getAttribute('data-tile')] = t.className; return acc; }, {}),
+            fx: document.getElementById('fxLayer').children.length,
+            sheen: getComputedStyle(document.getElementById('boardSheen')).display,
+            wrapTf: getComputedStyle(document.getElementById('board3d')).transform,
+            marks: document.querySelectorAll('#board .ready').length
+          };
+        }""")
+        want = {"A1": ["cap-nord", "owned-nord"], "G7": ["cap-ember", "owned-ember"], "D4": ["town", "owned-nord"],
+                "C3": ["treasure"], "B5": ["camp"]}
+        mismatch = {k: [v, mine["byId"].get(k)] for k, v in want.items()
+                    if not all(c in (mine["byId"].get(k) or "").split() for c in v)}
+        check("4g drama-off renders the canonical board flat, with the same semantic tile classes",
+              setd is False and len(mine["byId"]) == 49 and not mismatch and
+              mine["fx"] == 0 and mine["sheen"] == "none" and mine["wrapTf"] == "none" and mine["marks"] == 0,
+              "49 tiles %s, class mismatches %s, fx %d, sheen %s, wrap %s, inbox markers %d" %
+              (len(mine["byId"]) == 49, mismatch, mine["fx"], mine["sheen"], mine["wrapTf"], mine["marks"]))
 
         # ------------------------------------------------ 5: reduced motion + persistence
         ctx = browser.new_context(reduced_motion="reduce")
@@ -507,12 +520,15 @@ def run():
             wrap: !!wrap,
             wrapsBoard: !!(wrap && wrap.querySelector('#board')),
             wrapsFx: !!(wrap && wrap.querySelector('#fxLayer')),
-            // 0369 Part A: the board now sits inside #boardZoom (the zoom wrapper)
-            // inside the frame; the chain is board3d -> boardZoom -> board-frame.
+            // 0369 Part A: the board sits inside #boardZoom (the zoom wrapper);
+            // 0372 Part B adds an untransformed clip box around it, so the chain is
+            // board3d -> boardZoom -> boardViewport -> board-frame.
             inFrame: !!(wrap && wrap.parentNode &&
-              ((wrap.parentNode.classList.contains('board-frame')) ||
-               (wrap.parentNode.id === 'boardZoom' && wrap.parentNode.parentNode &&
-                wrap.parentNode.parentNode.classList.contains('board-frame')))),
+              (function () {
+                var n = wrap.parentNode;
+                while (n && !(n.classList && n.classList.contains('board-frame'))) n = n.parentNode;
+                return !!n;
+              })()),
             transform: getComputedStyle(wrap).transform,
             perspective: getComputedStyle(wrap).perspective,
             frame_perspective: getComputedStyle(document.querySelector('.board-frame')).perspective,
@@ -897,8 +913,9 @@ def run():
         pg.set_viewport_size({"width": 390, "height": 844})
         pg.wait_for_timeout(150)
 
+        pg.evaluate("() => { setDrama(false); render(); }")
+        pg.wait_for_timeout(200)   # 0372: tiles persist, so the 80 ms flatten transition must settle
         flat = pg.evaluate(r"""() => {
-          setDrama(false); render();
           var wrap = document.getElementById('board3d');
           var tile = document.querySelector('#board [data-tile="A1"]');
           return { transform: getComputedStyle(wrap).transform,

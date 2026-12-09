@@ -5312,7 +5312,11 @@ function renderReady(force) {
   if (!layer) return;
   var geo = readyGeo();
   if (geo.indexOf("hidden") === 0) { layer.__key = ""; return; }
-  var stale = !layer.__pos || layer.__geo !== geo;
+  // Stale means "the measured geometry no longer describes this board". Positions
+  // are read live from each ready tile's rect below (only for the ready tiles), so
+  // the guard is the geo key alone -- there is no stored position map to test, and
+  // testing a field that is never assigned would make every render look stale.
+  var stale = layer.__geo !== geo;
   if (stale && !force) {
     // Measure after this task's DOM writes, so the layout the browser has to do
     // for the frame is not done twice and the tap handler returns immediately.

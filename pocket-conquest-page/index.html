@@ -296,7 +296,6 @@
         font-size: .64rem; font-weight: 800; color: #fff; background: #8a1f1f;
         border: 1px solid #4d0f0f; box-shadow: 0 1px 2px rgba(0, 0, 0, .35);
       }
-      .tile .barb svg { width: 10px; height: 10px; }
       .tile .barb.camp { background: #5c1414; border-style: dashed; }
       .tile .barb .blwrap, .tile .barb .bl { white-space: nowrap; }
       /* The badge owns the bottom-left corner, so the name steps aside rather
@@ -1767,7 +1766,6 @@
         transform-origin: 50% 50%;
       }
       .drama-on .tile .armies::after { display: none; }
-      .drama-on .tile .barb svg { width: 7px; height: 7px; }
       .drama-on .tile .barb .blwrap { font-size: inherit; }
       .drama-on .tile .barb .blwrap .bl { display: none; }
       /* The chip is centred in a ~23 x 13 px inscribed box, so its WIDTH is bounded
@@ -4221,8 +4219,9 @@ var GLYPH = {
   treasureArmies: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5v11"/><path d="M9 6.5h6l-3-3z" fill="currentColor"/><path d="M8.5 20.5v-2.2a3.5 3.5 0 0 1 7 0v2.2" fill="currentColor" fill-opacity=".2"/><path d="M4.5 20.5v-1.6a2.6 2.6 0 0 1 3.2-2.5M19.5 20.5v-1.6a2.6 2.6 0 0 0-3.2-2.5"/></svg>',
   relicAttack: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"><path d="M5 19l9.5-9.5" /><path d="M12.5 4.5L19 11l-2.2 2.2L10.3 6.7Z" fill="currentColor" fill-opacity=".22"/><path d="M4 20l2.6-.6.6-2.6-2.6.6z" fill="currentColor"/><path d="M8.6 12.4l3 3"/></svg>',
   relicDefense: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"><path d="M12 2.8l7.4 3v6.4c0 4.6-3.1 7.8-7.4 9.5-4.3-1.7-7.4-4.9-7.4-9.5V5.8Z" fill="currentColor" fill-opacity=".16"/><path d="M8.6 12.1l2.4 2.4 4.4-4.6"/></svg>',
-  /* 0299: the barbarian mark lives in BARB_ICON below — it is drawn inside
-     the badge, where it needs its own stroke, not in the tile glyph slot. */
+  /* 0299: the barbarian mark used to be drawn in the badge (BARB_ICON), which is why
+     it is not in the tile glyph slot. 0374 Part E removed that mark: the chip is now
+     "b" + count text only, so there is no barb svg to size. */
 };
 
 /* 0374 Part C: the board pieces. Stephen's two painted knight miniatures, shipped

@@ -3929,13 +3929,22 @@ function zoomTapAt(x, y) {
    reviewer's case) and selects E7 after it, at every zoom stop, panned or not, in
    both the diamond and the flat presentation. */
 var BOARD_PICK = { key: "", inv: null, cols: 0, rows: 0, l0: 0, l1: 0 };
+// One hidden, ZERO-SIZE probe is created on first use and then only moved. It must
+// not be created and removed per tap: #board is observed by the incremental-render
+// proof (0372 case C1), and a tap that adds and removes a node inside the board reads
+// as a whole-board rewrite.
 function boardPickProject(board, cx, cy) {
-  var d = document.createElement("div");
-  d.style.cssText = "position:absolute;width:0;height:0;left:" + cx + "px;top:" + cy +
-    "px;pointer-events:none;visibility:hidden";
-  board.appendChild(d);
+  var d = BOARD_PICK.probe;
+  if (!d || d.parentNode !== board) {
+    d = document.createElement("div");
+    d.setAttribute("data-pick-probe", "1");
+    d.style.cssText = "position:absolute;width:0;height:0;pointer-events:none;visibility:hidden";
+    board.appendChild(d);
+    BOARD_PICK.probe = d;
+  }
+  d.style.left = cx + "px";
+  d.style.top = cy + "px";
   var r = d.getBoundingClientRect();
-  board.removeChild(d);
   return [r.left, r.top];
 }
 // Unit square -> quad (Heckbert), returned as the 8 projective coefficients.

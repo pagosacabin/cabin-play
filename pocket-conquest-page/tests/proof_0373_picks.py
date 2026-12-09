@@ -64,7 +64,7 @@ def extreme_colour(img, box, dark):
     x, y, w, h = [int(round(v)) for v in box]
     crop = np.array(img.crop((x, y, x + w, y + h)).convert("RGB")).reshape(-1, 3)
     m = crop.mean(axis=1)
-    pct = 6 if dark else 0.5
+    pct = 6 if dark else 0.2
     sel = crop[m <= np.percentile(m, pct)] if dark else crop[m >= np.percentile(m, 100 - pct)]
     return tuple(int(c) for c in np.median(sel, axis=0))
 

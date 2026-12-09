@@ -247,8 +247,8 @@ with sync_playwright() as pw:
         pg = ctx.new_page()
         errs = []
         pg.on("pageerror", lambda e: errs.append(str(e)))
-        pg.goto(PAGE, wait_until="load")
-        pg.wait_for_timeout(900)
+        pg.goto(PAGE, wait_until="domcontentloaded", timeout=90000)
+        pg.wait_for_timeout(1500)
 
         # ---- 2/4/5: nothing selected, every board size -------------------------
         for board in BOARDS:

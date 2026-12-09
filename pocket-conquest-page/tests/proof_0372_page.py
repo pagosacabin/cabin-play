@@ -385,7 +385,10 @@ def run():
           var revealed = Object.keys(S.tiles).filter(function (t) {
             return S.tiles[t].treasure && S.fog.nord.indexOf(t) >= 0;
           }).length;
-          var townG = document.querySelector('#board .tile.town .glyph:not(.treasure-glyph)');
+          // 0379: a town's terrain marker is the approved icon; fall back to the glyph
+          // for any board that still draws one.
+          var townG = document.querySelector('#board .tile.town .terrain-icon') ||
+                      document.querySelector('#board .tile.town .glyph:not(.treasure-glyph)');
           return {id: id, hasChest: !!mark, chests: chests, revealed: revealed,
                   townGlyph: !!townG,
                   townHasChest: !!document.querySelector('#board .tile.town .chest-piece'),

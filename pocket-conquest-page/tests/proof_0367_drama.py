@@ -269,8 +269,11 @@ def run():
         check("3f3 that tile stays face-down for nord after the move (the dot leaked enemy position)",
               bool(enemy_move) and not enemy_move.get("error")
               and enemy_move.get("revealedBefore") is False and enemy_move.get("revealedAfter") is False
-              and enemy_move.get("stillFog") is True and enemy_move.get("hasFogmark") is True
-              and enemy_move.get("contentNodes") == 0,
+              and enemy_move.get("stillFog") is True and enemy_move.get("hasFogmark") is False
+              and enemy_move.get("contentNodes") == 0
+              # 0379 removed the ? overlay, so the only thing a fog tile may print is
+              # its coordinate -- assert that exact text rather than a removed node.
+              and enemy_move.get("text") == enemy_move.get("dest"),
               str(enemy_move))
 
         pg.evaluate(RESET_FX)
@@ -878,7 +881,10 @@ def run():
           });
           // 0369 Part B hides the per-tile coordinate on the diamond, so the
           // upright-label check measures the glyph that is still drawn there.
-          var coord = document.querySelector('#board [data-tile="D4"] .glyph') ||
+          // 0379: a town now carries an <img class="terrain-icon"> instead of the flat
+          // glyph, so the upright check measures whichever marker the tile draws.
+          var coord = document.querySelector('#board [data-tile="D4"] .terrain-icon') ||
+                      document.querySelector('#board [data-tile="D4"] .glyph') ||
                       document.querySelector('#board [data-tile="D4"] .armies');
           var cs = coord ? getComputedStyle(coord) : null;
           var first = tiles[0].getBoundingClientRect();

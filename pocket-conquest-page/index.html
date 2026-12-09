@@ -2426,7 +2426,11 @@
         flex: 1 1 auto; min-width: 44px; min-height: 44px; overflow: hidden;
         text-overflow: ellipsis; white-space: nowrap;
       }
-      #screen-game #sheetAttack .shbody .rule { font-size: .76rem; line-height: 1.2; color: #d8c7a2; margin: 2px 0 0; }
+      #screen-game #sheetAttack .shbody .rule { font-size: .72rem; line-height: 1.18; color: #d8c7a2; margin: 2px 0 0; }
+      @media (max-height: 700px) {
+        #screen-game #sheetAttack .shbody .panel { padding: 2px 6px 4px; }
+        #screen-game #sheetAttack .shbody .actrow { margin-top: 2px; }
+      }
 
       /* 0384: the research tech bar and the menu legend/wardog list are light
          surfaces of their own -- on the dark sheet they need the sheet's ink. */
@@ -6526,8 +6530,8 @@ function renderAttack() {
      capture rule), the support chips on one row, both actions on one row. The
      old three-sentence explainer said nothing the rule line does not. */
   var askHtml = "<h3>Assault " + label(a.to) + "?</h3>" +
-    '<p class="vs">You <b>' + total + "</b>" + (ui.supportPicked.length ? " (combined)" : "") + " + 🎲 vs them <b>" + to.armies + "</b>" + defBonus + " + 🎲</p>" +
-    '<p class="rule">Loser of a round loses 1 army + 1 per 3 points of margin; winner loses none. Press on or break off after each round — the tile falls at 0 defenders.' + relicNote + "</p>" +
+    '<p class="vs">From ' + a.from + ': you <b>' + total + "</b>" + (ui.supportPicked.length ? " (combined)" : "") + " + 🎲 vs them <b>" + to.armies + "</b>" + defBonus + " + 🎲</p>" +
+    '<p class="rule">Loser of a round loses 1 army + 1 per 3 points of margin; winner none. Press on or break off after each round — the tile falls at 0 defenders. Support stacks stay put; every stack that fights is spent this turn.' + relicNote + "</p>" +
     supHtml +
     '<div class="row actrow"><button type="button" class="btn gold" id="attackGo">Begin assault</button>' +
     '<button type="button" class="btn bronze" id="attackCancel">Hold position</button></div>';

@@ -381,7 +381,18 @@ def run():
                   townGlyph: !!townG,
                   townHasChest: !!document.querySelector('#board .tile.town .chest-piece'),
                   src: mark ? String(mark.getAttribute('src')).slice(0, 22) : null,
-                  caption: (el.querySelector('.tname') || {}).textContent || null};
+                  // 0374 Part D, Nova MINOR: the old marker carried a painted ::after
+                  // caption. The chest is art, and the diamond hides every tile name by
+                  // design (0369), so the caption that must survive is the ACCESSIBLE
+                  // one: the tile's aria-label has to name the treasure. A caption that
+                  // is display:none (the flat name is not) would not count.
+                  caption: (function () {
+                    var aria = el.getAttribute('aria-label') || '';
+                    var n = el.querySelector('.tname');
+                    var cs = n ? getComputedStyle(n) : null;
+                    var painted = !!(n && cs && cs.display !== 'none' && (n.textContent || '').trim());
+                    return (aria.indexOf('Treasure') >= 0 || painted) ? (aria.indexOf('Treasure') >= 0 ? aria : n.textContent.trim()) : null;
+                  })()};
         }""")
         check("E1 a revealed treasure draws a captioned chest marker, unlike the town glyph",
               tr["hasChest"] and tr["chests"] == tr["revealed"] and tr["townGlyph"] and

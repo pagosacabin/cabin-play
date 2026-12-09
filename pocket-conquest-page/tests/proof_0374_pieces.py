@@ -450,6 +450,35 @@ with sync_playwright() as pw:
                   len(outside) == 0 and len(intr) == 0,
                   "outside=%d intrusions=%d of %d px" % (len(outside), len(intr), len(bm)))
 
+        # --- D3b (Nova MINOR): a chest tile keeps a VISIBLE caption on the flat board,
+        # and the label's ink must not sit on the chest art.
+        if not drama:
+            cap = pg.evaluate("""() => { var n = document.querySelector('#board [data-tile="C5"] .tname');
+              if (!n) return null; var cs = getComputedStyle(n), r = n.getBoundingClientRect();
+              return {disp: cs.display, txt: (n.textContent || '').trim(),
+                      rect: [r.left + window.scrollX, r.top + window.scrollY, r.width, r.height]}; }""")
+            check("D3b flat: a chest tile still shows a visible caption",
+                  bool(cap) and cap["disp"] != "none" and bool(cap["txt"]), str(cap and {k: cap[k] for k in ("disp", "txt")}))
+            if cap and cap["disp"] != "none":
+                # both masks must share one window, or the intersection is meaningless
+                w = cap["rect"]
+                x0 = max(0, int(w[0] + sx) - 40); y0 = max(0, int(w[1] + sy) - 60)
+                clip = {"x": x0, "y": y0, "width": int(w[2]) + 80, "height": int(w[3]) + 80}
+                def m2(sel):
+                    a = np.array(Image.open(io.BytesIO(pg.screenshot(full_page=True, clip=clip))).convert("RGB")).astype(int)
+                    pg.evaluate("(s) => { var e = document.querySelector(s); if (e) e.style.visibility = 'hidden'; return true; }", sel)
+                    pg.wait_for_timeout(80)
+                    b2 = np.array(Image.open(io.BytesIO(pg.screenshot(full_page=True, clip=clip))).convert("RGB")).astype(int)
+                    pg.evaluate("(s) => { var e = document.querySelector(s); if (e) e.style.visibility = ''; return true; }", sel)
+                    pg.wait_for_timeout(50)
+                    d2 = np.abs(a - b2).max(axis=2)
+                    ys, xs = np.where(d2 > 10)
+                    return set(zip((xs + x0).tolist(), (ys + y0).tolist()))
+                ch = m2('#board [data-tile="C5"] .chest-piece')
+                tx = m2('#board [data-tile="C5"] .tname')
+                check("D3b flat: the caption's ink does not sit on the chest art",
+                      len(ch & tx) == 0, "%d shared ink px (label %d, chest %d)" % (len(ch & tx), len(tx), len(ch)))
+
         # --- D4: the reachable ring over a treasure tile still reads
         pg.evaluate("() => { ui.sel = 'D5'; render(); window.scrollTo(0, 0); }"); pg.wait_for_timeout(300)
         reach = pg.evaluate("""() => { var t = document.querySelector('#board [data-tile="C5"]');

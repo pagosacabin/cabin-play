@@ -1811,9 +1811,16 @@
       .tile:has(.unit-piece) .armies.stacked {
         top: auto; right: 2%; bottom: 20%;
       }
-      /* the place name would print through the piece; the aria-label and the tap
-         panel still carry it */
-      .tile:has(.unit-piece) .tname { display: none; }
+      /* the chest's caption sits ABOVE the art at 6 px: on a 52 px flat tile the chest
+         fills the lower half, and a label printed over it sat on the gold. Measured ink
+         overlap of label and chest: 22 px at 12 px, 0 px at 8 px and at 6 px. */
+      .tile:has(.chest-piece) .tname { margin-top: 8px; margin-bottom: auto; }
+
+      /* the place name would print through a KNIGHT; the aria-label and the tap panel
+         still carry it. The chest is deliberately excluded (Nova, Part D): it is terrain
+         dressing, so a treasure tile keeps its caption -- without that, the chest tile
+         would show no text at all. */
+      .tile:has(.unit-piece:not(.chest-piece)) .tname { display: none; }
       /* selected: the piece lifts and glows -- presentation only, inside the tile */
       .tile.selected .unit-piece {
         filter: drop-shadow(0 0 2px rgba(255, 224, 150, .95))

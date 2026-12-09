@@ -1738,16 +1738,10 @@
       .board-viewport { position: relative; z-index: 1; }
       .board-frame.zoomed .board-viewport { overflow: hidden; border-radius: 4px; }
 
-      /* Part D: a stack reads as units. The chit carries a rank of three figures
-         and the count on the same plate; the count stays the legible number, the
-         figures are what make it a unit rather than a bare circle. */
-      .tile .armies .ufig { width: 11px; height: 11px; flex: 0 0 auto; margin-right: 1px; }
-      .tile .armies { gap: 1px; min-width: 31px; padding: 0 4px; }
-      .drama-on .tile .armies .ufig { width: 12px; height: 12px; }
       /* the diamond's cells are ~24 px wide: keep the chit narrow enough that two
-         neighbouring chits never touch, while the figure stays visible. */
+         neighbouring chits never touch. 0374 Part E dropped the troops pictogram, so
+         the width floor now only has to fit the count itself ("999+" / "5+3"). */
       .drama-on .tile .armies { min-width: 25px; padding: 0 3px; gap: 0; }
-      .drama-on .tile .armies .ufig { width: 9px; height: 9px; margin-right: 0; }
       .drama-on .tile .armies .ucount { font-size: .86em; }
       .tile .armies .ucount { line-height: 1; }
 
@@ -1773,7 +1767,6 @@
         transform-origin: 50% 50%;
       }
       .drama-on .tile .armies::after { display: none; }
-      .drama-on .tile .armies .ufig { width: 7px; height: 7px; margin-right: 0; }
       .drama-on .tile .barb svg { width: 7px; height: 7px; }
       .drama-on .tile .barb .blwrap { font-size: inherit; }
       .drama-on .tile .barb .blwrap .bl { display: none; }
@@ -4231,15 +4224,6 @@ var GLYPH = {
   /* 0299: the barbarian mark lives in BARB_ICON below — it is drawn inside
      the badge, where it needs its own stroke, not in the tile glyph slot. */
 };
-var BARB_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5L3 20.5h18Z" fill="currentColor" fill-opacity=".5"/><path d="M12 11.5V20.5" stroke="currentColor" stroke-width="2"/></svg>';
-/* 0372 Part D: the unit figure on a stack chit -- a helm-and-shoulders rank, not a
-   bare number. Three overlapping silhouettes read as "a body of troops" at 11 px. */
-var UNIT_FIG = '<svg class="ufig" viewBox="0 0 24 24" aria-hidden="true" focusable="false">' +
-  '<path d="M12 4.2a3.1 3.1 0 1 1 0 6.2 3.1 3.1 0 0 1 0-6.2Z" fill="currentColor"/>' +
-  '<path d="M4.6 20.4c0-3.3 3.3-5.9 7.4-5.9s7.4 2.6 7.4 5.9Z" fill="currentColor" fill-opacity=".75"/>' +
-  '<path d="M5.2 9.2a2.2 2.2 0 1 1 0 4.4 2.2 2.2 0 0 1 0-4.4Z" fill="currentColor" fill-opacity=".55"/>' +
-  '<path d="M18.8 9.2a2.2 2.2 0 1 1 0 4.4 2.2 2.2 0 0 1 0-4.4Z" fill="currentColor" fill-opacity=".55"/>' +
-  '</svg>';
 
 /* 0374 Part C: the board pieces. Stephen's two painted knight miniatures, shipped
    as the figure-only 512 px crops (unit-nord.webp / unit-ember.webp) and embedded
@@ -5534,8 +5518,10 @@ function renderBoard() {
         var piece = (hasArmies && PIECE[t.owner])
           ? '<img class="unit-piece p-' + t.owner + '" src="' + PIECE[t.owner] +
             '" alt="" aria-hidden="true" draggable="false">' : "";
+        // 0374 Part E: number only -- the piece is the unit figure now, so the troops
+        // pictogram is gone from the faction chip (and the triangle from the barb chip).
         var armies = hasArmies
-          ? '<span class="armies ' + t.owner + (militia ? " stacked" : "") + '">' + UNIT_FIG +
+          ? '<span class="armies ' + t.owner + (militia ? " stacked" : "") + '">' +
             '<span class="ucount' + chipCls(aTxt) + '"' +
               (aTxt === String(t.armies) ? "" : ' title="' + t.armies + ' armies"') + '>' + aTxt + "</span></span>" : "";
         // 0374 Part A: the diamond projects a cell to roughly a 23 x 13 px upright box,
@@ -5551,7 +5537,7 @@ function renderBoard() {
         }
         var barb = (seen && t.barbarians > 0)
           ? '<span class="barb' + (t.camp ? " camp" : "") + '" title="barbarians: they attack after your turn">' +
-            BARB_ICON + '<span class="blwrap' + chipCls("b" + chipTxt(t.barbarians)) + '">b' + chipTxt(t.barbarians) + (t.camp ? '<span class="bl"> camp</span>' : "") + "</span></span>" : "";
+            '<span class="blwrap' + chipCls("b" + chipTxt(t.barbarians)) + '">b' + chipTxt(t.barbarians) + (t.camp ? '<span class="bl"> camp</span>' : "") + "</span></span>" : "";
         // 0374 Part C: the aria-label stays the accessible source of truth -- tile,
         // owner and count -- because the piece art and the badge are decorative.
         aria = label(id) +

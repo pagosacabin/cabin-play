@@ -336,14 +336,14 @@ def run():
         units = pg.evaluate("""() => {
           var figs = document.querySelectorAll('#board .armies .ufig').length;
           var counts = Array.prototype.slice.call(document.querySelectorAll('#board .armies .ucount')).map(function (n) { return n.textContent; });
-          var bare = 0;
-          document.querySelectorAll('#board .armies').forEach(function (a) { if (!a.querySelector('.ufig')) bare++; });
+          var nocount = 0;
+          document.querySelectorAll('#board .armies').forEach(function (a) { if (!a.querySelector('.ucount')) nocount++; });
           var legend = Array.prototype.slice.call(document.querySelectorAll('#board .armies')).map(function (a) { return a.getBoundingClientRect().width; });
-          return {figs: figs, counts: counts, bare: bare, minW: Math.min.apply(null, legend)};
+          return {figs: figs, counts: counts, nocount: nocount, minW: Math.min.apply(null, legend)};
         }""")
-        check("D1 every stack chit carries a unit figure and a legible count",
-              units["figs"] > 0 and units["bare"] == 0 and set(["1", "3", "12"]).issubset(set(units["counts"])),
-              "figures %d, counts %s, bare %d, min chit %.0f px" % (units["figs"], sorted(set(units["counts"])), units["bare"], units["minW"]))
+        check("D1 every stack chit carries a legible count and no pictogram (0374 E)",
+              len(units["counts"]) > 0 and units["nocount"] == 0 and units["figs"] == 0 and set(["1", "3", "12"]).issubset(set(units["counts"])),
+              "figures %d, counts %s, missing-count %d, min chit %.0f px" % (units["figs"], sorted(set(units["counts"])), units["nocount"], units["minW"]))
         pg.screenshot(path=os.path.join(SHOTS, "D-units-1x.png"))
         pg.evaluate("() => zoomTo(2.5)")
         pg.wait_for_timeout(250)

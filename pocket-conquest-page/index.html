@@ -6616,7 +6616,21 @@ function aiAdvancedTurnHard(side, foe, forcedArchetype) {
         var sc2 = advScore(n);
         if (sc2 > best2Score) { best2Score = sc2; best2 = n; }
       });
-      if (best2) { doMove(side, id, best2, garrisonCount(t, side, myCount, W), null); return; }
+      if (best2 && doMove(side, id, best2, garrisonCount(t, side, myCount, W), null)) return;
+      // 0371: the view cannot see a hidden garrison, so a two-tile plan onto a
+      // face-down tile can be refused by the engine's legality check (the tile is
+      // in fact held). Falling through -- instead of returning on the failed
+      // move -- keeps the stack's turn: it takes the best legal one-tile step
+      // below rather than standing still. Standing still is what made a single
+      // refused plan permanent: every ply re-planned the same illegal jump and
+      // abandoned the turn, so the mass never advanced and the frontier stayed
+      // thin (the measured fog-on deadlock). The planner still reads only the
+      // view; the fallback is the ordinary one-tile path, not a retry with
+      // hidden knowledge.
+      t = S.tiles[id];
+      if (!t || t.owner !== side) return;
+      myCount = movable(t);
+      if (myCount <= 0) return;
     }
 
     var stay = advScore(id);

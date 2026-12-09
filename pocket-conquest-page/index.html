@@ -1469,6 +1469,7 @@
       #screen-settings .diffbtn[aria-pressed="true"],
       #screen-settings .dramabtn[aria-pressed="true"],
       #screen-settings .soundbtn[aria-pressed="true"],
+      #screen-settings .mergekeepbtn[aria-pressed="true"],
       #screen-settings .fogbtn[aria-pressed="true"] {
         background: color-mix(in srgb, var(--sel) 30%, var(--panel-2));
         border-color: var(--gold-ink);
@@ -2396,6 +2397,22 @@
             <button class="btn soundbtn" type="button" data-sound="off" aria-pressed="false">Sound off</button>
           </div>
           <p class="statusline" id="soundBlurb"></p>
+        </div>
+
+        <div class="panel">
+          <h3>Keep stack selected after merge</h3>
+          <p>What happens to your selection when you move a stack onto another friendly
+             stack. <b>Off</b> is the default: the merged stack is left unselected, so a
+             new player is not left holding a highlight they did not ask for. <b>On</b>
+             keeps the merged stack selected, exactly as the board behaved before this
+             switch &mdash; quicker for a player moving stack after stack.</p>
+          <p>Plain moves onto an empty tile, a treasure or a town with only its militia are
+             not merges; their selection is unchanged in either setting.</p>
+          <div class="row" id="mergeKeepRow">
+            <button class="btn mergekeepbtn" type="button" data-mergekeep="on" aria-pressed="false">Keep selected on</button>
+            <button class="btn mergekeepbtn" type="button" data-mergekeep="off" aria-pressed="true">Keep selected off</button>
+          </div>
+          <p class="statusline" id="mergeKeepBlurb"></p>
         </div>
 
         <p class="lid-foot" style="text-align:left">Both addresses live only as long as this page stays open. Nothing is stored on your phone.</p>
@@ -4767,6 +4784,35 @@ function setFog(on) {
 
 
 
+/* ============ 0378: selection after a merge ============
+   A move onto a friendly stack that holds armies is a MERGE; onto a town's militia
+   only (armies 0) it is a plain move. The default clears the selection after a
+   merge, so a new player is not left holding a highlight they did not ask for;
+   the Settings switch restores the old keep-selected behaviour for fast play.
+   Presentation only: selection is local UI state, nothing in the rules reads it,
+   and it carries no hidden information. */
+var MERGE_KEEP_KEY = "pc-merge-keep";
+function mergeKeepSelectedPref() { return storageGet(MERGE_KEEP_KEY) === "on"; }
+// Read BEFORE doMove runs: a friendly destination holding armies is a merge, a
+// town holding only its militia (armies 0) is a plain move.
+function isMergeDestination(tile) {
+  return !!(tile && S && S.tiles && tile.owner === S.turn && tile.armies > 0);
+}
+function renderMergeKeepControl() {
+  var on = mergeKeepSelectedPref();
+  Array.prototype.forEach.call(document.querySelectorAll(".mergekeepbtn"), function (b) {
+    b.setAttribute("aria-pressed", b.getAttribute("data-mergekeep") === (on ? "on" : "off") ? "true" : "false");
+  });
+  var blurb = $("mergeKeepBlurb");
+  if (blurb) blurb.textContent = on
+    ? "Merges keep the stack selected, as the board behaved before this switch."
+    : "A merge clears the selection; the next stack is one tap away.";
+}
+function setMergeKeep(on) {
+  storageSet(MERGE_KEEP_KEY, on ? "on" : "off");
+  renderMergeKeepControl();
+}
+
 /* ============ 0367: board drama (Part C) + its settings switch (Part D) ============
    The seam between rules and show. Three rules hold it together:
      1. Decoration only. Each effect is fired from the engine event that has already
@@ -5248,7 +5294,7 @@ function undoReset() {
   ui.undoStack = [];
   ui.researchConfirm = null;
 }
-function undoSnapshot() {
+function undoSnapshot(selRestore) {
   if (!S || !S.tiles || S.winner) return false;
   var snap;
   try { snap = encodeState(); } catch (e) { return false; }
@@ -5260,7 +5306,10 @@ function undoSnapshot() {
     state: snap,
     imm: imm,
     log: S.log ? S.log.slice() : [],
-    moveCount: ui.moveCount | 0 || 1
+    moveCount: ui.moveCount | 0 || 1,
+    // 0378: only a MERGE snapshot carries a selection to restore; every other
+    // undo keeps the pre-0378 behaviour (nothing selected after taking back).
+    sel: selRestore || null
   });
   if (ui.undoStack.length > UNDO_MAX) ui.undoStack.shift();
   ui.researchConfirm = null;
@@ -5282,7 +5331,10 @@ function doUndo() {
   }
   if (snap.log && snap.log.length) st.log = snap.log;
   S = st;
-  ui.sel = null; ui.pendingAttack = null; ui.assault = null; ui.supportPicked = [];
+  // 0378: restore the pre-move selection (the source stack of a merge) when it is
+  // still a tile this side can hold; otherwise nothing is selected.
+  ui.sel = (snap.sel && S.tiles[snap.sel] && S.tiles[snap.sel].owner === S.turn) ? snap.sel : null;
+  ui.pendingAttack = null; ui.assault = null; ui.supportPicked = [];
   ui.moveCount = Math.max(1, snap.moveCount);
   ui.researchConfirm = null;
   render(); // render() -> saveGame(): the undone board is what a reload shows
@@ -6238,9 +6290,32 @@ function onTileTap(id) {
       return;
     }
     var fromId = ui.sel;
+    // 0378: a merge is a friendly destination that already holds armies, read
+    // BEFORE the move resolves; a town with only its militia (armies 0) is a
+    // plain move and keeps today's selection behaviour.
+    var mergeMove = isMergeDestination(t);
     // 0354: snapshot BEFORE the move; a refused move discards its snapshot.
-    undoSnapshot();
-    if (!doMove(S.turn, fromId, id, count, null)) ui.undoStack.pop();
+    // 0378: a merge snapshot carries the source so Undo restores its highlight.
+    undoSnapshot(mergeMove ? fromId : null);
+    var moved = doMove(S.turn, fromId, id, count, null);
+    if (!moved) {
+      // 0378: a move that did not happen never moves the selection -- it stays on
+      // the source stack in both modes, not by assignment order but on purpose.
+      ui.undoStack.pop();
+      ui.sel = fromId;
+      ui.pendingAttack = null;
+      render();
+      return;
+    }
+    if (mergeMove && !mergeKeepSelectedPref()) {
+      // Default after a merge: the state the player's second tap produces today --
+      // no selected stack, no destination highlights, selection sheet closed.
+      ui.sel = null;
+      ui.pendingAttack = null;
+      ui.moveCount = 1;
+      render();
+      return;
+    }
     ui.sel = S.tiles[id].owner === S.turn ? id : fromId;
     if (S.tiles[ui.sel] && movable(S.tiles[ui.sel]) === 0) {
       // Keep selection on the source if it still has ready armies, else the destination.
@@ -9142,7 +9217,7 @@ function showScreen(name) {
   }
   // 0331: the Settings blurb depends on the game in play ("fog is off in this
   // game"), so it is refreshed each time the screen is opened, not only at boot.
-  if (name === "settings") { renderFogControl(); renderDramaControl(); renderSoundControl(); }
+  if (name === "settings") { renderFogControl(); renderDramaControl(); renderSoundControl(); renderMergeKeepControl(); }
   // 0353: the shelf is rebuilt on every arrival, and open online games get a
   // light turn-badge refresh (capped, fire-and-forget).
   if (name === "games") { renderShelf(); shelfRefreshOnline(); }
@@ -9311,6 +9386,12 @@ Array.prototype.forEach.call(document.querySelectorAll(".soundbtn"), function (b
   b.addEventListener("click", function () { setMuted(b.getAttribute("data-sound") === "off"); });
 });
 renderSoundControl();
+// 0378: the merge-selection switch. Persisted at once; read by the tap handler, so
+// it applies to the very next merge in either direction with no reload.
+Array.prototype.forEach.call(document.querySelectorAll(".mergekeepbtn"), function (b) {
+  b.addEventListener("click", function () { setMergeKeep(b.getAttribute("data-mergekeep") === "on"); });
+});
+renderMergeKeepControl();
 // 0369 Part A: board zoom. Wired once the DOM exists; the controls are plain buttons
 // so a keyboard or a screen reader can drive the same state the gestures drive.
 zoomWire();

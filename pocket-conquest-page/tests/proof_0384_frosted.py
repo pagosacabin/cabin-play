@@ -215,6 +215,17 @@ FRAMES = """(o) => new Promise((resolve) => {
   requestAnimationFrame(tick);
 })"""
 
+# 0384 iteration 3: the build-count label at a known gold level
+BUILD_LABELS = """(o) => {
+  S.gold.nord = o.gold;
+  ui.pendingAttack = null; ui.assault = null; ui.sel = o.town; ui.moveCount = 99; render();
+  var b1 = document.getElementById('buildBtn'), bm = document.getElementById('buildMaxBtn');
+  if (!b1 || !bm) return null;
+  return { b1: b1.textContent.trim(), bm: bm.textContent.trim(),
+           max: Number(bm.getAttribute('data-max')), gold: Number(bm.getAttribute('data-gold')),
+           cost: Number(bm.getAttribute('data-cost')), disabled: bm.disabled };
+}"""
+
 ALL_CLOSED = """() => {
   ['sheetSel','sheetAttack','sheetResearch','sheetMenu'].forEach(function (id) {
     var s = document.getElementById(id);
@@ -349,6 +360,23 @@ def main():
                       % (vname, name, n, worst, worst_txt[:30], tuple(base)))
                 fn = os.path.join(SHOTS, "0384-%s-%s.png" % (vname, name))
                 pg.screenshot(path=fn)
+
+            # ---- 0384 iteration 3: Build max (N) label at three gold levels ----
+            if vw == 360:
+                for g in (0, 7, 23):
+                    lb = pg.evaluate(BUILD_LABELS, {"gold": g, "town": st["town"]})
+                    want = g // 5
+                    check("%s: Build max label is 'Build max (%d)' at %d gold" % (vname, want, g),
+                          bool(lb) and lb["bm"] == "Build max (%d)" % want,
+                          "label=%r" % (lb["bm"] if lb else None))
+                    check("%s: Build max(%d) agrees with an independent gold//cost" % (vname, want),
+                          bool(lb) and lb["max"] == want and lb["max"] == lb["gold"] // lb["cost"],
+                          "max=%s gold=%s cost=%s" % (lb["max"], lb["gold"], lb["cost"]) if lb else "missing")
+                    check("%s: Build max disabled exactly when the count is 0 (gold=%d)" % (vname, g),
+                          bool(lb) and lb["disabled"] == (want == 0),
+                          "disabled=%s" % (lb["disabled"] if lb else None))
+                    check("%s: Build 1 states its cost (%d gold)" % (vname, g),
+                          bool(lb) and "%dg" % lb["cost"] in lb["b1"], "label=%r" % (lb["b1"] if lb else None))
 
             # ---- frame time with a sheet open at 2.5x zoom ----
             pg.evaluate("() => { if (typeof zoomTo === 'function') zoomTo(2.5); }")

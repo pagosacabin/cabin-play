@@ -6415,9 +6415,16 @@ function renderSel() {
       '<button type="button" id="mcPlus" aria-label="More armies">+</button></span>';
   }
   if (canBuild) {
+    /* 0384 iteration 3 (Stephen): the count the player is about to spend is on the
+       button. N is floor(gold / ARMY_COST) -- the same expression doBuild uses for
+       Build max -- so the label can never promise a build the action refuses. */
     var afford = S.gold[side] >= ARMY_COST;
-    acts += '<button type="button" class="btn gold" id="buildBtn"' + (afford ? "" : " disabled") + '>Build 1</button>' +
-      '<button type="button" class="btn bronze" id="buildMaxBtn"' + (afford ? "" : " disabled") + '>Build max</button>';
+    var maxN = Math.floor(S.gold[side] / ARMY_COST);
+    acts += '<button type="button" class="btn gold" id="buildBtn" data-cost="' + ARMY_COST + '"' +
+      (afford ? "" : " disabled") + '>Build 1 &middot; ' + ARMY_COST + 'g</button>' +
+      '<button type="button" class="btn bronze" id="buildMaxBtn" data-max="' + maxN + '" data-gold="' +
+      S.gold[side] + '" data-cost="' + ARMY_COST + '"' +
+      (maxN > 0 ? "" : " disabled") + '>Build max (' + maxN + ')</button>';
   }
   if (acts) html += '<div class="row actrow">' + acts + '</div>';
   /* 0383: the standing paragraph is gone. Only the one sentence that prevents a

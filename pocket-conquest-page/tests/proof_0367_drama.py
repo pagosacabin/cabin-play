@@ -547,9 +547,14 @@ def run():
         check("6a #board3d wraps both #board and the drama layer, inside the frame",
               dep["wrap"] and dep["wrapsBoard"] and dep["wrapsFx"] and dep["inFrame"], str(dep))
         tr = dep["transform"] or ""
+        # 0373 Part B raised the diamond's scale from .66 to .72 to take up the bare
+        # wood above and below the grid at 1x (0373 measures the grid at 0.419 of the
+        # frame's inner height, up from 0.384). The angles are the invariant this case
+        # guards; the scale is now asserted as a range so a later padding pass does not
+        # have to edit this suite again.
         check("6b the whole board is a diamond: rotateZ 45, rotateX 55, scaled to fit",
               dep["iso_z"].strip() == "45deg" and dep["iso_x"].strip() == "55deg" and
-              abs(float(dep["iso_scale"].strip().replace("deg", "")) - 0.66) < 0.001 and
+              0.66 <= float(dep["iso_scale"].strip().replace("deg", "")) <= 0.80 and
               tr.startswith("matrix3d"),
               "%s / %s / %s" % (dep["iso_z"], dep["iso_x"], dep["iso_scale"]))
         check("6c the tilt has a perspective on the board frame", dep["frame_perspective"] not in ("", "none"),

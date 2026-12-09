@@ -212,7 +212,20 @@
       .tile.owned-ember { box-shadow: inset 0 0 0 2px var(--ember), 0 1px 2px rgba(0, 0, 0, .25); }
       .tile.owned-neutral { box-shadow: inset 0 0 0 2px var(--neutral), 0 1px 2px rgba(0, 0, 0, .25); }
       .tile.selected { outline: 3px solid var(--sel); outline-offset: -1px; z-index: 2; }
-      .tile.reachable { outline: 2px dashed var(--reach); outline-offset: -3px; }
+      /* 0373 Part C: a legal move has to read at a glance on painted terrain. The green
+         dash alone sat at 2.1:1 against hills and vanished on the diamond's shaded
+         lower bevel, so the ring is now a dark cut-line with a light inner band --
+         two tones, so it reads on pale plains and dark hills alike, in both
+         presentations. Fog gating is untouched: the class is only ever applied by
+         the same pass that applies it today. */
+      .tile.reachable {
+        outline: 3px solid rgba(18, 11, 3, .92); outline-offset: -1px;
+        box-shadow: inset 0 0 0 3px #ffe8a8, 0 0 8px rgba(255, 226, 150, .55);
+      }
+      .tile.reachable::after {
+        content: ""; position: absolute; inset: 3px; border-radius: 3px;
+        border: 1px dashed rgba(18, 11, 3, .55); pointer-events: none;
+      }
       /* Army / militia counters read as wooden chits, not UI chips. */
       .tile .armies {
         position: absolute; top: 3px; right: 3px; min-width: 22px; height: 22px; padding: 0 5px;
@@ -1081,7 +1094,16 @@
          tile). No movement indicator is drawn at all now; the rule's own result --
          the counters moving -- is the only cue. */
       /* 7. income tick */
-      .inc { font-style: normal; font-size: .74rem; font-weight: 700; color: #cfe0a8; margin-left: 4px; }
+      /* 0373 Part D: the income tally was a fixed pale green (#cfe0a8) on the player
+         card, which measures 1.07:1 against the pale card field -- effectively
+         invisible. It now uses the theme's own ink, which is the one colour the card
+         is guaranteed to contrast with in both themes, with a soft gold plate behind
+         it so the number still reads as gold rather than as body text. */
+      .inc {
+        font-style: normal; font-size: .74rem; font-weight: 700; color: var(--ink);
+        margin-left: 4px; padding: 0 5px; border-radius: 999px;
+        background: color-mix(in srgb, var(--gold) 26%, transparent);
+      }
       .fx-goldfloat {
         display: inline-block; margin-left: 4px; font: 700 .74rem/1 "Marcellus", Georgia, serif;
         color: #ffe6a6; animation: fx-goldfloat 1.1s ease-out both;
@@ -1566,7 +1588,11 @@
       .drama-on .board-3d {
         --iso-x: 55deg;
         --iso-z: 45deg;
-        --iso-scale: .66;
+        /* 0373 Part B: .66 left 84 px of bare wood above and 208 px below the grid.
+           The diamond's width is the binding constraint on a phone (it projects
+           W*sqrt2 wide but only W*sqrt2*cos(55) tall), so the scale is raised to the
+           largest value that still clears the frame's inner width at 390 px. */
+        --iso-scale: .72;
         transform: rotateX(var(--iso-x)) rotateZ(var(--iso-z)) scale(var(--iso-scale));
         transform-origin: 50% 50%;
         transform-style: preserve-3d;
@@ -1957,7 +1983,7 @@
       <section class="screen hidden" id="screen-settings">
         <div class="screenhead">
           <h1>Settings</h1>
-          <p class="sub">Endpoints only &mdash; the game itself needs no configuration.</p>
+          <p class="sub">Your friend's link and the agent bridge. A game of Pocket Conquest never needs either.</p>
         </div>
 
         <div class="panel">
@@ -2047,7 +2073,7 @@
           <p class="statusline" id="soundBlurb"></p>
         </div>
 
-        <p class="lid-foot" style="text-align:left">Both addresses are kept for as long as this page is open &mdash; unchanged from before this restructure.</p>
+        <p class="lid-foot" style="text-align:left">Both addresses live only as long as this page stays open. Nothing is stored on your phone.</p>
         <div class="row backrow"><button class="btn" id="settingsBackBtn">Back to menu</button></div>
       </section>
 
@@ -2437,14 +2463,23 @@ var VERSION = "v1.1";          // the RULES version that travels to the bridge
 // the tab title. One constant, rendered by applyProductVersion() -- there is no
 // second literal to drift. (VERSION above is the rules/game protocol version and
 // is unrelated: it is what the bridge reads, not what a player sees.)
-var PRODUCT_VERSION = "0.8";
+// 0373 Part E: the preview build identifies itself. Juno's brief: reviewers and
+// playtesters read the footer mark "POCKET CONQUEST 0.8" as the build version and
+// reviewed the wrong thing, so the preview carries the next product version AND a
+// preview/build marker. The live 0.8 file is a separate artifact on the host and is
+// not rebuilt from this branch, so its label cannot move with this constant.
+var PRODUCT_VERSION = "0.9";
+var PRODUCT_STAGE = " preview";
+var PRODUCT_BUILD = " \u00b7 build 0373";
 function applyProductVersion() {
   // The static <title> carries no version on purpose: the constant above is the
   // only version literal in the file, so the title, the menu mark and the How to
   // Play header cannot drift apart (Copilot 0330 NIT).
-  document.title = "Pocket Conquest " + PRODUCT_VERSION;
+  document.title = "Pocket Conquest " + PRODUCT_VERSION + PRODUCT_STAGE + PRODUCT_BUILD;
   var els = document.querySelectorAll("[data-product-version]");
-  for (var i = 0; i < els.length; i++) els[i].textContent = PRODUCT_VERSION;
+  for (var i = 0; i < els.length; i++) els[i].textContent = PRODUCT_VERSION + PRODUCT_STAGE;
+  var bt = document.querySelectorAll("[data-product-build]");
+  for (var j = 0; j < bt.length; j++) bt[j].textContent = PRODUCT_BUILD;
 }
 // v1.1 fog of war + barbarians (0292c): three hidden camps of two armies each.
 var BARBARIAN_CAMPS = 3;
@@ -3859,12 +3894,119 @@ function zoomOnMove(e) {
 // click the browser may still send is swallowed by the capture handler below, so
 // onTileTap runs exactly once and the tile is not toggled twice.
 function zoomTapAt(x, y) {
+  // 0373 Part A: geometric picking first. elementFromPoint stays as the fallback
+  // for anything the projection cannot resolve (a tap in a gutter, a re-render
+  // between the finger going down and up, a page where the board is not laid out
+  // yet). See boardPickTile().
+  var name = boardPickTile(x, y);
+  if (name) {
+    ZOOM.tapHandledAt = Date.now();
+    onTileTap(name);
+    return true;
+  }
   var el = document.elementFromPoint(x, y);
   var tile = el && el.closest ? el.closest("#board [data-tile]") : null;
   if (!tile) return false;
   ZOOM.tapHandledAt = Date.now();
   onTileTap(tile.getAttribute("data-tile"));
   return true;
+}
+
+/* 0373 Part A — geometric tap hit-testing.
+   The board is drawn under a real 3D chain: the zoom wrapper's translate/scale,
+   then .board-3d's rotateX(55) rotateZ(45) scale(.66), then the frame's
+   perspective. A plane under a perspective projection is a homography, so the tap
+   point can be carried back into the board's own grid coordinates exactly instead
+   of being resolved by paint order. The four corners of the tile lattice are
+   projected by throwing four zero-size probes into #board and reading their
+   client rects (the browser's own transform chain does the work, so a change to
+   the angles, the scale or the perspective needs no matching edit here), the
+   homography between lattice and screen is fitted from those four points, and its
+   inverse maps the tap into (column, row). A point outside the lattice - a tap on
+   the frame, the legend, or the visible gap between tiles - returns null and the
+   caller falls back to elementFromPoint.
+   Measured: tapping E7's centre at 1.5x selected D7 before this change (the
+   reviewer's case) and selects E7 after it, at every zoom stop, panned or not, in
+   both the diamond and the flat presentation. */
+var BOARD_PICK = { key: "", inv: null, cols: 0, rows: 0, l0: 0, l1: 0 };
+function boardPickProject(board, cx, cy) {
+  var d = document.createElement("div");
+  d.style.cssText = "position:absolute;width:0;height:0;left:" + cx + "px;top:" + cy +
+    "px;pointer-events:none;visibility:hidden";
+  board.appendChild(d);
+  var r = d.getBoundingClientRect();
+  board.removeChild(d);
+  return [r.left, r.top];
+}
+// Unit square -> quad (Heckbert), returned as the 8 projective coefficients.
+function boardPickHomography(q) {
+  var q0 = q[0], q1 = q[1], q2 = q[2], q3 = q[3];
+  var dx1 = q1[0] - q2[0], dx2 = q3[0] - q2[0];
+  var dx3 = q0[0] - q1[0] + q2[0] - q3[0];
+  var dy1 = q1[1] - q2[1], dy2 = q3[1] - q2[1];
+  var dy3 = q0[1] - q1[1] + q2[1] - q3[1];
+  var g = 0, h = 0;
+  if (Math.abs(dx3) > 1e-9 || Math.abs(dy3) > 1e-9) {
+    var den = dx1 * dy2 - dx2 * dy1;
+    if (!den) return null;
+    g = (dx3 * dy2 - dx2 * dy3) / den;
+    h = (dx1 * dy3 - dx3 * dy1) / den;
+  }
+  return [q1[0] - q0[0] + g * q1[0], q3[0] - q0[0] + h * q3[0], q0[0],
+          q1[1] - q0[1] + g * q1[1], q3[1] - q0[1] + h * q3[1], q0[1], g, h];
+}
+// Inverse of the 3x3 form of an 8-coefficient homography, as 9 row-major entries.
+function boardPickInvert(H) {
+  var a = H[0], b = H[1], c = H[2], d = H[3], e = H[4], f = H[5],
+      g = H[6], h = H[7], i = 1;
+  var A = e * i - f * h, B = -(d * i - f * g), C = d * h - e * g;
+  var D = -(b * i - c * h), E = a * i - c * g, F = -(a * h - b * g);
+  var G = b * f - c * e, Hh = -(a * f - c * d), I = a * e - b * d;
+  var det = a * A + b * B + c * C;
+  if (!det) return null;
+  return [A / det, D / det, G / det,
+          B / det, E / det, Hh / det,
+          C / det, F / det, I / det];
+}
+function boardPickFit(board) {
+  var tiles = board.querySelectorAll("[data-tile]");
+  var n = tiles.length;
+  var cols = parseInt(getComputedStyle(board).getPropertyValue("--cols"), 10);
+  if (!n || !cols || n % cols) return null;
+  var r = board.getBoundingClientRect();
+  var key = [ZOOM.z, ZOOM.x, ZOOM.y, r.left, r.top, r.width, r.height, cols, n,
+             document.body.classList.contains("drama-on") ? 1 : 0].join(",");
+  if (BOARD_PICK.key === key) return BOARD_PICK;
+  var first = tiles[0], last = tiles[n - 1];
+  function ol(t) { return [t.offsetLeft + t.offsetWidth / 2, t.offsetTop + t.offsetHeight / 2]; }
+  var q = [boardPickProject(board, ol(first)[0], ol(first)[1]),
+           boardPickProject(board, ol(tiles[cols - 1])[0], ol(tiles[cols - 1])[1]),
+           boardPickProject(board, ol(last)[0], ol(last)[1]),
+           boardPickProject(board, ol(tiles[n - cols])[0], ol(tiles[n - cols])[1])];
+  var H = boardPickHomography(q);
+  var inv = H ? boardPickInvert(H) : null;
+  if (!inv) { BOARD_PICK = { key: key, inv: null, cols: 0 }; return BOARD_PICK; }
+  BOARD_PICK = { key: key, inv: inv, cols: cols, rows: n / cols, l0: 0.5, l1: cols - 0.5,
+                 r0: 0.5, r1: n / cols - 0.5 };
+  return BOARD_PICK;
+}
+function boardPickTile(x, y) {
+  var board = $("board");
+  if (!board) return null;
+  var p;
+  try { p = boardPickFit(board); } catch (err) { return null; }
+  if (!p || !p.inv) return null;
+  var M = p.inv;
+  var w = M[6] * x + M[7] * y + M[8];
+  if (!w) return null;
+  var U = (M[0] * x + M[1] * y + M[2]) / w;
+  var V = (M[3] * x + M[4] * y + M[5]) / w;
+  var col = Math.floor(p.l0 + U * (p.l1 - p.l0));
+  var row = Math.floor(p.r0 + V * (p.r1 - p.r0));
+  if (!(col >= 0 && col < p.cols && row >= 0 && row < p.rows)) return null;
+  var tiles = board.querySelectorAll("[data-tile]");
+  var t = tiles[row * p.cols + col];
+  return t ? t.getAttribute("data-tile") : null;
 }
 function zoomOnUp(e) {
   if (!ZOOM.pointers[e.pointerId]) return;

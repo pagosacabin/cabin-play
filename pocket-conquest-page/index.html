@@ -9903,13 +9903,17 @@ bootScreens();
       return t0 >= top - 0.5 && t0 + tr.height <= bottom + 0.5;
     }
     /* Centre the tile in the band when the clamp allows it; otherwise shift by the
-       smallest amount that brings it inside (a zoomed plate cannot be centred). */
+       smallest amount that brings it inside (a zoomed plate cannot be centred). A
+       tile that is already visible is left alone when the player has zoomed or
+       panned by hand: their framing is the one to keep (Nova 0383 finding 1). */
     var want = clampDy((top + bottom) / 2 - (tr.top - AUTOPAN.dy + tr.height / 2));
     var dy = want;
     if (!insideAt(dy)) {
       var need = tr.bottom > bottom ? bottom - tr.bottom : top - tr.top;
       var cand = clampDy(AUTOPAN.dy + need);
       if (insideAt(cand)) dy = cand;
+    } else if (ZOOM.z > 1.001 && insideAt(AUTOPAN.dy)) {
+      dy = AUTOPAN.dy;
     }
     if (dy === AUTOPAN.dy) return;
     AUTOPAN.dy = dy;
@@ -9992,11 +9996,11 @@ bootScreens();
       if (typeof renderReady === "function") renderReady(true);
     } finally { fitting = false; }
   }
-  window.addEventListener("resize", function () { fitBoard(); });
+  window.addEventListener("resize", function () { fitBoard(); requestAnimationFrame(autoPanToSel); });
   if (typeof ResizeObserver === "function") {
     new ResizeObserver(function () { fitBoard(); }).observe(band);
   }
-  window.addEventListener("orientationchange", function () { setTimeout(fitBoard, 120); });
+  window.addEventListener("orientationchange", function () { setTimeout(function () { fitBoard(); autoPanToSel(); }, 120); });
   new MutationObserver(function () { fitBoard(); }).observe(document.body,
     { attributes: true, attributeFilter: ["class"] });
 

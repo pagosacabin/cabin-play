@@ -373,6 +373,56 @@ with sync_playwright() as pw:
                   (not after["dockOpen"]) and after["scrollH"] <= after["vh"],
                   "open=%s scrollH=%d vh=%d" % (after["dockOpen"], after["scrollH"], after["vh"]))
 
+        # ---- 3b: a viewport change re-pans; a manual zoom keeps its framing -----
+        pg.evaluate(SETUP, {"board": "7x7"})
+        pg.wait_for_timeout(250)
+        pg.evaluate("() => { zoomReset(); }")
+        pick = pg.evaluate("""() => {
+          zoomReset(); zoomTo(2, 120, 140);
+          var top = document.querySelector('#screen-game .ghud').getBoundingClientRect().bottom + 2;
+          var bottom = window.innerHeight - 90;
+          var out = null;
+          [].slice.call(document.querySelectorAll('#board [data-tile]')).forEach(function (t) {
+            if (out) return;
+            var r = t.getBoundingClientRect();
+            var tt = S.tiles[t.getAttribute('data-tile')];
+            if (tt.terrain === 'town') return;          /* a build tile would open the sheet */
+            if (r.top >= top && r.bottom <= bottom) out = t.getAttribute('data-tile');
+          });
+          return {id: out, dy: AUTOPAN.dy};
+        }""")
+        if pick["id"]:
+            pg.evaluate(SELECT, pick["id"])
+            pg.wait_for_timeout(350)
+            mm = pg.evaluate(MEASURE)
+            check("%s: a manual zoom's framing is kept when the tile is already visible" % tag,
+                  mm["apdy"] == pick["dy"] and mm["tile"] is not None,
+                  "tile=%s dy %d -> %d" % (pick["id"], pick["dy"], mm["apdy"]))
+        else:
+            check("%s: a fully visible tile exists at 2x for the framing check" % tag, False, "none")
+
+        # a taller viewport (rotation / window resize) must re-pan the selection
+        pg.evaluate("() => { zoomReset(); }")
+        pg.evaluate(SETUP, {"board": "7x7"})
+        pg.wait_for_timeout(250)
+        bottom_corner = pg.evaluate(CORNERS)[2]
+        pg.evaluate(MAKE_TOWN, bottom_corner)
+        pg.evaluate(SELECT, bottom_corner)
+        pg.wait_for_timeout(350)
+        before = pg.evaluate(MEASURE)
+        pg.set_viewport_size({"width": vw, "height": vh + 140})
+        pg.wait_for_timeout(600)
+        after = pg.evaluate(MEASURE)
+        check("%s: a viewport change re-pans the selection into the band" % tag,
+              after["tile"] is not None and after["dockOpen"] and
+              after["tile"]["t"] >= after["hud"]["b"] - 1 and after["tile"]["b"] <= after["dock"]["t"] + 1,
+              "tile=[%.1f..%.1f] sheet_top=%.1f dy %d -> %d" % (
+                  after["tile"]["t"] if after["tile"] else -1,
+                  after["tile"]["b"] if after["tile"] else -1,
+                  after["dock"]["t"], before["apdy"], after["apdy"]))
+        pg.set_viewport_size({"width": vw, "height": vh})
+        pg.wait_for_timeout(500)
+
         # ---- 6: stack-selected screenshot (collapsed pill) ---------------------
         pg.evaluate(SETUP, {"board": "7x7"})
         pg.wait_for_timeout(250)

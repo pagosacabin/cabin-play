@@ -82,6 +82,25 @@ def state(pg):
     return pg.evaluate(STATE)
 
 
+def open_research(pg):
+    """0375: the tech bar moved into the Research sheet, so a tech button is only a
+    clickable target once the sheet is open. Opening it changes no game state."""
+    if pg.evaluate("() => { var s = document.getElementById('sheetResearch');"
+                   " return !!s && s.classList.contains('open'); }"):
+        return
+    pg.click("#barResearchBtn")
+    pg.wait_for_selector("#sheetResearch.open", timeout=5000)
+    pg.wait_for_timeout(150)
+
+
+def close_research(pg):
+    """Leave the board unobstructed for the phases that tap tiles directly."""
+    if pg.evaluate("() => { var s = document.getElementById('sheetResearch');"
+                   " return !!s && s.classList.contains('open'); }"):
+        pg.click("#barResearchBtn")
+        pg.wait_for_timeout(150)
+
+
 def do_move(pg, count=None):
     """Make one legal move through the page's own tap handler.
 
@@ -291,6 +310,7 @@ def main():
         check("4a a researchable tech is offered", bool(tech), str(tech))
         gold0 = state(pg)["gold"]["nord"]
         pre_stack = state(pg)["stack"]
+        open_research(pg)
         pg.click("button.techbtn[data-tech='%s']" % tech)
         armed = pg.evaluate("""() => {
             var el = document.getElementById('researchConfirm');
@@ -325,6 +345,7 @@ def main():
               done["gold"]["nord"] == gold0 - cost and tech in done["techs"],
               "gold %d -> %d, techs=%s" % (gold0, done["gold"]["nord"], done["techs"]))
         check("4g the committed research cleared the undo stack", done["stack"] == 0, "stack=%d" % done["stack"])
+        close_research(pg)
 
         # ---- 3: assault staging and commit ----------------------------------
         # Fresh board (the previous phases spent every stack): an enemy stack is
@@ -432,6 +453,7 @@ def main():
             return TECH_ORDER.filter(function (k) { return !hasTech(side, k) && canResearch(side, k); })[0] || null;
         }""")
         if tech2:
+            open_research(pg)
             pg.click("button.techbtn[data-tech='%s']" % tech2)
         pg.evaluate("() => nav('game')")
         time.sleep(0.3)

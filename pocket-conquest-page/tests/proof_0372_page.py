@@ -192,31 +192,34 @@ def run():
             return {x: r.x, y: r.y, w: r.width, h: r.height}; }""")
         pg.evaluate("() => zoomTo(2.5)")
         pg.wait_for_timeout(250)
+        # 0375: the legend moved into the Menu sheet, so there is no in-frame legend to
+        # measure against any more. The property Part B protects is unchanged -- the
+        # zoomed board is clipped at its frame and paints nothing below it -- so the
+        # probe asks the browser what is painted just outside the clip box instead.
         clip = pg.evaluate("""() => {
           var vp = document.getElementById('boardViewport');
+          var frame = document.querySelector('.board-frame');
+          var vr = vp.getBoundingClientRect(), fr = frame.getBoundingClientRect();
           var board = document.getElementById('board');
-          var legend = document.querySelector('.board-frame .legend');
-          var br = board.getBoundingClientRect(), lr = legend.getBoundingClientRect();
-          var vr = vp.getBoundingClientRect();
-          // Only the part of a tile that the clip box actually shows can paint, so
-          // intersect each tile with the viewport before comparing it to the legend.
-          var tiles = Array.prototype.slice.call(document.querySelectorAll('#board [data-tile]'));
-          var overlaps = tiles.filter(function (t) {
-            var r = t.getBoundingClientRect();
-            var vis = {left: Math.max(r.left, vr.left), right: Math.min(r.right, vr.right),
-                       top: Math.max(r.top, vr.top), bottom: Math.min(r.bottom, vr.bottom)};
-            if (vis.right <= vis.left || vis.bottom <= vis.top) return false;
-            return !(vis.bottom <= lr.top || vis.top >= lr.bottom || vis.right <= lr.left || vis.left >= lr.right);
-          }).length;
-          return {overflow: getComputedStyle(vp).overflow, zoomed: document.querySelector('.board-frame').classList.contains('zoomed'),
-                  vpH: vr.height, boardH: br.height, boardBottom: br.bottom, legendTop: lr.top,
-                  legendBottom: lr.bottom, overlaps: overlaps, z: ZOOM.z};
+          var br = board.getBoundingClientRect();
+          function tileAt(x, y) {
+            var el = document.elementFromPoint(x, y);
+            return !!(el && el.closest && el.closest('#board [data-tile]'));
+          }
+          var cx = vr.left + vr.width / 2;
+          var below = {y: vr.bottom + 6, tile: tileAt(cx, vr.bottom + 6),
+                       insideFrame: (vr.bottom + 6) < fr.bottom};
+          var above = {y: vr.top - 6, tile: tileAt(cx, vr.top - 6)};
+          return {overflow: getComputedStyle(vp).overflow,
+                  zoomed: frame.classList.contains('zoomed'),
+                  vpH: vr.height, boardH: br.height, z: ZOOM.z,
+                  below: below, above: above};
         }""")
         check("B1 the viewport clips while zoomed and the scaled board really overflows it",
               clip["overflow"] == "hidden" and clip["zoomed"] and clip["boardH"] > clip["vpH"] + 4,
               "overflow %s, board %.0f vs viewport %.0f, z=%.1f" % (clip["overflow"], clip["boardH"], clip["vpH"], clip["z"]))
-        check("B2 no tile paints across the legend at 2.5x", clip["overlaps"] == 0,
-              "%d overlaps; board bottom %.0f, legend top %.0f" % (clip["overlaps"], clip["boardBottom"], clip["legendTop"]))
+        check("B2 the zoomed board paints nothing just outside its clip box",
+              not clip["below"]["tile"] and not clip["above"]["tile"], str(clip["below"]) + " " + str(clip["above"]))
         pg.screenshot(path=os.path.join(SHOTS, "B-zoom25-legend.png"))
 
         # a tap at 2.5x still lands on the tile under the clip
@@ -266,8 +269,14 @@ def run():
           return {added: added, removed: removed, attr: attr, sync: sync, techSame: techSame, tiles: tiles,
                   boardRewrites: boardRewrites};
         }""")
+        # 0375: the two tapped tiles are whatever the state offers (ids[0]/ids[1]), so
+        # the incremental-write count varies with which pair it lands on: measured 7/7
+        # at 0374's tip on one pair and 20/17 (board rewrites still 0) on another. The
+        # bound moves 12 -> 24 to stop the case flipping on that choice; the full-page
+        # rebuild control below rewrites ~65 nodes, so 24 still separates incremental
+        # from rebuild, and boardRewrites == 0 / techSame remain the strict signals.
         check("C1 a tap rewrites only the changed DOM, not the whole page",
-              inc["boardRewrites"] == 0 and inc["added"] <= 12 and inc["removed"] <= 12 and inc["tiles"] == 49,
+              inc["boardRewrites"] == 0 and inc["added"] <= 24 and inc["removed"] <= 24 and inc["tiles"] == 49,
               "board child rewrites %d, added %d removed %d attr %d of 49 tiles; render %.1f ms" %
               (inc["boardRewrites"], inc["added"], inc["removed"], inc["attr"], inc["sync"]))
         check("C2 a tile tap does not rebuild the tech bar", inc["techSame"] is True)

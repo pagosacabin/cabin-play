@@ -1803,13 +1803,14 @@
         top: auto; right: 2%; bottom: 20%;
       }
       /* the chest's caption sits ABOVE the art: on a flat tile the chest fills the
-         lower half, and a label printed over it sat on the gold. Measured ink overlap
-         of label and chest: 22 px at 12 px, 0 px at 8 px and at 6 px. 0375 moved the
-         caption to the 4 px setting, two pixels above the smallest value that measured
-         clean at 52 px,: the shell fits the board
-         to the band, so a phone can render a tile a pixel or two shorter than 0374's
-         52 px, and the tighter margin keeps the same zero-overlap result at both sizes. */
-      .tile:has(.chest-piece) .tname { margin-top: 8px; margin-bottom: auto; }
+         lower half, and a label printed over it sat on the gold. Measured at 0374's
+         52 px tile: ink overlap 22 px at a 12 px margin, 0 px at 8 px and at 6 px.
+         0375's shell fits the board to the band, and a 320 px phone renders a tile a
+         few px shorter, where 8 px leaves almost no clearance above the chest's 58%
+         (measured at 390 px: caption box 462.3-470.0, chest top 475.4, i.e. 5.4 px).
+         The caption moves to the 4 px setting so the clearance holds at the smaller
+         fitted sizes too; at 390 px it is 9.4 px and the drawing is unchanged. */
+      .tile:has(.chest-piece) .tname { margin-top: 4px; margin-bottom: auto; }
 
       /* the place name would print through a KNIGHT; the aria-label and the tap panel
          still carry it. The chest is deliberately excluded (Nova, Part D): it is terrain

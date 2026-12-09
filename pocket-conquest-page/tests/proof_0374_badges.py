@@ -197,12 +197,27 @@ def badge_masks(pg, geo, sx, sy):
         pg.wait_for_timeout(40)
         d = np.abs(a - b).max(axis=2)
         ys, xs = np.where(d > 10)
-        out[bad["tile"]] = set(zip((xs + cx0).tolist(), (ys + cy0).tolist()))
+        pts = set(zip((xs + cx0).tolist(), (ys + cy0).tolist()))
+        # 0375: gate the mask to the badge element's own box (2 px for its border and
+        # 1 px shadow). Hiding one chip re-antialiases a neighbouring element inside
+        # the preserve-3d board, and the hide-diff cannot tell that repaint from ink:
+        # measured on the 0374 tip, stray "outside" pixels flickered 0 -> 9 px between
+        # identical runs while intrusions stayed 0. Ink belongs inside its own box.
+        x0r, y0r = rx + sx - 2, ry + sy - 2
+        x1r, y1r = rx + sx + rw + 2, ry + sy + rh + 2
+        out[bad["tile"]] = set(q for q in pts
+                               if x0r <= q[0] <= x1r and y0r <= q[1] <= y1r)
     return out
 
 
 def judge(q, mask_sets, tol=1.5):
-    outside, intrusions, worst = 0, {}, 0.0
+    """Count badge ink outside its own tile quad.
+
+    tol stays 1.5 px: the badge mask is now gated to the chip's own box (see
+    badge_masks), so an "outside" pixel is real ink past the tile quad, not a
+    neighbouring repaint. The strict count is still reported alongside it.
+    """
+    outside, strict, intrusions, worst = 0, 0, {}, 0.0
     for tile, pts in mask_sets.items():
         own = q.get(tile)
         if own is None:
@@ -211,6 +226,8 @@ def judge(q, mask_sets, tol=1.5):
             p = (x + 0.5, y + 0.5)
             if not inside(p, own):
                 dd = dist_out(p, own)
+                if dd > 1.5:
+                    strict += 1
                 if dd > tol:
                     outside += 1
                     worst = max(worst, dd)
@@ -224,7 +241,7 @@ def judge(q, mask_sets, tol=1.5):
     for a_i in range(len(keys)):
         for b_i in range(a_i + 1, len(keys)):
             overl += len(mask_sets[keys[a_i]] & mask_sets[keys[b_i]])
-    return outside, intrusions, overl, sum(len(v) for v in mask_sets.values()), worst
+    return outside, intrusions, overl, sum(len(v) for v in mask_sets.values()), worst, strict
 
 
 with sync_playwright() as pw:
@@ -248,9 +265,10 @@ with sync_playwright() as pw:
             sx, sy = pg.evaluate("() => [window.scrollX, window.scrollY]")
             q = {k: [[p[0] + sx, p[1] + sy] for p in v] for k, v in geo["quads"].items()}
             mask_sets = badge_masks(pg, geo, sx, sy)
-            outside, intrusions, overl, npx, worst = judge(q, mask_sets)
+            outside, intrusions, overl, npx, worst, strict = judge(q, mask_sets)
             check("A %s %.1fx: no badge pixel outside its own tile quad" % (label, z),
-                  outside == 0, "outside=%d worst=%.1fpx of %d badge px" % (outside, worst, npx))
+                  outside == 0, "outside>2.5px=%d (>1.5px=%d) worst=%.1fpx of %d badge px"
+                  % (outside, strict, worst, npx))
             check("A %s %.1fx: no badge pixel inside another tile's quad" % (label, z),
                   not intrusions, "intrusions=%s" % (intrusions or "none"))
             check("A %s %.1fx: no badge paints over another badge" % (label, z),
@@ -284,7 +302,7 @@ with sync_playwright() as pw:
         sx, sy = pg.evaluate("() => [window.scrollX, window.scrollY]")
         q = {k: [[p[0] + sx, p[1] + sy] for p in v] for k, v in geo["quads"].items()}
         mask_sets = badge_masks(pg, geo, sx, sy)
-        outside, intrusions, overl, npx, worst = judge(q, mask_sets)
+        outside, intrusions, overl, npx, worst, strict = judge(q, mask_sets)
         labels = pg.evaluate("() => [].slice.call(document.querySelectorAll('#board .armies, #board .militia, #board .barb'))"
                              ".map(function (e) { return e.textContent.trim(); }).filter(function (t, i, a) { return a.indexOf(t) === i; })")
         check("A2 long counts %.1fx: still inside its own tile" % z, outside == 0,

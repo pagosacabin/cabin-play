@@ -476,6 +476,26 @@ with sync_playwright() as pw:
                     return set(zip((xs + x0).tolist(), (ys + y0).tolist()))
                 ch = m2('#board [data-tile="C5"] .chest-piece')
                 tx = m2('#board [data-tile="C5"] .tname')
+
+                # 0375: both masks were picking up a 2 px repaint flicker in the
+                # NEIGHBOURING tile's coordinate span (measured: (179,462) and
+                # (184,462), elementFromPoint -> 'SPAN.coord in D5', 22 px outside the
+                # caption's own box) -- hiding an element inside the preserve-3d board
+                # re-antialiases a sibling's text, which the hide-diff cannot tell from
+                # ink. Gate each mask to the element that was hidden (the chest keeps a
+                # 2 px allowance for its 1 px drop shadow): a real caption-over-chest
+                # overlap is hundreds of px inside both boxes, a repaint flicker is not.
+                def own(mask, rect, pad):
+                    x0r, y0r = rect[0] + sx, rect[1] + sy
+                    x1r, y1r = x0r + rect[2], y0r + rect[3]
+                    return set(p for p in mask
+                               if x0r - pad <= p[0] <= x1r + pad and y0r - pad <= p[1] <= y1r + pad)
+
+                chest_rect = pg.evaluate("""() => { var c = document.querySelector('#board [data-tile="C5"] .chest-piece');
+                  if (!c) return null; var r = c.getBoundingClientRect();
+                  return [r.left, r.top, r.width, r.height]; }""")
+                ch = own(ch, chest_rect, 2) if chest_rect else set()
+                tx = own(tx, w, 1)
                 check("D3b flat: the caption's ink does not sit on the chest art",
                       len(ch & tx) == 0, "%d shared ink px (label %d, chest %d)" % (len(ch & tx), len(tx), len(ch)))
 

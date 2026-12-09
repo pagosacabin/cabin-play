@@ -174,6 +174,15 @@ def run():
         check("A3a a single tap still selects a stack", pg.evaluate("() => ui.sel") == stack["id"],
               "%s vs %s" % (pg.evaluate("() => ui.sel"), stack["id"]))
         pg.evaluate("() => { ui.sel = null; zoomReset(); }")
+        # 0375: selecting a BUILD tile opens the field-orders dock, which takes ~116 px
+        # from the board band and re-fits the board -- so the rect read above is stale by
+        # the time the wobble starts. Re-read the tile's current centre (same tile id, so
+        # the case still proves "a wobble is a tap on the tile it started on").
+        pg.wait_for_timeout(150)
+        stack = pg.evaluate("""(id) => {
+            var r = document.querySelector('#board [data-tile="' + id + '"]').getBoundingClientRect();
+            return {id: id, x: r.x + r.width / 2, y: r.y + r.height / 2};
+        }""", stack["id"])
         drag(pg, cdp, stack["x"], stack["y"], 3, 2, steps=3, pid=12)   # below TAP_SLOP
         pg.wait_for_timeout(700)
         check("A3b a 3 px wobble is still a tap, not a drag", pg.evaluate("() => ui.sel") == stack["id"],

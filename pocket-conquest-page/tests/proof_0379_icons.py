@@ -101,7 +101,11 @@ MEASURE = """(o) => {
       text: (tile.textContent || '').replace(/\\s+/g, ' ').trim()
     };
   });
-  out.legend = (document.body.textContent.match(/unrevealed[^\\n]{0,40}/) || [''])[0];
+  // the legend row reads "<b>?</b> unrevealed — move a stack adjacent to flip it"; keep the
+  // characters that precede "unrevealed" so the "?" key itself is part of the measurement
+  var _txt = document.body.textContent;
+  var _at = _txt.indexOf('unrevealed');
+  out.legend = _at < 0 ? '' : _txt.slice(Math.max(0, _at - 16), _at + 44);
   return out;
 }"""
 
@@ -133,7 +137,11 @@ with sync_playwright() as pw:
     check("5b fog tile keeps its coordinate and the unrevealed aria label",
           fog["text"].startswith(ids["fog"]) and "unrevealed" in (fog["aria"] or ""),
           "%r / %r" % (fog["text"], fog["aria"]))
-    check("5c the legend still keys ? to unrevealed tiles", "unrevealed" in m["legend"], m["legend"][:60])
+    led = (m["legend"] or "").split()
+    pre = (m["legend"] or "").split("unrevealed")[0].strip()
+    check("5c the legend still keys ? to unrevealed tiles",
+          m["legend"].count("unrevealed") == 1 and pre.endswith("?") and len(pre) <= 4,
+          "%r (pre=%r)" % (m["legend"][:60], pre))
 
     # mapped tile: unseen for nord, but on the Cartography map
     st = pg.evaluate("""(id) => {
@@ -164,20 +172,38 @@ with sync_playwright() as pw:
             if not t["icon"]:
                 ok_all = False; detail.append(kind + ":missing"); continue
             tb, ib = t["tileBox"], t["iconBox"]
-            inside = (ib["l"] >= tb["l"] - 1.5 and ib["r"] <= tb["r"] + 1.5 and
-                      ib["b"] <= tb["b"] + 1.5 and ib["t"] >= tb["t"] - tb["h"] * 0.6)
+            # flat board: the tile box is an untransformed rect, so containment is exact.
+            # 1.5 px absorbs sub-pixel rounding only -- measured slack on the shipped page
+            # is >= 2 px at 1x and >= 5 px at 2.5x on every shape.
+            mg = {"t": ib["t"] - tb["t"], "b": tb["b"] - ib["b"],
+                  "l": ib["l"] - tb["l"], "r": tb["r"] - ib["r"]}
+            inside = all(v >= -1.5 for v in mg.values())
             if not inside:
                 ok_all = False
-                detail.append("%s out l%.1f r%.1f t%.1f b%.1f tile %.1f..%.1f/%.1f..%.1f" %
-                              (kind, ib["l"], ib["r"], ib["t"], ib["b"],
-                               tb["l"], tb["r"], tb["t"], tb["b"]))
+                detail.append("%s overflows t%.1f b%.1f l%.1f r%.1f" %
+                              (kind, -mg["t"], -mg["b"], -mg["l"], -mg["r"]))
         check("3a %s at 1x: every terrain icon sits inside its tile" % size, ok_all, "; ".join(detail))
         pg.evaluate("(k) => zoomStep(k)", 2)   # 1x -> 1.5x -> 2x -> 2.5x
         pg.evaluate("() => zoomStep(1)")
         pg.evaluate("() => zoomStep(1)")
         m2 = pg.evaluate(MEASURE, {})
-        zoomed = all(m2["tiles"][ids[k]]["icon"] for k in ("hills", "town", "capital"))
-        check("3b %s at 2.5x: icons still render" % size, zoomed)
+        zoomed, zdetail, zinside = True, [], True
+        for kind in ("hills", "town", "capital"):
+            t = m2["tiles"][ids[kind]]
+            if not t["iconVisible"]:
+                zoomed = False; zdetail.append(kind + ":missing"); continue
+            tb, ib = t["tileBox"], t["iconBox"]
+            # zoom scales the whole board uniformly, so the icon must stay inside its tile
+            # at 2.5x by the same 1.5 px rule as at 1x; the measured 2.5x slack is >= 5 px.
+            mg = {"t": ib["t"] - tb["t"], "b": tb["b"] - ib["b"],
+                  "l": ib["l"] - tb["l"], "r": tb["r"] - ib["r"]}
+            if not all(v >= -1.5 for v in mg.values()):
+                zinside = False
+                zdetail.append("%s overflows t%.1f b%.1f l%.1f r%.1f" %
+                               (kind, -mg["t"], -mg["b"], -mg["l"], -mg["r"]))
+        check("3b %s at 2.5x: icons still render" % size, zoomed, "; ".join(zdetail))
+        check("3c %s at 2.5x: every terrain icon still sits inside its tile" % size,
+              zinside, "; ".join(zdetail))
         pg.evaluate("() => zoomReset()")
         if size == "7x7":
             pg.screenshot(path=os.path.join(SHOTS, "0379-board-7x7-390.png"))

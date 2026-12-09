@@ -102,7 +102,9 @@ def run():
             legendIn: !!w.querySelector('.legend'),
             ctlIn: !!w.querySelector('.zoomctl'),
             baseW: w.getBoundingClientRect().width,
-            legendW: document.querySelector('.board-frame .legend').getBoundingClientRect().width
+            /* 0375: the legend moved into the Menu sheet, so the un-scaled chrome
+               witness is the action bar (it sits outside every transform). */
+            legendW: document.getElementById('gameBar').getBoundingClientRect().width
           };
         }""")
         check("A1a the zoom wrapper holds the board (and its drama layer) only",
@@ -117,11 +119,11 @@ def run():
         z1 = pg.evaluate("() => ZOOM.z")
         after = pg.evaluate("""() => { var w = document.getElementById('boardZoom');
             return {boardW: w.querySelector('#board').getBoundingClientRect().width,
-                    legendW: document.querySelector('.board-frame .legend').getBoundingClientRect().width,
+                    legendW: document.getElementById('gameBar').getBoundingClientRect().width,
                     touch: getComputedStyle(w).touchAction,
                     zoomed: document.querySelector('.board-frame').classList.contains('zoomed')}; }""")
         check("A1b a two-finger pinch zooms the board past 1.9x", z1 >= 1.9, "z=%.2f" % z1)
-        check("A1c only the board grew: the legend beside it kept its width",
+        check("A1c only the board grew: the action bar (unscaled chrome) kept its width",
               abs(after["legendW"] - struct["legendW"]) < 0.5,
               "legend %.1f -> %.1f" % (struct["legendW"], after["legendW"]))
         check("A1d the board itself is ~z times wider", after["boardW"] > struct["baseW"] * 1.8,

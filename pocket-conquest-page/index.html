@@ -2111,20 +2111,25 @@
          until a stack is selected (or the header is tapped). */
       #screen-game .sheet.dock {
         display: flex; position: relative; left: auto; right: auto; bottom: auto;
-        flex: 0 0 auto; max-height: min(168px, 38vh); border-radius: 12px 12px 0 0;
+        flex: 0 0 auto;
+        /* 0380: the dock grows to fit its whole body -- the build controls must never
+           sit below a scroll edge the player cannot see. fitBoard() gives the board
+           whatever is left, and the page itself still never scrolls. */
+        max-height: 56%;
+        border-radius: 12px 12px 0 0;
         box-shadow: 0 -4px 12px rgba(0, 0, 0, .28);
       }
       #screen-game .sheet .sh {
         flex: 0 0 auto; display: flex; align-items: center; gap: 8px;
-        padding: 8px 12px; border-bottom: 1px solid rgba(150, 120, 70, .28);
-        min-height: 42px;
+        padding: 6px 10px; border-bottom: 1px solid rgba(150, 120, 70, .28);
+        min-height: 46px;
       }
       #screen-game .sheet .sh h2 {
         flex: 1 1 auto; margin: 0; font-size: .82rem; letter-spacing: .02em;
         white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
       }
       #screen-game .sheet .shx {
-        flex: none; width: 40px; height: 40px; border-radius: 50%;
+        flex: none; width: 44px; height: 44px; border-radius: 50%;
         border: 1px solid rgba(150, 120, 70, .45); background: rgba(255, 255, 255, .35);
         font: inherit; font-size: 1.1rem; line-height: 1; cursor: pointer; color: inherit;
       }
@@ -2135,17 +2140,50 @@
       #screen-game .sheet .shbody {
         flex: 1 1 auto; min-height: 0; overflow-y: auto;
         -webkit-overflow-scrolling: touch; overscroll-behavior: contain;
-        padding: 4px 12px 10px;
+        padding: 2px 10px 8px;
+        /* 0380: the body's secondary ink is a step darker than the page's -- on the
+           sheet's cream gradient the shared --ink-soft read pale-on-pale at phone
+           brightness. Custom properties inherit, so every .shbody rule that names
+           var(--ink-soft) picks this up; nothing outside the dock changes. */
+        --ink-soft: #4a3820;
       }
       #screen-game .sheet.dock:not(.open) .shbody { display: none; }
       #screen-game .sheet .shbody .panel {
-        margin: 6px 0; padding: 8px 10px; border-radius: 10px;
-        box-shadow: none; background: rgba(255, 252, 244, .55);
+        margin: 4px 0; padding: 6px 8px; border-radius: 10px;
+        /* solid, not a 55% wash over the gradient: the numbers a player acts on sit
+           on a single known colour, which is also what the contrast proof measures. */
+        background: #fffdf6;
+        box-shadow: inset 0 0 0 1px rgba(150, 120, 70, .18);
       }
-      #screen-game .sheet .shbody > .panel:first-child { margin-top: 2px; }
-      #screen-game .sheet .shbody h3 { margin: 4px 0 6px; font-size: .9rem; }
+      #screen-game .sheet .shbody > .panel:first-child { margin-top: 0; }
+      #screen-game .sheet .shbody h3 { margin: 2px 0 4px; font-size: .88rem; }
+      #screen-game .sheet .shbody p { margin: 2px 0; font-size: .88rem; line-height: 1.3; }
       #screen-game .sheet .shbody .row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-      #screen-game .sheet .shbody .btn { min-height: 44px; }
+      #screen-game .sheet .shbody .row.tight { margin: 2px 0; }
+      #screen-game .sheet .shbody .row .lbl { font-weight: 700; font-size: .88rem; }
+      #screen-game .sheet .shbody .row .aside { color: var(--ink-soft); font-size: .82rem; }
+      #screen-game .sheet .shbody p.hint { color: var(--ink-soft); font-size: .82rem; }
+      #screen-game .sheet .shbody .btn { min-height: 44px; padding: 0 10px; font-size: .9rem; }
+      #screen-game .sheet .shbody .stepper button { width: 44px; height: 44px; }
+      #screen-game .sheet .shbody .chip { min-height: 44px; padding: 0 12px; }
+      #screen-game .sheet .shbody .selhead .where { font-size: 1rem; }
+      /* 0380: short viewports (a 640 px-tall phone) put the dock and the board in
+         direct competition. The dock is content-sized, so the last few pixels come
+         from tighter type and margins rather than from a smaller dock cap: the whole
+         body still fits without a scroll, and the board keeps what is left. */
+      @media (max-height: 700px) {
+        #screen-game .sheet .sh { min-height: 44px; padding: 4px 8px; }
+        #screen-game .sheet .shbody { padding: 0 8px 4px; }
+        #screen-game .sheet .shbody .panel { padding: 4px 6px; margin: 2px 0; }
+        #screen-game .sheet .shbody p,
+        #screen-game .sheet .shbody .row .lbl,
+        #screen-game .sheet .shbody .row .aside,
+        #screen-game .sheet .shbody p.hint { font-size: .8rem; line-height: 1.22; margin: 1px 0; }
+        #screen-game .sheet .shbody h3 { font-size: .82rem; }
+        #screen-game .sheet .shbody .btn { font-size: .82rem; padding: 0 8px; }
+        #screen-game .sheet .shbody .chip { font-size: .78rem; padding: 0 8px; }
+        #screen-game .sheet .shbody .stepper button { width: 44px; height: 44px; }
+      }
 
       /* Research: the tech bar was a one-line strip; in the sheet it stacks. */
       #screen-game .sheet .techbar { display: block; padding: 0; background: none; border: 0; }
@@ -6068,6 +6106,7 @@ function renderSel() {
   var t = S.tiles[ui.sel];
   var terrainName = t.terrain === "capital" ? "Capital" : t.terrain === "town" ? "Town" :
     t.terrain === "hills" ? "Hills — defender +1" : "Plains";
+  var tapHint = "";
   var ownerTag = t.owner ? '<span class="tag ' + t.owner + '">' + SIDE_NAME[t.owner] + "</span>" : '<span class="tag">Unclaimed</span>';
   var html = '<div class="selhead"><span class="where">' + label(ui.sel) + "</span>" + ownerTag + "</div>" +
     "<p>" + terrainName + " · <b>" + t.armies + "</b> " + (t.armies === 1 ? "army" : "armies") + " here" +
@@ -6077,21 +6116,26 @@ function renderSel() {
 
   if (isHumanTurn() && t.owner === side && movable(t) > 0) {
     ui.moveCount = Math.max(1, Math.min(ui.moveCount, movable(t)));
-    html += '<div class="row"><span style="font-weight:600">Armies to send:</span>' +
+    /* 0380: stepper and its "of N ready" note share one compact row, so the build
+       buttons below it stay inside the dock instead of under a scroll edge. */
+    html += '<div class="row tight"><span class="lbl">Armies to send</span>' +
       '<span class="stepper"><button type="button" id="mcMinus" aria-label="Fewer armies">−</button>' +
       '<span class="val" id="mcVal">' + ui.moveCount + '</span>' +
       '<button type="button" id="mcPlus" aria-label="More armies">+</button></span>' +
-      '<span style="color:var(--ink-soft);font-size:.86rem">of ' + movable(t) + " ready</span></div>" +
-      "<p>Now tap an adjacent tile to move" + (true ? " or attack" : "") + ".</p>";
+      '<span class="aside">of ' + movable(t) + ' ready</span></div>';
+    tapHint = "Tap a tile to move or attack.";
   }
   if (isHumanTurn() && canBuildAt(t, side)) {
-    html += '<div class="row"><button type="button" class="btn nordb" id="buildBtn" ' +
+    html += '<div class="row tight"><button type="button" class="btn nordb" id="buildBtn" ' +
       (S.gold[side] < ARMY_COST ? "disabled" : "") + ">Build 1 army — " + ARMY_COST + " gold</button>" +
       '<button type="button" class="btn" id="buildMaxBtn" ' + (S.gold[side] < ARMY_COST ? "disabled" : "") + ">Build max (" + Math.floor(S.gold[side] / ARMY_COST) + ")</button></div>" +
-      "<p>New armies can't move until next turn. You have <b>" + S.gold[side] + " gold</b>.</p>";
+      '<p class="hint">New armies can\u2019t move until next turn \u2014 you have <b>' +
+      S.gold[side] + " gold</b>. " + tapHint + "</p>";
+    tapHint = "";
   } else if (isHumanTurn() && t.owner === side && (t.terrain === "capital" || t.terrain === "town") && t.acquiredPly >= S.ply) {
     html += "<p>Just captured — this stronghold can build from next turn.</p>";
   }
+  if (tapHint) html += '<p class="hint">' + tapHint + "</p>";
   html += strongholdChips(side);
   // 0372 Part C: only a changed panel is rebuilt; unchanged panels keep their DOM
   // and their already-bound listeners.
@@ -9529,6 +9573,7 @@ bootScreens();
     openSet[name] = true;
     if (fromAuto) el.setAttribute("data-auto", "1");
     refreshScrim();
+    refreshSelHead();
     fitBoard();
   }
 
@@ -9540,6 +9585,7 @@ bootScreens();
     el.classList.remove("open");
     openSet[name] = false;
     refreshScrim();
+    refreshSelHead();
     fitBoard();
   }
 
@@ -9585,11 +9631,22 @@ bootScreens();
      116 px off the board band, and the very next gesture after a tap is another tap
      on the board (choose a destination). The header is the affordance -- one tap
      opens it, and the board never moves under a finger mid-move. */
+  /* 0380: the dock header must describe its own state. It said "tap to open" while
+     the body was visibly open and scrolling, which is the confusion Stephen hit. */
+  function refreshSelHead() {
+    var t = $("sheetSelTitle");
+    if (t && selKey()) t.textContent = selHeadLabel(selKey());
+  }
+  function selHeadLabel(k) {
+    var open = selSheet && selSheet.classList.contains("open");
+    if (!k) return "Field orders \u2014 tap a stack";
+    return "Orders \u2014 " + k + (open ? " \u00b7 tap to close" : " \u00b7 tap to open");
+  }
   function syncSel() {
     var k = selKey();
     var title = $("sheetSelTitle");
     if (k) {
-      if (title) title.textContent = "Orders \u2014 " + k + " \u00b7 tap to open";
+      if (title) title.textContent = selHeadLabel(k);
       /* A tile that can BUILD opens the dock by itself: the build controls are the
          whole point of that selection, and building needs no board tap. A move
          selection stays collapsed so the board cannot shift under the second tap. */

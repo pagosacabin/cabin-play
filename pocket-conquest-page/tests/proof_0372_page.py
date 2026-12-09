@@ -367,21 +367,26 @@ def run():
           }
           var id = ids[0];
           var el = document.querySelector('#board [data-tile="' + id + '"]');
-          var mark = el.querySelector('.treasure-glyph .chest');
-          var r = el.getBoundingClientRect();
-          var un = Object.keys(S.tiles).filter(function (t) { return !S.tiles[t].treasure; })[0];
-          var er = document.querySelector('#board [data-tile="' + un + '"]');
-          var chests = document.querySelectorAll('#board .treasure-glyph .chest').length;
+          // 0374 Part D: the chest PIECE replaced the flat chest glyph on a revealed
+          // treasure tile, so the marker is now an <img class="chest-piece">. The check
+          // keeps its teeth by counting markers against revealed treasures and by
+          // requiring the marker to be the chest art, not a terrain glyph.
+          var mark = el.querySelector('.chest-piece');
+          var chests = document.querySelectorAll('#board .chest-piece').length;
+          var revealed = Object.keys(S.tiles).filter(function (t) {
+            return S.tiles[t].treasure && S.fog.nord.indexOf(t) >= 0;
+          }).length;
           var townG = document.querySelector('#board .tile.town .glyph:not(.treasure-glyph)');
-          var treG = el.querySelector('.treasure-glyph');
-          return {id: id, hasChest: !!mark, chests: chests, glyphs: document.querySelectorAll('#board .treasure-glyph').length,
+          return {id: id, hasChest: !!mark, chests: chests, revealed: revealed,
                   townGlyph: !!townG,
-                  distinctFromTown: !!(townG && treG && townG.innerHTML !== treG.innerHTML),
-                  caption: mark ? getComputedStyle(el.querySelector('.treasure-glyph'), '::after').content : null};
+                  townHasChest: !!document.querySelector('#board .tile.town .chest-piece'),
+                  src: mark ? String(mark.getAttribute('src')).slice(0, 22) : null,
+                  caption: (el.querySelector('.tname') || {}).textContent || null};
         }""")
         check("E1 a revealed treasure draws a captioned chest marker, unlike the town glyph",
-              tr["hasChest"] and tr["chests"] == tr["glyphs"] and tr["townGlyph"] and tr["distinctFromTown"],
-              str({k: tr[k] for k in ("chests", "glyphs", "hasChest", "townGlyph", "distinctFromTown", "caption")}))
+              tr["hasChest"] and tr["chests"] == tr["revealed"] and tr["townGlyph"] and
+              (not tr["townHasChest"]) and str(tr["src"]).startswith("data:image/webp") and bool(tr["caption"]),
+              str({k: tr[k] for k in ("chests", "revealed", "hasChest", "townGlyph", "townHasChest", "src", "caption")}))
         # fog test: unrevealed treasure renders no marker at all
         fogtr = pg.evaluate("""() => {
           var id = Object.keys(S.tiles).filter(function (t) { return S.tiles[t].treasure; })[0];
@@ -389,7 +394,7 @@ def run():
           if (ix >= 0) S.fog['nord'].splice(ix, 1);
           render();
           var el = document.querySelector('#board [data-tile="' + id + '"]');
-          var out = {fog: el.classList.contains('fog'), chests: el.querySelectorAll('.chest').length};
+          var out = {fog: el.classList.contains('fog'), chests: el.querySelectorAll('.chest-piece, .chest').length};
           S.fog['nord'].push(id); render();
           return out;
         }""")

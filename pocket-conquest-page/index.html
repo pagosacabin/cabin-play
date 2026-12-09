@@ -1777,6 +1777,15 @@
       .drama-on .tile .barb svg { width: 7px; height: 7px; }
       .drama-on .tile .barb .blwrap { font-size: inherit; }
       .drama-on .tile .barb .blwrap .bl { display: none; }
+      /* The chip is centred in a 23 x 13 px inscribed box, so its WIDTH has to be
+         bounded as well as its height: a three- or four-digit count steps the type
+         down (render sets .n3/.n4) and the hard cap below guarantees the geometry
+         even for a count no one expects to see. */
+      .drama-on .tile .armies,
+      .drama-on .tile .militia,
+      .drama-on .tile .barb { max-width: 64%; overflow: hidden; }
+      .drama-on .tile .ucount.n3, .drama-on .tile .blwrap.n3 { font-size: .5rem; }
+      .drama-on .tile .ucount.n4, .drama-on .tile .blwrap.n4 { font-size: .42rem; }
 
       /* Part E: a revealed treasure announces itself: a chest sigil on a gilt ring,
          deliberately unlike the town roof or the camp tent. */
@@ -5329,6 +5338,13 @@ function fadeVeil(node) {
   setTimeout(function () { if (veil.parentNode) veil.parentNode.removeChild(veil); }, 700);
 }
 
+// 0374 Part A: on the diamond the chip must fit a 23 x 13 px inscribed box, so a
+// three- or four-character count steps the type down instead of widening the chip
+// past its own tile. Flat boards never need it (their tiles are much wider).
+function chipCls(txt) {
+  var n = String(txt).length;
+  return n <= 2 ? "" : (n === 3 ? " n3" : " n4");
+}
 function renderBoard() {
   var human = isHumanTurn();
   var reach = {};
@@ -5404,26 +5420,27 @@ function renderBoard() {
         // number the growth rule moves. The army badge is only drawn when it says
         // something different (a stack held at the town).
         var militia = (seen && t.terrain === "town" && t.militia > 0)
-          ? '<span class="militia" title="town militia: it defends before the stack">\u2694' + t.militia + "</span>" : "";
+          ? '<span class="militia' + chipCls(t.militia) + '" title="town militia: it defends before the stack">\u2694' + t.militia + "</span>" : "";
         // 0372 Part D: the stack chit carries a rank of figures AND its count, so a
         // stack reads as units rather than a bare numbered circle. Same markup for
         // both courts and for barbarians; only the court colour differs.
         var armies = (seen && t.armies > 0 && !(t.terrain === "town" && t.militia === t.armies))
           ? '<span class="armies ' + t.owner + (militia ? " stacked" : "") + '">' + UNIT_FIG +
-            '<span class="ucount">' + t.armies + "</span></span>" : "";
+            '<span class="ucount' + chipCls(t.armies) + '">' + t.armies + "</span></span>" : "";
         // 0374 Part A: the diamond projects a cell to roughly a 23 x 13 px upright box,
         // which holds exactly one chip. A garrisoned town therefore prints militia and
         // stack in that one chip ("3+2" = stack 3, militia 2 -- the militia defends
         // first) rather than two chips, the second of which would paint on a neighbour.
         // Flat boards keep the two separate chips.
         if (dramaEnabled() && militia && armies) {
-          armies = armies.replace('<span class="ucount">' + t.armies + "</span>",
-            '<span class="ucount" title="stack + town militia">' + t.armies + "+" + t.militia + "</span>");
+          var joined = t.armies + "+" + t.militia;
+          armies = armies.replace('<span class="ucount' + chipCls(t.armies) + '">' + t.armies + "</span>",
+            '<span class="ucount' + chipCls(joined) + '" title="stack + town militia">' + joined + "</span>");
           militia = "";
         }
         var barb = (seen && t.barbarians > 0)
           ? '<span class="barb' + (t.camp ? " camp" : "") + '" title="barbarians: they attack after your turn">' +
-            BARB_ICON + '<span class="blwrap">b' + t.barbarians + (t.camp ? '<span class="bl"> camp</span>' : "") + "</span></span>" : "";
+            BARB_ICON + '<span class="blwrap' + chipCls("b" + t.barbarians) + '">b' + t.barbarians + (t.camp ? '<span class="bl"> camp</span>' : "") + "</span></span>" : "";
         aria = label(id) + (t.treasure ? " \u2014 " + treasureDesc(t) : "") + (seen && t.barbarians > 0 ? " \u2014 " + t.barbarians + " barbarians" : "") + (seen ? "" : " \u2014 mapped, unscouted");
         inner = '<span class="coord">' + id + "</span>" + glyph + sigil +
           '<span class="tname">' + (t.name || treasureLabel(t)) + "</span>" + armies + militia + barb;

@@ -163,6 +163,59 @@ def dist_out(p, q):
     return best
 
 
+
+def badge_masks(pg, geo, sx, sy):
+    """Hide each badge alone and diff the renders -> {tile: set((x, y))} page coords."""
+    out = {}
+    doc_w, doc_h = pg.evaluate("() => [document.documentElement.scrollWidth,"
+                               " document.documentElement.scrollHeight]")
+    for bad in geo["badges"]:
+        rx, ry, rw, rh = bad["rect"]
+        cx0 = max(0, min(int(rx + sx) - 10, doc_w - 4))
+        cy0 = max(0, min(int(ry + sy) - 10, doc_h - 4))
+        clip = {"x": cx0, "y": cy0,
+                "width": max(2, min(int(rw) + 20, doc_w - cx0)),
+                "height": max(2, min(int(rh) + 20, doc_h - cy0))}
+        a = np.array(Image.open(io.BytesIO(pg.screenshot(full_page=True, clip=clip)))
+                     .convert("RGB")).astype(int)
+        pg.evaluate(HIDE, bad["idx"])
+        pg.wait_for_timeout(70)
+        b = np.array(Image.open(io.BytesIO(pg.screenshot(full_page=True, clip=clip)))
+                     .convert("RGB")).astype(int)
+        pg.evaluate(SHOW)
+        pg.wait_for_timeout(40)
+        d = np.abs(a - b).max(axis=2)
+        ys, xs = np.where(d > 10)
+        out[bad["tile"]] = set(zip((xs + cx0).tolist(), (ys + cy0).tolist()))
+    return out
+
+
+def judge(q, mask_sets, tol=1.5):
+    outside, intrusions, worst = 0, {}, 0.0
+    for tile, pts in mask_sets.items():
+        own = q.get(tile)
+        if own is None:
+            continue
+        for (x, y) in pts:
+            p = (x + 0.5, y + 0.5)
+            if not inside(p, own):
+                dd = dist_out(p, own)
+                if dd > tol:
+                    outside += 1
+                    worst = max(worst, dd)
+            for other, oq in q.items():
+                if other == tile:
+                    continue
+                if inside(p, oq):
+                    intrusions[other] = intrusions.get(other, 0) + 1
+    overl = 0
+    keys = list(mask_sets)
+    for a_i in range(len(keys)):
+        for b_i in range(a_i + 1, len(keys)):
+            overl += len(mask_sets[keys[a_i]] & mask_sets[keys[b_i]])
+    return outside, intrusions, overl, sum(len(v) for v in mask_sets.values()), worst
+
+
 with sync_playwright() as pw:
     browser = pw.chromium.launch()
     pg = browser.new_page(viewport={"width": 390, "height": 844}, has_touch=True, is_mobile=True)
@@ -183,47 +236,8 @@ with sync_playwright() as pw:
             geo = pg.evaluate(GEO)
             sx, sy = pg.evaluate("() => [window.scrollX, window.scrollY]")
             q = {k: [[p[0] + sx, p[1] + sy] for p in v] for k, v in geo["quads"].items()}
-            mask_sets = {}
-            doc_w, doc_h = pg.evaluate("() => [document.documentElement.scrollWidth, document.documentElement.scrollHeight]")
-            for bad in geo["badges"]:
-                rx, ry, rw, rh = bad["rect"]
-                cx0 = max(0, min(int(rx + sx) - 10, doc_w - 4))
-                cy0 = max(0, min(int(ry + sy) - 10, doc_h - 4))
-                clip = {"x": cx0, "y": cy0,
-                        "width": max(2, min(int(rw) + 20, doc_w - cx0)),
-                        "height": max(2, min(int(rh) + 20, doc_h - cy0))}
-                a = np.array(Image.open(io.BytesIO(pg.screenshot(full_page=True, clip=clip))).convert("RGB")).astype(int)
-                pg.evaluate(HIDE, bad["idx"])
-                pg.wait_for_timeout(70)
-                b = np.array(Image.open(io.BytesIO(pg.screenshot(full_page=True, clip=clip))).convert("RGB")).astype(int)
-                pg.evaluate(SHOW)
-                pg.wait_for_timeout(40)
-                d = np.abs(a - b).max(axis=2)
-                ys, xs = np.where(d > 10)
-                mask_sets[bad["tile"]] = set(zip((xs + cx0).tolist(), (ys + cy0).tolist()))
-            outside, intrusions, worst = 0, {}, 0.0
-            for tile, pts in mask_sets.items():
-                own = q.get(tile)
-                if own is None:
-                    continue
-                for (x, y) in pts:
-                    p = (x + 0.5, y + 0.5)
-                    if not inside(p, own):
-                        dd = dist_out(p, own)
-                        if dd > 1.5:            # 1.5 px tolerance for edge AA
-                            outside += 1
-                            worst = max(worst, dd)
-                    for other, oq in q.items():
-                        if other == tile:
-                            continue
-                        if inside(p, oq):
-                            intrusions[other] = intrusions.get(other, 0) + 1
-            overl = 0
-            keys = list(mask_sets)
-            for a_i in range(len(keys)):
-                for b_i in range(a_i + 1, len(keys)):
-                    overl += len(mask_sets[keys[a_i]] & mask_sets[keys[b_i]])
-            npx = sum(len(v) for v in mask_sets.values())
+            mask_sets = badge_masks(pg, geo, sx, sy)
+            outside, intrusions, overl, npx, worst = judge(q, mask_sets)
             check("A %s %.1fx: no badge pixel outside its own tile quad" % (label, z),
                   outside == 0, "outside=%d worst=%.1fpx of %d badge px" % (outside, worst, npx))
             check("A %s %.1fx: no badge pixel inside another tile's quad" % (label, z),
@@ -232,6 +246,52 @@ with sync_playwright() as pw:
                   overl == 0, "overlap=%dpx" % overl)
             pg.screenshot(path=os.path.join(SHOTS, "%s-%s-%sx-boardshot.png"
                                             % (TAG, label, str(z).replace('.', '_'))), full_page=True)
+
+    # ---- A2: Nova's MINOR -- a long count must not widen the chip out of the tile
+    LONG_SETUP = """(o) => {
+      localStorage.setItem('pc-boardsize', '8');
+      setDrama(true);
+      localStorage.removeItem('pc-save');
+      S = newState(); S.winner = null; S.turn = 'nord'; S.ply = 1;
+      S.fogOn = true; S.fog = {nord: Object.keys(S.tiles), ember: []};
+      S.tiles['D4'].owner = 'nord'; S.tiles['D4'].armies = 1234; S.tiles['D4'].spent = 0;
+      S.tiles['E4'].owner = 'nord'; S.tiles['E4'].armies = 99; S.tiles['E4'].spent = 0;
+      // a garrisoned town: the merged chip carries the widest label this build can make
+      var town = Object.keys(S.tiles).filter(function (id) { return S.tiles[id].terrain === 'town'; })[0];
+      if (town) { S.tiles[town].owner = 'nord'; S.tiles[town].militia = 999; S.tiles[town].armies = 1234; }
+      S.tiles['D5'].barbarians = 123; S.tiles['D5'].camp = true;
+      ui.started = true; ui.mode = 'friend'; ui.localSide = 'nord';
+      ui.sel = null; ui.assault = null; ui.busy = false;
+      showScreen('game'); zoomReset(); render(); window.scrollTo(0, 0);
+    }"""
+    for z in (1, 2.5):
+        pg.evaluate(LONG_SETUP)
+        pg.wait_for_timeout(250)
+        pg.evaluate("(z) => { zoomTo(z); window.scrollTo(0, 0); }", z)
+        pg.wait_for_timeout(220)
+        geo = pg.evaluate(GEO)
+        sx, sy = pg.evaluate("() => [window.scrollX, window.scrollY]")
+        q = {k: [[p[0] + sx, p[1] + sy] for p in v] for k, v in geo["quads"].items()}
+        mask_sets = badge_masks(pg, geo, sx, sy)
+        outside, intrusions, overl, npx, worst = judge(q, mask_sets)
+        labels = pg.evaluate("() => [].slice.call(document.querySelectorAll('#board .armies, #board .militia, #board .barb'))"
+                             ".map(function (e) { return e.textContent.trim(); }).filter(function (t, i, a) { return a.indexOf(t) === i; })")
+        check("A2 long counts %.1fx: still inside its own tile" % z, outside == 0,
+              "outside=%d worst=%.1fpx | labels=%s" % (outside, worst, labels))
+        check("A2 long counts %.1fx: still off every neighbour" % z, not intrusions,
+              "intrusions=%s" % (intrusions or "none"))
+        # containment must not be bought by clipping the number: the count has to
+        # still be fully painted inside its chip at every zoom.
+        clipinfo = pg.evaluate("""() => [].slice.call(document.querySelectorAll('#board .armies, #board .militia, #board .barb'))
+          .filter(function (e) { return e.textContent.trim().length > 2; })
+          .map(function (e) { var c = e.querySelector('.ucount') || e;
+            return {txt: e.textContent.trim(), clipped: c.scrollWidth > c.clientWidth + 1,
+                    fs: getComputedStyle(c).fontSize}; })""")
+        clipped = [c for c in clipinfo if c["clipped"]]
+        check("A2 long counts %.1fx: no count is clipped to fit" % z, not clipped,
+              "clipped=%s" % (clipped or "none"))
+        pg.screenshot(path=os.path.join(SHOTS, "%s-long-%sx.png" % (TAG, str(z).replace('.', '_'))),
+                      full_page=True)
 
     # ---------------------------------------------------------------- B: highlight
     for drama in (True, False):

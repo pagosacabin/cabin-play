@@ -1,0 +1,19 @@
+[10:01:08] R0=51.3 kOhm  a_base=0.388 V  a_low=0.668 V
+[10:01:08]   set Bench Inject A0 = 0.388
+[10:01:30]   cleared: alarm=False state=disarmed
+[10:01:30] FAULT CASE: A0 = 0.000 V (open divider); expect fault after 20 s window + 10 s dwell
+[10:01:30]   set Bench Inject A0 = 0.0
+[10:01:35]   t+   5s A0avg=0.3104 Rs=66.70594024658203 fault=False state=disarmed
+[10:01:40]   t+  10s A0avg=0.2134 Rs=101.57227325439453 fault=False state=disarmed
+[10:01:45]   t+  15s A0avg=0.1164 Rs=194.54916381835938 fault=False state=disarmed
+[10:01:50]   t+  20s A0avg=0.0194 Rs=603.6475219726562 fault=False state=disarmed
+[10:01:55]   t+  25s A0avg=0.0000 Rs=nan fault=False state=disarmed
+[10:02:00]   t+  30s A0avg=0.0000 Rs=nan fault=True state=disarmed
+[10:02:00]   FAULT RAISED after 30.00964879989624 s
+[10:02:00] FAULT CLEAR: back to the ADC
+[10:02:00]   set Bench Inject A0 = -1.0
+[10:02:02]   fault cleared after 2 s
+[10:02:02]   EVENT LOG: 09:55:34 ALARM trip: ratio 0.55 <= 0.55 | 09:55:34 WIFI-DOWN begin (45 s) | 09:56:19 WIFI-DOWN end, link requested | 09:57:27 ACK + Rs recovered (1.00): cleared | 09:57:58 FAULT raised (A0 out of 0.02..2.00 V) | 09:58:02 FAULT cleared | 10:01:58 FAULT raised (A0 out of 0.02..2.00 V) | 
+[10:02:02] leave the rig disarmed and on the ADC
+[10:02:02]   switch Alarm Enabled = False
+[10:02:04]   final: alarm=False fault=False state=disarmed Rs=425.8473815917969 A1=0.5604375004768372 A2=0.562125027179718 A3=0.5563125014305115

@@ -1,0 +1,66 @@
+[09:51:34] ======================================================================
+[09:51:34] connect
+[09:51:37] entities: 26
+[09:51:37] snapshot: {'MQ-6 Rs': 51.849945068359375, 'Rs over R0': 0.9587992429733276, 'A0 Averaged': 0.3849656879901886, 'MQ-6 Sensor Volts': 0.8084081411361694, 'ADS A1 (parked)': 0.5506874918937683, 'ADS A2 (parked)': 0.5656874775886536, 'ADS A3 (parked)': 0.5591250061988831, 'Propane Alarm': False, 'Sensor Fault': False, 'Alarm State': 'disarmed', 'Uptime': 3.0480000972747803}
+[09:51:37] CASE 0 baseline: 30 s clean-air sampling (window 20 s)
+[09:52:07]   Rs over 30 s: mean 51.30 kOhm, sd 0.24, min 51.02, max 51.85
+[09:52:07]   capturing baseline R0 = 51.3 kOhm
+[09:52:07]   set R0 Baseline = 51.3
+[09:52:09]   R0 Baseline entity = 51.3, ratio = 1.0018022060394287
+[09:52:09]   switch Alarm Enabled = True
+[09:52:11]   state after arm: idle
+[09:52:11] CASE B spike-only: one 1 s dip to ratio 0.45, then back to baseline
+[09:52:11]   set Bench Inject A0 = 0.72
+[09:52:13]   set Bench Inject A0 = 0.388
+[09:52:38]   after spike: alarm=False rs_over_r0=1.0012621879577637
+[09:52:38] CASE A sustained: hold ratio 0.50 for 35 s (trip 0.55)
+[09:52:38]   set Bench Inject A0 = 0.668
+[09:52:55]   alarm tripped: True at ratio 0.5811939239501953
+[09:52:58]   event log: 09:52:55 ALARM trip: ratio 0.55 <= 0.55 | 
+[09:52:58] CASE C ack-while-below-reset: acknowledge at ratio ~0.50, expect 60 s quiet then re-sound
+[09:52:58]   press Acknowledge Alarm
+[09:53:02]   after ack: alarm=False state=quiet (acked, gas present)
+[09:53:59]   re-sounded=True after 57.6 s of quiet (expected ~60 s)
+[09:53:59]   event log: 09:52:55 ALARM trip: ratio 0.55 <= 0.55 | 09:52:58 ACK while gas present (0.53): quiet 60 s | 
+[09:53:59] CASE D ack-after-recovery: back to ratio 1.0, then acknowledge -> clear
+[09:53:59]   set Bench Inject A0 = 0.388
+[09:54:25]   before ack: alarm=True ratio=1.0012621879577637 (still latched)
+[09:54:25]   press Acknowledge Alarm
+[09:54:28]   after ack: alarm=False state=idle
+[09:54:28]   event log: 09:52:55 ALARM trip: ratio 0.55 <= 0.55 | 09:52:58 ACK while gas present (0.53): quiet 60 s | 09:53:59 quiet ended, gas still present: RE-SOUND ratio 0.50 | 09:54:25 ACK + Rs recovered (1.00): cleared | 
+[09:54:28] CASE E fault guard: inject A0 = 0.000 V (open divider) for 14 s
+[09:54:28]   set Bench Inject A0 = 0.0
+[09:54:54]   fault raised: None; state=idle
+[09:54:54]   set Bench Inject A0 = -1.0
+[09:54:54]   fault cleared after returning to ADC: False
+[09:54:54]   event log: 09:52:55 ALARM trip: ratio 0.55 <= 0.55 | 09:52:58 ACK while gas present (0.53): quiet 60 s | 09:53:59 quiet ended, gas still present: RE-SOUND ratio 0.50 | 09:54:25 ACK + Rs recovered (1.00): cleared | 
+[09:54:54] CASE F tunables: set averaging window 5 s, confirm entity, then restart + re-read
+[09:54:54]   set Averaging Window = 5
+[09:54:56]   window now 5.0 s
+[09:54:56]   press Restart
+[09:55:14]   after reboot: window=5.0 trip=0.55 reset=0.75 R0=51.3 armed=True uptime=5.038000106811523
+[09:55:14]   set Averaging Window = 20
+[09:55:14]   set Bench Inject A0 = 0.388
+[09:55:17]   restored window=20.0
+[09:55:17] CASE G autonomy: trip the alarm, drop WiFi 45 s, read back the event log
+[09:55:17]   set Bench Inject A0 = 0.668
+[09:55:34]   alarm active before the WiFi drop: True
+[09:55:34]   press WiFi Off 45s (autonomy test)
+propane-bench-test-32 @ 192.168.1.234: disconnect request failed
+Traceback (most recent call last):
+  File "aioesphomeapi/connection.py", line 1065, in aioesphomeapi.connection.APIConnection.send_messages_await_response_complex
+TimeoutError
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "aioesphomeapi/connection.py", line 1353, in aioesphomeapi.connection.APIConnection.disconnect
+  File "aioesphomeapi/connection.py", line 1082, in send_message_await_response
+  File "aioesphomeapi/connection.py", line 1070, in send_messages_await_response_complex
+aioesphomeapi.core.TimeoutAPIError: Timeout waiting for DisconnectResponse after 10.0s
+[09:55:44]   waiting 60 s with the link down (no host in the loop)
+[09:56:47]   reconnected; alarm still active: True state=alarming
+[09:56:47]   EVENT LOG: 09:55:34 ALARM trip: ratio 0.55 <= 0.55 | 09:55:34 WIFI-DOWN begin (45 s) | 09:56:19 WIFI-DOWN end, link requested | 
+[09:56:47]   snapshot: {'MQ-6 Rs': 25.642993927001953, 'Rs over R0': 0.4998634457588196, 'A0 Averaged': 0.6680001020431519, 'MQ-6 Sensor Volts': 1.40280020236969, 'ADS A1 (parked)': 0.5609999895095825, 'ADS A2 (parked)': 0.562125027179718, 'ADS A3 (parked)': 0.5461875200271606, 'Propane Alarm': True, 'Sensor Fault': False, 'Alarm State': 'alarming', 'Uptime': 65.03800201416016}
+[09:56:47] done
+[09:56:47] ======================================================================

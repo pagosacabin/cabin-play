@@ -1,0 +1,545 @@
+# 0377 — propane alarm: empirical threshold + latch-until-acknowledged.
+#
+# Builds on 0367.1 (burn-in + Rs/R0 trip) and adds the four things 0377 asks for:
+#
+#   1. LATCH UNTIL ACKNOWLEDGED.  Gas makes Rs FALL, so a trip is ratio <= trip.
+#      Recovery alone does NOT silence it: the alarm stays latched until an
+#      explicit Acknowledge. An ack while Rs is still below the reset fraction
+#      (0.75 of R0) buys a 60 s quiet window only; if gas is still present when
+#      the window ends, the alarm re-sounds.
+#
+#   2. HA TUNABLES, INCLUDING THE AVERAGING WINDOW.  trip fraction, reset
+#      fraction and averaging window (seconds) are number entities that persist
+#      across reboot. Averaging is done here (1 s samples) rather than by an
+#      ESPHome filter, because a filter's window cannot be changed at runtime.
+#
+#   3. SENSOR-FAULT GUARD.  A0 outside 0.02..2.00 V for 10 consecutive seconds
+#      (open divider -> 0 V, shorted/rail -> >2 V) raises "Sensor Fault" and a
+#      distinct LED pattern. It never silently reads as clean air.
+#
+#   4. OUTPUTS.  LED on GPIO25, passive piezo on GPIO26 driven by LEDC at
+#      2700 Hz (a passive buzzer needs a tone, not a level).
+#
+# BENCH INJECTION.  Number "Bench Inject A0" (-1 = off) overrides the measured
+# A0 volts inside the same pipeline the ADC feeds, so the four logic cases and
+# the fault guard can be driven without moving a wire. This is the "or
+# equivalent" in the task's bench-proof criterion; no physical resistor
+# substitution was performed. The override does not touch the ADC, so it is a
+# logic proof, not an ADC proof.
+#
+# ALARM IS DISARMED BY DEFAULT.  R0 must be captured from the settled baseline
+# and A1/A2/A3 parked before it is armed.
+#
+# Wiring (unchanged from 0366b/0367):
+#   ADS1115  VDD 3V3, GND GND, SDA GPIO21, SCL GPIO22, ADDR GND
+#   MQ-6     heater (pins 2/5) -> 5 V and GND; A -> 5 V, B -> RL 10k -> GND
+#            A0 taps that node through the 100k/100k divider
+#   LED      GPIO25 -> 330R -> LED -> GND
+#   Buzzer   GPIO26 -> 100R -> piezo -> GND
+#
+# Rs = RL * (Vcc - Vs) / Vs,  Vs = A0 * divider_scale
+
+substitutions:
+  device_name: propane-bench-test-32
+  friendly_name: Propane Bench Test 32
+  fw_version: "0377.1"
+
+  sensor_vcc: "5.0"        # electrode supply rail, measured at the sensor
+  load_resistor_k: "10.0"  # RL in kOhm
+  divider_scale: "2.1"     # ADS volts -> sensor node volts (100k loading)
+
+  pin_led: GPIO25
+  pin_buzz: GPIO26
+
+esphome:
+  name: ${device_name}
+  friendly_name: ${friendly_name}
+  project:
+    name: nordtronics.propane
+    version: ${fw_version}
+  on_boot:
+    priority: -100
+    then:
+      - lambda: |-
+          ESP_LOGI("alarm377", "boot %s: state=%d armed=%s R0=%.1f kOhm trip=%.2f reset=%.2f window=%.0fs",
+                   "${fw_version}", id(alarm_state), id(alarm_enabled) ? "yes" : "no",
+                   id(r0_kohm), id(trip_fraction).state, id(reset_fraction).state,
+                   id(window_s).state);
+
+esp32:
+  board: esp32doit-devkit-v1
+  framework:
+    type: esp-idf
+
+wifi:
+  ap:
+    ssid: "${device_name} setup"
+    password: "provision-me"
+    ap_timeout: 60s
+
+captive_portal:
+
+logger:
+  level: INFO
+
+api:
+  encryption:
+    key: !secret api_encryption_key
+
+ota:
+  - platform: esphome
+
+time:
+  - platform: sntp
+    id: sntp_time
+    timezone: America/Denver
+
+i2c:
+  sda: GPIO21
+  scl: GPIO22
+  scan: true
+  frequency: 100kHz
+
+ads1115:
+  - address: 0x48
+
+# --- state that must survive a reboot ---
+globals:
+  - id: r0_kohm
+    type: float
+    restore_value: true
+    initial_value: "0.0"
+  - id: alarm_enabled
+    type: bool
+    restore_value: true
+    initial_value: "false"
+  # 0 idle, 1 alarming, 2 quiet (ack accepted while gas present)
+  - id: alarm_state
+    type: int
+    restore_value: false
+    initial_value: "0"
+  - id: quiet_until
+    type: uint32_t
+    restore_value: false
+    initial_value: "0"
+  # -1 = off; anything >= 0 overrides the measured A0 volts
+  - id: sim_a0
+    type: float
+    restore_value: false
+    initial_value: "-1.0"
+  - id: fault_count
+    type: int
+    restore_value: false
+    initial_value: "0"
+  - id: fault_active
+    type: bool
+    restore_value: false
+    initial_value: "false"
+  - id: pattern_tick
+    type: uint32_t
+    restore_value: false
+    initial_value: "0"
+  - id: a0_buf
+    type: std::vector<float>
+    restore_value: false
+  - id: event_log
+    type: std::string
+    restore_value: false
+
+sensor:
+  - platform: uptime
+    name: "Uptime"
+    update_interval: 60s
+
+  - platform: wifi_signal
+    name: "WiFi Signal"
+    update_interval: 60s
+
+  # 1 s sampling; averaging is done in the interval below so the window is tunable.
+  - platform: ads1115
+    id: a0_ads
+    multiplexer: A0_GND
+    gain: 6.144
+    name: "ADS A0"
+    update_interval: 1s
+
+  # Parked diagnostics: after 10k to GND these must read ~0.000 V.
+  - platform: ads1115
+    multiplexer: A1_GND
+    gain: 6.144
+    name: "ADS A1 (parked)"
+    update_interval: 10s
+  - platform: ads1115
+    multiplexer: A2_GND
+    gain: 6.144
+    name: "ADS A2 (parked)"
+    update_interval: 10s
+  - platform: ads1115
+    multiplexer: A3_GND
+    gain: 6.144
+    name: "ADS A3 (parked)"
+    update_interval: 10s
+
+  - platform: template
+    id: a0_avg
+    name: "A0 Averaged"
+    unit_of_measurement: "V"
+    accuracy_decimals: 4
+    update_interval: 1s
+    lambda: |-
+      const auto &b = id(a0_buf);
+      if (b.empty()) return NAN;
+      float sum = 0.0f; int n = 0;
+      for (float v : b) { if (!isnan(v)) { sum += v; n++; } }
+      if (n == 0) return NAN;
+      return sum / n;
+
+  - platform: template
+    id: sensor_volts
+    name: "MQ-6 Sensor Volts"
+    unit_of_measurement: "V"
+    accuracy_decimals: 3
+    update_interval: 1s
+    lambda: |-
+      if (isnan(id(a0_avg).state)) return NAN;
+      return id(a0_avg).state * ${divider_scale};
+
+  - platform: template
+    id: rs_kohm
+    name: "MQ-6 Rs"
+    unit_of_measurement: "kΩ"
+    accuracy_decimals: 1
+    update_interval: 1s
+    lambda: |-
+      const float vs = id(a0_avg).state * ${divider_scale};
+      if (isnan(vs) || vs <= 0.01f) return NAN;
+      if (vs >= ${sensor_vcc}) return 0.0f;
+      return ${load_resistor_k} * (${sensor_vcc} - vs) / vs;
+
+  - platform: template
+    id: rs_ratio
+    name: "Rs over R0"
+    accuracy_decimals: 2
+    update_interval: 1s
+    lambda: |-
+      const float r0 = id(r0_kohm);
+      if (r0 <= 0.1f || isnan(id(rs_kohm).state)) return NAN;
+      return id(rs_kohm).state / r0;
+
+  # One point per hour: the settling curve, without needing 10 s resolution.
+  - platform: template
+    id: rs_hourly
+    name: "Rs Hourly Sample"
+    unit_of_measurement: "kΩ"
+    accuracy_decimals: 1
+    update_interval: 1h
+    lambda: return id(rs_kohm).state;
+
+# --- hourly burn-in log line (the burn-in did not stop for this rung) ---
+interval:
+  - interval: 1h
+    then:
+      - lambda: |-
+          ESP_LOGI("burnin",
+                   "H+%u  Rs=%.1f kOhm  Vs=%.3f V  A0avg=%.4f V  R0=%.1f  ratio=%.2f",
+                   (unsigned)(millis() / 3600000ULL),
+                   id(rs_kohm).state, id(sensor_volts).state, id(a0_avg).state,
+                   id(r0_kohm), id(rs_ratio).state);
+
+  # --- 1 s: sample, average, fault guard, alarm decision ---
+  - interval: 1s
+    then:
+      - lambda: |-
+          // 1. sample (injection overrides the ADC value, same pipeline after this)
+          float v = id(a0_ads).state;
+          if (id(sim_a0) >= 0.0f) v = id(sim_a0);
+          id(a0_buf).push_back(v);
+          int win = (int) id(window_s).state;
+          if (win < 1) win = 1;
+          while ((int) id(a0_buf).size() > win) id(a0_buf).erase(id(a0_buf).begin());
+
+          // 2. average, then the fault guard on that average
+          float sum = 0.0f; int n = 0;
+          for (float x : id(a0_buf)) { if (!isnan(x)) { sum += x; n++; } }
+          const float a0 = (n > 0) ? (sum / (float) n) : NAN;
+          const bool bad = isnan(a0) || a0 < 0.02f || a0 > 2.00f;
+          if (bad) { if (id(fault_count) < 1000) id(fault_count)++; }
+          else id(fault_count) = 0;
+          const bool was_fault = id(fault_active);
+          id(fault_active) = id(fault_count) >= 10;
+          if (id(fault_active) != was_fault) {
+            id(fault_bs).publish_state(id(fault_active));
+            id(log_add).execute(id(fault_active) ? std::string("FAULT raised (A0 out of 0.02..2.00 V)")
+                                                 : std::string("FAULT cleared"));
+            if (id(fault_active)) ESP_LOGE("alarm377", "SENSOR FAULT: A0avg=%.4f V", a0);
+            else ESP_LOGI("alarm377", "sensor fault cleared");
+          }
+
+          // 3. Rs and ratio, computed from this same average
+          if (isnan(a0)) return;
+          const float vs = a0 * ${divider_scale};
+          if (vs <= 0.01f) return;
+          const float rs = ${load_resistor_k} * (${sensor_vcc} - vs) / vs;
+          const float ratio = (id(r0_kohm) > 0.1f) ? (rs / id(r0_kohm)) : NAN;
+
+          // 4. alarm decision (disarmed, or faulted, means no alarm)
+          if (!id(alarm_enabled)) {
+            id(alarm_state) = 0;
+          } else if (id(fault_active)) {
+            if (id(alarm_state) != 0) {
+              id(alarm_state) = 0;
+              id(log_add).execute(std::string("alarm suppressed: sensor fault"));
+            }
+          } else if (!isnan(ratio)) {
+            if (id(alarm_state) == 0 && ratio <= id(trip_fraction).state) {
+              id(alarm_state) = 1;
+              char m[72]; snprintf(m, sizeof(m), "ALARM trip: ratio %.2f <= %.2f",
+                                   ratio, id(trip_fraction).state);
+              id(log_add).execute(std::string(m));
+              ESP_LOGW("alarm377", "ALARM trip ratio=%.2f", ratio);
+            } else if (id(alarm_state) == 2 && (int32_t)(millis() - id(quiet_until)) >= 0) {
+              if (ratio >= id(reset_fraction).state) {
+                id(alarm_state) = 0;
+                id(log_add).execute(std::string("quiet ended, Rs recovered: cleared"));
+              } else {
+                id(alarm_state) = 1;
+                char m[80]; snprintf(m, sizeof(m), "quiet ended, gas still present: RE-SOUND ratio %.2f",
+                                     ratio);
+                id(log_add).execute(std::string(m));
+                ESP_LOGW("alarm377", "quiet ended, re-sound ratio=%.2f", ratio);
+              }
+            }
+          }
+          id(alarm_bs).publish_state(id(alarm_state) == 1);
+
+  # --- 250 ms: output patterns ---
+  - interval: 250ms
+    then:
+      - lambda: |-
+          id(pattern_tick)++;
+          const uint32_t t = id(pattern_tick);
+          if (id(fault_active)) {
+            // double blink: 2Hz pairs -- visibly different from the alarm
+            const bool on = (t % 8) < 2 || ((t % 8) >= 3 && (t % 8) < 5);
+            if (on) id(led).turn_on(); else id(led).turn_off();
+            id(buzzer).turn_off();
+          } else if (id(alarm_state) == 1) {
+            id(led).turn_on();
+            if ((t % 4) < 3) id(buzzer).turn_on(); else id(buzzer).turn_off();  // 750/250 ms
+          } else {
+            id(led).turn_off();
+            id(buzzer).turn_off();
+          }
+
+# --- HA-adjustable alarm parameters ---
+number:
+  - platform: template
+    name: "Alarm Trip Fraction"
+    id: trip_fraction
+    optimistic: true
+    restore_value: true
+    initial_value: 0.55
+    min_value: 0.30
+    max_value: 0.95
+    step: 0.01
+    mode: box
+    icon: mdi:gas-cylinder
+
+  - platform: template
+    name: "Alarm Reset Fraction"
+    id: reset_fraction
+    optimistic: true
+    restore_value: true
+    initial_value: 0.75
+    min_value: 0.40
+    max_value: 1.20
+    step: 0.01
+    mode: box
+    icon: mdi:restart
+
+  - platform: template
+    name: "Averaging Window"
+    id: window_s
+    optimistic: true
+    restore_value: true
+    initial_value: 20
+    min_value: 5
+    max_value: 60
+    step: 1
+    unit_of_measurement: "s"
+    mode: box
+    icon: mdi:timer-outline
+    on_value:
+      - lambda: ESP_LOGI("alarm377", "averaging window -> %.0f s", x);
+
+  - platform: template
+    name: "R0 Baseline"
+    id: r0_number
+    optimistic: true
+    restore_value: true
+    initial_value: 0.0
+    min_value: 0.0
+    max_value: 500.0
+    step: 0.1
+    unit_of_measurement: "kΩ"
+    mode: box
+    icon: mdi:chart-bell-curve
+    on_value:
+      - lambda: id(r0_kohm) = x;
+
+  # Bench-only: -1 = use the ADC. >= 0 overrides A0 volts for logic testing.
+  - platform: template
+    name: "Bench Inject A0"
+    id: sim_a0_number
+    optimistic: true
+    restore_value: false
+    initial_value: -1.0
+    min_value: -1.0
+    max_value: 4.0
+    step: 0.01
+    unit_of_measurement: "V"
+    mode: box
+    icon: mdi:test-tube
+    on_value:
+      - lambda: |-
+          id(sim_a0) = x;
+          ESP_LOGI("alarm377", "injection -> A0 %.2f V (%s)", x, x < 0 ? "ADC" : "override");
+
+switch:
+  - platform: template
+    name: "Alarm Enabled"
+    id: alarm_enable_sw
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+    icon: mdi:shield-check
+    on_turn_on:
+      - lambda: |-
+          id(alarm_enabled) = true;
+          ESP_LOGI("alarm377", "alarm ARMED: trip %.0f%%, reset %.0f%%, window %.0f s",
+                   100.0f * id(trip_fraction).state, 100.0f * id(reset_fraction).state,
+                   id(window_s).state);
+    on_turn_off:
+      - lambda: |-
+          id(alarm_enabled) = false;
+          id(alarm_state) = 0;
+          ESP_LOGI("alarm377", "alarm disarmed");
+
+output:
+  - platform: ledc
+    id: buzzer
+    pin: ${pin_buzz}
+    frequency: 2700Hz
+  - platform: gpio
+    id: led
+    pin: ${pin_led}
+
+button:
+  - platform: restart
+    name: "Restart"
+
+  - platform: template
+    name: "Capture Baseline (R0 = current Rs)"
+    icon: mdi:crosshairs-gps
+    on_press:
+      - lambda: |-
+          const float rs = id(rs_kohm).state;
+          if (!isnan(rs) && rs > 1.0f) {
+            id(r0_kohm) = rs;
+            id(r0_number).publish_state(rs);
+            char m[64]; snprintf(m, sizeof(m), "baseline captured R0=%.1f kOhm", rs);
+            id(log_add).execute(std::string(m));
+            ESP_LOGI("alarm377", "baseline captured R0=%.1f", rs);
+          } else {
+            ESP_LOGW("alarm377", "baseline NOT captured: Rs not usable");
+          }
+
+  # 0377 latch policy: an ack only clears the alarm when Rs has recovered.
+  # While gas is still present it buys a 60 s quiet window, then re-sounds.
+  - platform: template
+    name: "Acknowledge Alarm"
+    icon: mdi:alarm-off
+    on_press:
+      - lambda: |-
+          const float ratio = id(rs_ratio).state;
+          if (id(alarm_state) != 1) {
+            ESP_LOGI("alarm377", "ack ignored: not in alarm");
+            return;
+          }
+          if (!isnan(ratio) && ratio >= id(reset_fraction).state) {
+            id(alarm_state) = 0;
+            char m[72]; snprintf(m, sizeof(m), "ACK + Rs recovered (%.2f): cleared", ratio);
+            id(log_add).execute(std::string(m));
+            ESP_LOGI("alarm377", "ACK cleared alarm at ratio=%.2f", ratio);
+          } else {
+            id(alarm_state) = 2;
+            id(quiet_until) = millis() + 60000;
+            char m[80]; snprintf(m, sizeof(m), "ACK while gas present (%.2f): quiet 60 s", ratio);
+            id(log_add).execute(std::string(m));
+            ESP_LOGI("alarm377", "ACK -> quiet 60 s at ratio=%.2f", ratio);
+          }
+
+  # Autonomy proof: the alarm path must not need WiFi or HA. With the alarm
+  # active this drops WiFi for 45 s; the on-device decision keeps running and
+  # every event is recorded in "Event Log", republished when the link returns.
+  - platform: template
+    name: "WiFi Off 45s (autonomy test)"
+    icon: mdi:wifi-off
+    on_press:
+      - lambda: id(log_add).execute(std::string("WIFI-DOWN begin (45 s)"));
+      - wifi.disable:
+      - delay: 45s
+      - wifi.enable:
+      - lambda: id(log_add).execute(std::string("WIFI-DOWN end, link requested"));
+
+binary_sensor:
+  - platform: template
+    name: "Propane Alarm"
+    id: alarm_bs
+    device_class: gas
+    lambda: return id(alarm_state) == 1;
+
+  - platform: template
+    name: "Sensor Fault"
+    id: fault_bs
+    device_class: problem
+    lambda: return id(fault_active);
+
+text_sensor:
+  - platform: wifi_info
+    ip_address:
+      name: "IP Address"
+
+  - platform: template
+    name: "Alarm State"
+    id: state_ts
+    update_interval: 1s
+    lambda: |-
+      switch (id(alarm_state)) {
+        case 1: return std::string("alarming");
+        case 2: return std::string("quiet (acked, gas present)");
+        default: return id(alarm_enabled) ? (id(fault_active) ? std::string("fault") : std::string("idle"))
+                                          : std::string("disarmed");
+      }
+
+  # Ring of the last events, so the WiFi-down window can be read back.
+  - platform: template
+    name: "Event Log"
+    id: event_log_ts
+    update_interval: 5s
+    lambda: return id(event_log);
+
+script:
+  - id: log_add
+    mode: queued
+    parameters:
+      msg: string
+    then:
+      - lambda: |-
+          char nowbuf[12];
+          auto now = id(sntp_time).now();
+          if (now.is_valid()) snprintf(nowbuf, sizeof(nowbuf), "%02d:%02d:%02d",
+                                       now.hour, now.minute, now.second);
+          else snprintf(nowbuf, sizeof(nowbuf), "H+%lus", (unsigned long)(millis() / 1000));
+          id(event_log) += std::string(nowbuf) + " " + msg + " | ";
+          if (id(event_log).size() > 700)
+            id(event_log) = id(event_log).substr(id(event_log).size() - 700);

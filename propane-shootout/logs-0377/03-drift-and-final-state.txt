@@ -1,0 +1,26 @@
+[09:58:50] clean-air drift sample, 120 s, no injection
+[09:59:00]   t+ 10s Rs=54.80 kOhm  A0avg=0.3674 V  A1=0.5578 A2=0.5612 A3=0.5563
+[09:59:10]   t+ 20s Rs=54.47 kOhm  A0avg=0.3695 V  A1=0.5573 A2=0.5535 A3=0.5486
+[09:59:20]   t+ 30s Rs=54.36 kOhm  A0avg=0.3700 V  A1=0.5501 A2=0.5604 A3=0.5486
+[09:59:30]   t+ 40s Rs=54.26 kOhm  A0avg=0.3704 V  A1=0.5578 A2=0.5533 A3=0.5561
+[09:59:40]   t+ 50s Rs=54.34 kOhm  A0avg=0.3701 V  A1=0.5580 A2=0.5616 A3=0.5552
+[09:59:50]   t+ 60s Rs=54.16 kOhm  A0avg=0.3711 V  A1=0.5516 A2=0.5616 A3=0.5554
+[10:00:00]   t+ 70s Rs=54.30 kOhm  A0avg=0.3703 V  A1=0.5593 A2=0.5623 A3=0.5556
+[10:00:10]   t+ 80s Rs=54.40 kOhm  A0avg=0.3698 V  A1=0.5595 A2=0.5619 A3=0.5541
+[10:00:20]   t+ 90s Rs=54.21 kOhm  A0avg=0.3708 V  A1=0.5597 A2=0.5552 A3=0.5535
+[10:00:30]   t+100s Rs=54.28 kOhm  A0avg=0.3695 V  A1=0.5608 A2=0.5629 A3=0.5452
+[10:00:40]   t+110s Rs=54.49 kOhm  A0avg=0.3692 V  A1=0.5616 A2=0.5629 A3=0.5452
+[10:00:50]   t+120s Rs=54.41 kOhm  A0avg=0.3703 V  A1=0.5543 A2=0.5629 A3=0.5452
+[10:00:50]   first=54.80 last=54.41 delta=-0.39 kOhm (-0.7% over 12 samples)
+[10:00:50] final state:
+[10:00:50]   Alarm Enabled: False
+[10:00:50]   Alarm Trip Fraction: 0.55
+[10:00:50]   Alarm Reset Fraction: 0.75
+[10:00:50]   Averaging Window: 20.0
+[10:00:50]   R0 Baseline: 0.0
+[10:00:50]   Bench Inject A0: -1.0
+[10:00:50]   Propane Alarm: False
+[10:00:50]   Sensor Fault: False
+[10:00:50]   Alarm State: disarmed
+[10:00:50]   Event Log: 09:55:34 ALARM trip: ratio 0.55 <= 0.55 | 09:55:34 WIFI-DOWN begin (45 s) | 09:56:19 WIFI-DOWN end, link requested | 09:57:27 ACK + Rs recovered (1.00): cleared | 09:57:58 FAULT raised (A0 out of 0.02..2.00 V) | 09:58:02 FAULT cleared | 
+[10:00:50]   Uptime: 305.0379943847656

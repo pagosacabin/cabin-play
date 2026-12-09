@@ -218,13 +218,26 @@
          two tones, so it reads on pale plains and dark hills alike, in both
          presentations. Fog gating is untouched: the class is only ever applied by
          the same pass that applies it today. */
+      /* 0374 Part B: the move highlight is painted by a pseudo-element, not by the
+         tile's own box-shadow. The old ring was an inset box-shadow, and the
+         ownership rules (.tile.owned-nord/.owned-ember, and their .drama-on twins)
+         are later in the cascade with the same specificity, so on every tile you
+         owned the bright band was replaced by the court ring and only the near-black
+         cut-line was left -- which is exactly what Stephen saw on the dark board
+         ("they highlight in black"). A ::before cannot be overridden that way.
+         Every pixel stays inside the tile, so nothing is painted on a neighbour. */
       .tile.reachable {
-        outline: 3px solid rgba(18, 11, 3, .92); outline-offset: -1px;
-        box-shadow: inset 0 0 0 3px #ffe8a8, 0 0 8px rgba(255, 226, 150, .55);
+        outline: 2px solid #ffdc86; outline-offset: -2px;
+      }
+      .tile.reachable::before {
+        content: ""; position: absolute; inset: 0; pointer-events: none;
+        border-radius: inherit;
+        box-shadow: inset 0 0 0 3px #ffd75e, inset 0 0 10px rgba(255, 205, 90, .55);
+        background: radial-gradient(ellipse at 50% 50%, rgba(255, 214, 120, .18), rgba(255, 214, 120, 0) 74%);
       }
       .tile.reachable::after {
-        content: ""; position: absolute; inset: 3px; border-radius: 3px;
-        border: 1px dashed rgba(18, 11, 3, .55); pointer-events: none;
+        content: ""; position: absolute; inset: 4px; border-radius: 3px;
+        border: 1px dashed rgba(70, 44, 6, .55); pointer-events: none;
       }
       /* Army / militia counters read as wooden chits, not UI chips. */
       .tile .armies {
@@ -1737,6 +1750,33 @@
       .drama-on .tile .armies .ufig { width: 9px; height: 9px; margin-right: 0; }
       .drama-on .tile .armies .ucount { font-size: .86em; }
       .tile .armies .ucount { line-height: 1; }
+
+      /* 0374 Part A: on the diamond, a chip that sits at the tile's top-right corner
+         sits in the narrowest part of the projected rhombus, so it necessarily paints
+         over the neighbouring diamond -- measured: up to 16.7 px outside its own quad
+         at 2.5x, on 12 of 12 badges and 11 of them over a neighbour's. A projected
+         cell is ~46 x 26 px on a phone, whose inscribed upright box is only 23 x 13,
+         so the fix is to centre ONE chip on the tile and size it to that box. A
+         garrisoned town merges its militia and stack into the single chip (render
+         side); every chip stays inside its own quad by construction, and no chip
+         carries a lift (translateZ) any more, which under the perspective was adding
+         to the drift. The ground-shadow ellipse goes too: at 138% width it could not
+         stay inside the rhombus. */
+      .drama-on .tile .armies,
+      .drama-on .tile .militia,
+      .drama-on .tile .barb {
+        top: 50%; left: 50%; right: auto; bottom: auto;
+        height: 26%; min-height: 0; min-width: 0; max-width: none;
+        padding: 0 2px; gap: 0; border-radius: 999px;
+        font-size: .58rem; line-height: 1; white-space: nowrap;
+        transform: translate(-50%, -50%) rotate(-45deg) scaleY(1.74);
+        transform-origin: 50% 50%;
+      }
+      .drama-on .tile .armies::after { display: none; }
+      .drama-on .tile .armies .ufig { width: 7px; height: 7px; margin-right: 0; }
+      .drama-on .tile .barb svg { width: 7px; height: 7px; }
+      .drama-on .tile .barb .blwrap { font-size: inherit; }
+      .drama-on .tile .barb .blwrap .bl { display: none; }
 
       /* Part E: a revealed treasure announces itself: a chest sigil on a gilt ring,
          deliberately unlike the town roof or the camp tent. */
@@ -5371,6 +5411,16 @@ function renderBoard() {
         var armies = (seen && t.armies > 0 && !(t.terrain === "town" && t.militia === t.armies))
           ? '<span class="armies ' + t.owner + (militia ? " stacked" : "") + '">' + UNIT_FIG +
             '<span class="ucount">' + t.armies + "</span></span>" : "";
+        // 0374 Part A: the diamond projects a cell to roughly a 23 x 13 px upright box,
+        // which holds exactly one chip. A garrisoned town therefore prints militia and
+        // stack in that one chip ("3+2" = stack 3, militia 2 -- the militia defends
+        // first) rather than two chips, the second of which would paint on a neighbour.
+        // Flat boards keep the two separate chips.
+        if (dramaEnabled() && militia && armies) {
+          armies = armies.replace('<span class="ucount">' + t.armies + "</span>",
+            '<span class="ucount" title="stack + town militia">' + t.armies + "+" + t.militia + "</span>");
+          militia = "";
+        }
         var barb = (seen && t.barbarians > 0)
           ? '<span class="barb' + (t.camp ? " camp" : "") + '" title="barbarians: they attack after your turn">' +
             BARB_ICON + '<span class="blwrap">b' + t.barbarians + (t.camp ? '<span class="bl"> camp</span>' : "") + "</span></span>" : "";

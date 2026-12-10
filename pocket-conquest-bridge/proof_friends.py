@@ -251,6 +251,31 @@ def main():
         check("A's poll shows ply 3, nord to move",
               poll["ply"] == 3 and poll["side_to_move"] == "nord" and poll["state"]["ply"] == 3)
 
+        # --- invite survives the creator's first turn (0392) -----------------
+        # The page tells the creator "Send the link. Play Nord's turn, then End
+        # turn", so the opponent normally opens the link after ply 1 has been
+        # posted. The invite used to be dropped by the move's meta rewrite and
+        # every link sent in that order answered 409 "already been joined".
+        code, b2 = req("POST", "/friends", {"game": "pocket-conquest", "state": blank_state()})
+        gid2, invite2, A2 = b2.get("id", ""), b2.get("invite", ""), (b2.get("tokens") or {}).get("nord")
+        code, _r, _p, _f, _t = post_turn(gid2, A2, "nord")
+        check("creator's first turn on a fresh session -> 200", code == 200, "HTTP %s" % code)
+        code, j2 = req("POST", "/friends/%s/join" % gid2, {"invite": invite2})
+        check("join AFTER the creator moved -> 200 (link not killed by the move)", code == 200,
+              "%s %s" % (code, j2))
+        check("late joiner still gets ember at ply 2, ember to move",
+              j2.get("side") == "ember" and j2.get("ply") == 2 and j2.get("side_to_move") == "ember",
+              "side=%s ply=%s" % (j2.get("side"), j2.get("ply")))
+        check("the late joiner's token is not the creator's",
+              bool(j2.get("token")) and j2.get("token") != A2)
+        code, again2 = req("POST", "/friends/%s/join" % gid2, {"invite": invite2})
+        check("the late-join link stays single-use -> 409", code == 409, "%s %s" % (code, again2))
+        B2 = j2.get("token") or ""
+        code, _r, _p, _f, _t = post_turn(gid2, B2, "ember")
+        check("the late joiner can take its turn", code == 200, "HTTP %s" % code)
+        code, _r, _p, _f, _t = post_turn(gid2, A2, "nord")
+        check("the creator's own token still authorises its next turn", code == 200, "HTTP %s" % code)
+
         # --- at rest --------------------------------------------------------
         with open(STATE, "rb") as fh:
             raw = fh.read()

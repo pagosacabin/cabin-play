@@ -681,7 +681,14 @@ class GameStore:
                 raise FriendError(409, "this game has already been joined")
             if not isinstance(invite, str) or not invite or not hmac.compare_digest(str(stored), _hash_token(invite)):
                 raise FriendError(403, "that invite does not belong to this game")
-            side = FRIEND_SIDES[1] if meta.get("side_to_move") == FRIEND_SIDES[0] else FRIEND_SIDES[0]
+            # 0392: the joiner takes the seat NOBODY holds yet. Deriving it from
+            # side_to_move gave the joiner the creator's own seat whenever the
+            # creator had already taken a turn before the link was opened (the
+            # documented order), overwriting the creator's token hash and then
+            # failing the first exchange for the joiner's side.
+            side = FRIEND_SIDES[1] if FRIEND_SIDES[0] in (meta.get("tokens") or {}) else FRIEND_SIDES[0]
+            if side in (meta.get("tokens") or {}):
+                raise FriendError(409, "both seats are already taken")
             token = secrets.token_urlsafe(24)
             before = dict(self.games)
             new_meta = dict(meta)
@@ -728,17 +735,21 @@ class GameStore:
             if ply != meta.get("ply", 0) + 1:
                 raise FriendError(409, "expected ply %d" % (int(meta.get("ply", 0)) + 1))
             before = dict(self.games)
+            # 0392: a move advances the turn, it does not close the session. The
+            # meta is carried forward and only ply/side_to_move change, so the
+            # single-use invite survives until someone actually joins: the page
+            # tells the creator to "send the link, play your turn, then end turn",
+            # and rebuilding meta from four keys dropped the invite on that first
+            # move, making every link sent in the documented order answer 409.
+            new_meta = dict(meta)
+            new_meta["ply"] = ply
+            new_meta["side_to_move"] = FRIEND_SIDES[1] if side == FRIEND_SIDES[0] else FRIEND_SIDES[0]
             self.games[gid] = {
                 "position": position,
                 "capitals": entry.get("capitals"),
                 "touched": now,
                 "moves": int(entry.get("moves") or 0) + 1,
-                "meta": {
-                    "kind": "friend",
-                    "ply": ply,
-                    "side_to_move": FRIEND_SIDES[1] if side == FRIEND_SIDES[0] else FRIEND_SIDES[0],
-                    "tokens": dict(tokens),
-                },
+                "meta": new_meta,
             }
             try:
                 self._save_locked()
@@ -1209,6 +1220,49 @@ def selftest():
             assert second.verify_seat(gid, seats["ember"]) == "ember"
             assert second.rev(gid) == 0
 
+    def test_friend_invite_survives_the_creator_move():
+        """A move must not close the session: the invite is exchanged on join."""
+        store = _store()
+        pos = pc.initial_position("v1.0")
+        gid, creator, invite = store.create_friend(pos)
+        # The page's own instruction is "send the link, play your turn, then end
+        # turn", so the creator's first move normally happens before the opponent
+        # opens the link.
+        assert store.friend_move(gid, creator, 2, pos) == "ember"
+        side, token, meta = store.friend_join(gid, invite)
+        assert side == "ember" and token, (side, bool(token))
+        assert meta.get("ply") == 2 and meta.get("side_to_move") == "ember", meta
+        # The creator keeps its own seat: the join must not touch nord's token.
+        assert store.friend_state(gid)[1]["tokens"].get("nord")
+        # Still single-use, and the creator's token still authorises its own turn.
+        try:
+            store.friend_join(gid, invite)
+        except FriendError as exc:
+            assert exc.status == 409, exc.status
+        else:
+            raise AssertionError("the invite was exchanged twice")
+        assert store.friend_move(gid, token, 3, pos) == "nord"
+
+    def test_friend_join_side_ignores_the_ply():
+        """The joiner takes the free seat whether or not the creator has moved."""
+        store = _store()
+        pos = pc.initial_position("v1.0")
+        gid, creator, invite = store.create_friend(pos)
+        side, token, _meta = store.friend_join(gid, invite)
+        assert side == "ember" and token
+        # A join only ever fills the empty seat; both-taken can only be reached
+        # if a caller re-mints a token, so assert the guard's shape directly.
+        meta = store.friend_state(gid)[1]
+        meta["tokens"] = {"nord": meta["tokens"]["nord"], "ember": meta["tokens"]["ember"]}
+        meta["invite"] = meta.get("invite") or _hash_token("x")
+        store.games[gid]["meta"] = meta
+        try:
+            store.friend_join(gid, "x")
+        except FriendError as exc:
+            assert exc.status == 409, exc.status
+        else:
+            raise AssertionError("a full session accepted another join")
+
     def test_put_is_compare_and_swap():
         store = _store()
         pos = pc.initial_position("v1.0")
@@ -1248,6 +1302,8 @@ def selftest():
         ("test_adopted_game_has_no_credential", test_adopted_game_has_no_credential),
         ("test_seat_tokens_survive_a_persisted_roundtrip", test_seat_tokens_survive_a_persisted_roundtrip),
         ("test_put_is_compare_and_swap", test_put_is_compare_and_swap),
+        ("test_friend_invite_survives_the_creator_move", test_friend_invite_survives_the_creator_move),
+        ("test_friend_join_side_ignores_the_ply", test_friend_join_side_ignores_the_ply),
     ):
         check(name, fn)
     for message in failures:

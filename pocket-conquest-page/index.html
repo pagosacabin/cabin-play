@@ -400,6 +400,12 @@
       .log div:last-child { border-bottom: none; }
       .log .lt { color: var(--ink-soft); font-size: .74rem; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; display: block; }
       .log .battle { background: color-mix(in srgb, var(--danger) 8%, transparent); border-left: 3px solid var(--danger); padding-left: 6px; }
+      /* 0393: a capture reads as a board moment in the log too. Barbarian captures
+         carry their own mark (a crimson bar + the sword glyph) so the log line and
+         the clash on the tile name the same event. */
+      .log .capture { background: color-mix(in srgb, var(--gold) 10%, transparent); border-left: 3px solid var(--gold); padding-left: 6px; }
+      .log .barbcap { background: color-mix(in srgb, #c42e1e 12%, transparent); border-left: 3px solid #c42e1e; padding-left: 6px; }
+      .log .barbcap .capmark { color: #ff7a5c; font-size: .8rem; margin-right: 4px; }
       .log .gold { color: var(--gold); font-weight: 700; }
       .log .flavor {
         font-family: "Marcellus", Georgia, serif; font-style: italic; font-size: .9rem;
@@ -1030,9 +1036,14 @@
         100% { opacity: 0; transform: translate(-50%, -200%) scale(1.06); }
       }
       /* 2. capture: the winner's banner plants and their colour washes over */
-      .fx-wash { border-radius: 3px; animation: fx-wash 1.15s ease-out both; }
+      /* 0393: the capture beat is capped at 600 ms (task 0393 criterion 2), so the
+         wash, the banner and the clash all finish inside it. The barbarian variant
+         is the same beat in crimson -- one timing, two hues, so the two captures
+         cannot drift apart. */
+      .fx-wash { border-radius: 3px; animation: fx-wash .45s ease-out both; }
       .fx-wash.nord { background: radial-gradient(circle at 50% 50%, rgba(94, 150, 214, .85), rgba(94, 150, 214, 0) 70%); }
       .fx-wash.ember { background: radial-gradient(circle at 50% 50%, rgba(226, 108, 62, .85), rgba(226, 108, 62, 0) 70%); }
+      .fx-wash.barb { background: radial-gradient(circle at 50% 50%, rgba(196, 46, 30, .9), rgba(150, 26, 20, 0) 72%); }
       @keyframes fx-wash {
         0% { opacity: 0; transform: scale(.35); }
         40% { opacity: .95; }
@@ -1041,10 +1052,11 @@
       .fx-banner {
         transform: translate(-50%, -50%); padding: 4px 8px; border-radius: 3px;
         font: 700 .68rem/1.1 "Marcellus", Georgia, serif; letter-spacing: .1em;
-        color: #fff8e8; white-space: nowrap; animation: fx-plant 1.25s ease-out both;
+        color: #fff8e8; white-space: nowrap; animation: fx-plant .6s ease-out both;
       }
       .fx-banner.nord { background: linear-gradient(160deg, #2f4f74, #16283c); box-shadow: inset 0 0 0 1px var(--nord), 0 3px 10px rgba(0, 0, 0, .5); }
       .fx-banner.ember { background: linear-gradient(160deg, #7a3418, #3a150a); box-shadow: inset 0 0 0 1px var(--ember), 0 3px 10px rgba(0, 0, 0, .5); }
+      .fx-banner.barb { background: linear-gradient(160deg, #7d1c12, #340a06); box-shadow: inset 0 0 0 1px #e2563c, 0 3px 10px rgba(0, 0, 0, .55); }
       @keyframes fx-plant {
         0% { opacity: 0; transform: translate(-50%, -170%) scale(.7); }
         35% { opacity: 1; transform: translate(-50%, -50%) scale(1.08); }
@@ -1061,6 +1073,8 @@
         35% { opacity: 1; }
         100% { opacity: 0; transform: scale(1.5); }
       }
+      /* 0393: the clash ring that rides the barbarian takeover -- the tile "hits". */
+      .fx-burst.barb { background: radial-gradient(circle, rgba(255, 170, 120, .95), rgba(196, 46, 30, .4) 45%, rgba(150, 26, 20, 0) 72%); animation-duration: .55s; }
       .fx-float.gold { color: #ffe6a6; }
       /* 4. barbarian camp revealed */
       .fx-pulse-barb {
@@ -5285,7 +5299,7 @@ function fxTimer(fn, ms, repeat) {
 //   Not gated, and why: fog (only fires for tiles that JUST entered the reveal set),
 //   barb (same, from the same diff), income (the viewer's own gold counter).
 // A gated event with no tile is dropped rather than drawn on the wrong tile.
-var FX_TILE_KINDS = { dice: 1, damage: 1, capture: 1, treasure: 1, encounter: 1 };
+var FX_TILE_KINDS = { dice: 1, damage: 1, capture: 1, barbTake: 1, treasure: 1, encounter: 1 };
 function fxTileVisible(data) {
   if (!data || !data.tile) return false;
   if (!S || !S.tiles) return true;           // no board yet: nothing to leak
@@ -5428,7 +5442,22 @@ function fxPlay(e) {
     var b3 = fxBoxOf(d.tile);
     var wash = fxNode("fx-wash " + d.side, b3, "");
     var banner = fxCenter("fx-banner " + d.side, b3, SIDE_NAME[d.side].toUpperCase() + " TAKES " + label(d.tile));
-    fxTimer(function () { fxDrop(wash); fxDrop(banner); }, 1300);
+    fxTimer(function () { fxDrop(wash); fxDrop(banner); }, 660);
+    return;
+  }
+  // 0393: a barbarian takeover. The tile's owner goes to null rather than to another
+  // side, so the owner->owner capture rule can never see it; dramaSync raises this
+  // kind instead, and it draws the same beat in crimson (wash + banner + clash ring)
+  // inside the 600 ms cap. Nothing here is new information: S.tiles already holds the
+  // flipped owner and the arriving stack, and the log line below the board says the
+  // same thing in words.
+  if (e.kind === "barbTake") {
+    var bb = fxBoxOf(d.tile);
+    if (!bb) return;
+    var bWash = fxNode("fx-wash barb", bb, "");
+    var bRing = fxNode("fx-burst barb", bb, "");
+    var bBanner = fxCenter("fx-banner barb", bb, "BARBARIANS TAKE " + label(d.tile));
+    fxTimer(function () { fxDrop(bWash); fxDrop(bRing); fxDrop(bBanner); }, 660);
     return;
   }
   if (e.kind === "treasure") {
@@ -5604,6 +5633,16 @@ function dramaSync() {
     a = now.tiles[id]; b = prev.tiles[id];
     if (!b) continue;
     if (a.owner && b.owner && a.owner !== b.owner) ev("capture", { tile: id, side: a.owner });
+  }
+  // 0393: a barbarian takeover is a capture too. The rules wipe the defenders and the
+  // tile stops paying anyone, but the owner goes to null instead of to another side --
+  // which is why the loop above drew nothing and Stephen watched the tile flip in
+  // silence. The diff's own shape is the trigger: a stack arrived on a tile that had
+  // an owner and now has none.
+  for (id in now.tiles) {
+    a = now.tiles[id]; b = prev.tiles[id];
+    if (!b || !b.owner) continue;
+    if (a.owner === null && a.barbarians > (b.barbarians || 0)) ev("barbTake", { tile: id, count: a.barbarians });
   }
   // Treasure: a tile this side owned lost its treasure this pass.
   for (id in now.tiles) {
@@ -6635,7 +6674,16 @@ function renderBanner() {
 function renderLog() {
   var html = "";
   S.log.forEach(function (e) {
-    var cls = e.kind === "battle" || e.kind === "win" ? "battle" :
+    // 0393: a capture gets a mark in the log as well as on the board. The two capture
+    // lines are the engine's own -- a player capture ("<side> takes A3 with 4 armies!")
+    // and a barbarian takeover ("Barbarians take A3 with 2 armies...") -- so this is a
+    // presentation read of existing text and touches no engine function (the 0364
+    // engine-identity check in proof_0354_undo.py stays clean). data-kind is left as
+    // the engine wrote it.
+    var barbCap = e.kind === "barbarians" && /^Barbarians take /.test(e.text);
+    var cap = barbCap || (e.kind === "battle" && /^[A-Za-z]+ takes [A-H]\d (with|—)/.test(e.text) && /!$/.test(e.text));
+    var cls = barbCap ? "barbcap" : cap ? "capture" :
+      e.kind === "battle" || e.kind === "win" ? "battle" :
       e.kind === "flavor" ? "flavor" :
       e.kind === "comment" ? "comment" : "";
     // Flavour and bridge comments are asides: no turn stamp, and the comment
@@ -6643,7 +6691,8 @@ function renderLog() {
     if (e.kind === "flavor") { html += '<div class="flavor" data-kind="flavor">' + e.text + "</div>"; return; }
     if (e.kind === "comment") { html += '<div class="comment" data-kind="comment"><span class="lt">Juno</span>' + e.text + "</div>"; return; }
     html += '<div class="' + cls + '" data-kind="' + e.kind + '">' +
-      '<span class="lt">' + SIDE_NAME[e.side] + " · turn " + Math.ceil(e.ply / 2) + "</span>" + e.text + "</div>";
+      '<span class="lt">' + SIDE_NAME[e.side] + " · turn " + Math.ceil(e.ply / 2) + "</span>" +
+      (barbCap ? '<span class="capmark">\u2694</span>' : "") + e.text + "</div>";
   });
   setCachedHtml($("log"), "log", html || "<div>No moves yet.</div>");
 }

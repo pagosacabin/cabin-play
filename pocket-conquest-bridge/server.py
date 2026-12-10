@@ -29,6 +29,7 @@ Hardening (inherited from the reviewed chess bridge):
 """
 
 import json
+import ipaddress
 import os
 import sys
 import threading
@@ -74,6 +75,27 @@ MAX_CONCURRENCY = int(os.environ.get("PC_BRIDGE_MAX_CONCURRENCY", "4"))
 SLOTS = threading.BoundedSemaphore(MAX_CONCURRENCY)
 SLOT_WAIT = 0.25
 
+# 0392 PR2 (PC-06): SLOTS bounds requests that are already being served; it does
+# not bound *connections*. ThreadingHTTPServer spawns a thread per accepted
+# socket, so a caller that opens sockets and sends nothing (or slowly) can hold
+# threads and memory without ever reaching the slot gate. This cap refuses the
+# connection outright past MAX_CONNECTIONS with a 503 and a close, and
+# Handler.timeout below drops an idle/keep-alive socket.
+MAX_CONNECTIONS = int(os.environ.get("PC_BRIDGE_MAX_CONNECTIONS", "32"))
+# Handler.timeout (HEADER_TIMEOUT) is the idle/keep-alive bound: socketserver applies
+# it to every accepted socket, so a connection that goes quiet is closed by it.
+
+# 0392 PR2 (PC-06 / "AI budget cap"): the /games move path spends money on every
+# call. Per-request bounds (MAX_BODY, MAX_LEGAL_FOR_PROMPT, MODEL_MAX_TOKENS)
+# bound one call's size; these bound the number of calls, so a public endpoint
+# cannot run up an unbounded bill even when every call is legal and small.
+# Both windows are rolling and the counters live in memory: a restart resets
+# them, which is the conservative direction for a spend brake (it can only
+# under-count, never over-count).
+AI_CALLS_PER_HOUR = int(os.environ.get("PC_BRIDGE_AI_CALLS_PER_HOUR", "120"))
+AI_CALLS_PER_DAY = int(os.environ.get("PC_BRIDGE_AI_CALLS_PER_DAY", "2000"))
+AI_BUDGET_ENABLED = os.environ.get("PC_BRIDGE_AI_BUDGET", "1").strip() not in ("0", "off", "no")
+
 RATE_LIMIT_PER_MIN = int(os.environ.get("PC_BRIDGE_RATE_PER_MIN", "60"))
 RATE_BURST = int(os.environ.get("PC_BRIDGE_RATE_BURST", "10"))
 
@@ -84,9 +106,35 @@ MAX_HEADER_BYTES = 8192
 # optional: with no PC_BRIDGE_ALLOWED_ORIGINS set, any origin is granted a CORS
 # read (the endpoint carries no credentials and no cookies, and the token bucket
 # is the spend bound). Set the variable to pin it to known origins.
+# 0392 PC-08: an unset PC_BRIDGE_ALLOWED_ORIGINS used to mean "echo any origin".
+# The endpoint now carries credentials (per-seat tokens), so the fallback is a
+# concrete allowlist instead: the public page's own origins plus loopback for
+# local work. Set the variable to pin a different set.
+DEFAULT_ORIGINS_ALLOWED = True   # matched by _default_origin_ok() below
+SEAT_HEADER = "X-Seat-Token"
+
+def _default_origin_ok(origin):
+    """The built-in allowlist used when PC_BRIDGE_ALLOWED_ORIGINS is unset."""
+    if not origin:
+        # A same-origin or non-browser caller (curl, a proxy that strips
+        # Origin) sends no Origin header. No CORS grant is needed for it, and
+        # refusing it would break the bridge's own health checks.
+        return True
+    parsed = urllib.parse.urlparse(origin)
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme in ("http", "https") and host in ("127.0.0.1", "::1", "localhost"):
+        return True
+    return origin.rstrip("/") in (
+        "https://nordtronics.io",
+        "https://www.nordtronics.io",
+        "https://home.tail2bff3f.ts.net",
+    )
+
+
 ALLOWED_ORIGINS = tuple(
     o.strip() for o in os.environ.get("PC_BRIDGE_ALLOWED_ORIGINS", "").split(",") if o.strip()
 )
+
 # Tailscale Serve with --set-path keeps the prefix in the forwarded path (proven on
 # the chess bridge, /chese-move), so under the mount `/pocket-conquest` the page's
 # POST arrives as either `/pocket-conquest` (mount root), `/pocket-conquest/` or
@@ -183,6 +231,20 @@ def route(path):
         return "health", None
     if rel == "/games":
         return "games", None
+    # 0340: friend sessions. POST /friends mints one, GET /friends/{id} reads it
+    # and POST /friends/{id}/move submits a turn; the store keeps the turn and
+    # the tokens, the route only validates the id's shape.
+    if rel == "/friends":
+        return "friends", None
+    if rel.startswith("/friends/"):
+        rest = rel[len("/friends/"):]
+        if rest.endswith("/move"):
+            gid = rest[:-len("/move")]
+            return ("friend_move", gid) if gs.valid_game_id(gid) else (None, None)
+        if rest.endswith("/join"):
+            gid = rest[:-len("/join")]
+            return ("friend_join", gid) if gs.valid_game_id(gid) else (None, None)
+        return (("friend", rest) if gs.valid_game_id(rest) else (None, None))
     if rel.startswith("/games/"):
         rest = rel[len("/games/"):]
         if rest.endswith("/move"):
@@ -244,8 +306,148 @@ CREATE_BURST = int(os.environ.get("PC_BRIDGE_CREATE_BURST", "5"))
 CREATE_LIMITER = RateLimiter(CREATE_PER_MIN, CREATE_BURST)
 
 
+class KeyedLimiter:
+    """Per-key token buckets, bounded (0392 PC-05).
+
+    The global buckets let one caller spend everyone's budget and leave GET
+    unlimited. A per-IP bucket for reads, plus a per-game bucket, keeps one
+    poller from crowding out the rest. The table is capped so a spray of source
+    addresses cannot grow it without bound; the oldest idle bucket is evicted.
+    """
+
+    def __init__(self, per_min, burst, max_keys=2048, idle=600.0):
+        self.per_min = per_min
+        self.burst = burst
+        self.max_keys = max_keys
+        self.idle = idle
+        self.buckets = {}
+        self.lock = threading.Lock()
+
+    def allow(self, key):
+        now = time.monotonic()
+        key = key or "-"
+        with self.lock:
+            bucket = self.buckets.get(key)
+            if bucket is None:
+                if len(self.buckets) >= self.max_keys:
+                    self._evict_locked(now, force=True)
+                bucket = self.buckets[key] = [float(self.burst), now]
+            tokens, stamp = bucket
+            tokens = min(float(self.burst), tokens + (now - stamp) * (self.per_min / 60.0))
+            bucket[1] = now
+            if tokens < 1.0:
+                bucket[0] = tokens
+                return False
+            bucket[0] = tokens - 1.0
+            return True
+
+    def _evict_locked(self, now, force=False):
+        stale = [k for k, (_, stamp) in self.buckets.items() if now - stamp > self.idle]
+        for key in stale:
+            self.buckets.pop(key, None)
+        if force and len(self.buckets) >= self.max_keys:
+            oldest = sorted(self.buckets.items(), key=lambda kv: kv[1][1])
+            for key, _ in oldest[: max(1, self.max_keys // 8)]:
+                self.buckets.pop(key, None)
+
+
+class CallBudget:
+    """Rolling-window cap on model calls (0392 PR2, AI budget cap).
+
+    Not a token counter: one call's prompt and reply are already bounded by
+    MAX_LEGAL_FOR_PROMPT and MODEL_MAX_TOKENS, so bounding the CALL COUNT bounds
+    the spend without needing the provider's billing API. Two windows (hour and
+    day) are kept; a call needs room in both. Only successful reservations are
+    recorded, and nothing else about the caller is kept.
+    """
+
+    def __init__(self, per_hour, per_day, clock=time.monotonic):
+        self.per_hour = max(0, int(per_hour))
+        self.per_day = max(0, int(per_day))
+        self.clock = clock
+        self.calls = []           # monotonic timestamps, oldest first
+        self._hour = []
+        self.lock = threading.Lock()
+
+    def _prune_locked(self, now):
+        horizon = now - 86400.0
+        if len(self.calls) > self.per_day + 64:
+            self.calls = [t for t in self.calls if t > horizon]
+        hour_ago = now - 3600.0
+        while self.calls and self.calls[0] <= horizon:
+            self.calls.pop(0)
+        self._hour = [t for t in self.calls if t > hour_ago]
+
+    def take(self):
+        """Reserve one call. False means the budget is spent."""
+        if not AI_BUDGET_ENABLED:
+            return True
+        with self.lock:
+            now = self.clock()
+            self._prune_locked(now)
+            if self.per_day and len(self.calls) >= self.per_day:
+                return False
+            if self.per_hour and len(self._hour) >= self.per_hour:
+                return False
+            self.calls.append(now)
+            self._hour.append(now)
+            return True
+
+    def has_room(self):
+        """Peek without reserving: True when another call would be allowed."""
+        if not AI_BUDGET_ENABLED:
+            return True
+        with self.lock:
+            now = self.clock()
+            self._prune_locked(now)
+            if self.per_day and len(self.calls) >= self.per_day:
+                return False
+            return not (self.per_hour and len(self._hour) >= self.per_hour)
+
+    def state(self):
+        """(used_last_hour, used_last_day) — for logs and the health probe."""
+        with self.lock:
+            now = self.clock()
+            self._prune_locked(now)
+            return len(self._hour), len(self.calls)
+
+
+AI_BUDGET = CallBudget(AI_CALLS_PER_HOUR, AI_CALLS_PER_DAY)
+
+
+class BudgetExhausted(Exception):
+    """No model call may be made: the hourly/daily call budget is spent."""
+
+
+GET_PER_MIN_PER_IP = int(os.environ.get("PC_BRIDGE_GET_PER_MIN", "120"))
+GET_BURST_PER_IP = int(os.environ.get("PC_BRIDGE_GET_BURST", "30"))
+GET_LIMITER = KeyedLimiter(GET_PER_MIN_PER_IP, GET_BURST_PER_IP)
+GAME_PER_MIN = int(os.environ.get("PC_BRIDGE_GAME_PER_MIN", "60"))
+GAME_BURST = int(os.environ.get("PC_BRIDGE_GAME_BURST", "15"))
+GAME_LIMITER = KeyedLimiter(GAME_PER_MIN, GAME_BURST)
+# 0392 review fix: the only peers whose X-Forwarded-For is proxy-observed.
+LOOPBACK_PEERS = {"127.0.0.1", "::1"}
+
+
+def valid_ip(value):
+    """True for an IPv4/IPv6 literal, so a header cannot key a bucket by junk."""
+    try:
+        ipaddress.ip_address(value)
+        return True
+    except ValueError:
+        return False
+
+
 class BadRequest(Exception):
     pass
+
+
+class Unauthorised(Exception):
+    """The seat token did not name a seat of this game (0392 PC-01)."""
+
+
+class StaleGame(Exception):
+    """The caller's rev is behind the stored game (0392 PC-07)."""
 
 
 def log(method, path, status, source, started, extra=""):
@@ -256,40 +458,48 @@ def log(method, path, status, source, started, extra=""):
 
 
 def cors_headers(origin):
-    """ACAO for the allowlisted origins, or for any origin when none is pinned.
+    """ACAO for an allowlisted origin (pinned, or the built-in list).
 
-    Echoing the caller's Origin is safe only because this endpoint carries no
-    cookies, no credentials and no session state. If either is ever added, pin
-    PC_BRIDGE_ALLOWED_ORIGINS instead of echoing.
+    0392 PC-08: the endpoint carries a per-seat credential now, so echoing an
+    arbitrary origin is no longer safe. With PC_BRIDGE_ALLOWED_ORIGINS unset the
+    built-in list applies (the public page plus loopback); a foreign origin gets
+    no grant at all.
     """
-    if not ALLOWED_ORIGINS:
-        return {
-            "Access-Control-Allow-Origin": origin or "*",
-            "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-            "Access-Control-Allow-Headers": "content-type",
-            # Chrome's Private/Local Network Access: a page on a public origin
-            # (https://nordtronics.io) fetching a private address (the Tailscale
-            # name) is blocked before the request is sent unless the preflight
-            # carries this header. Without it the page reports exactly the
-            # symptom this task exists to fix: "Failed to fetch".
-            "Access-Control-Allow-Private-Network": "true",
-            "Access-Control-Max-Age": "600",
-            "Vary": "Origin",
-        }
-    if origin not in ALLOWED_ORIGINS:
+    allowed = origin_allowed(origin)
+    if not allowed:
         return {"Vary": "Origin"}
-    return {
-        "Access-Control-Allow-Origin": origin,
+    headers = {
+        "Access-Control-Allow-Origin": origin or "*",
         "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-        "Access-Control-Allow-Headers": "content-type",
-        "Access-Control-Allow-Private-Network": "true",
+        "Access-Control-Allow-Headers": "content-type, %s" % SEAT_HEADER.lower(),
         "Access-Control-Max-Age": "600",
         "Vary": "Origin",
     }
+    if origin:
+        # Chrome's Private/Local Network Access: a page on a public origin
+        # fetching a private address is blocked before the request is sent
+        # unless the preflight carries this header. It only makes sense for a
+        # real browser origin, so it is not granted to an Origin-less caller.
+        headers["Access-Control-Allow-Private-Network"] = "true"
+    return headers
 
 
 def origin_allowed(origin):
-    return not ALLOWED_ORIGINS or origin in ALLOWED_ORIGINS
+    """True when this request may call the bridge.
+
+    0392: a request with NO Origin header is allowed even when the allowlist is
+    pinned. Browsers omit Origin on same-origin GETs and non-browser callers
+    (curl, a proxy, the health check) never send one; refusing those made the
+    page's own 5 s poll answer 403 on the deployed instance, which pins
+    PC_BRIDGE_ALLOWED_ORIGINS. A cross-site browser request always carries
+    Origin on POST and any non-simple GET, so the CSRF surface is still the
+    checked one, and every state-changing call still needs a seat token.
+    """
+    if not origin:
+        return True
+    if ALLOWED_ORIGINS:
+        return origin in ALLOWED_ORIGINS
+    return _default_origin_ok(origin)
 
 
 def ask_model(prompt, deadline, prior_error=None):
@@ -297,6 +507,12 @@ def ask_model(prompt, deadline, prior_error=None):
     key = os.environ.get("DEEPSEEK_API_KEY", "").strip()
     if not key:
         return None, "no DEEPSEEK_API_KEY in the service environment", None
+    # 0392 PR2: reserve a call before spending one. Refused here (not after the
+    # reply) so an exhausted budget costs nothing and cannot be raced past by
+    # parallel requests -- take() is atomic under the budget's own lock.
+    if not AI_BUDGET.take():
+        raise BudgetExhausted(
+            "model call budget spent (%d/hour, %d/day)" % (AI_CALLS_PER_HOUR, AI_CALLS_PER_DAY))
     remaining = deadline - time.monotonic()
     if remaining <= 0.3:
         return None, "no time left for the model call", None
@@ -432,6 +648,64 @@ class BoundedReader:
         return getattr(self.stream, name)
 
 
+class BoundedThreadingHTTPServer(ThreadingHTTPServer):
+    """ThreadingHTTPServer with a hard cap on live connections (0392 PR2, PC-06).
+
+    ThreadingHTTPServer spawns a thread per accepted socket with no ceiling, so
+    an unauthenticated caller can hold sockets (and threads) open without ever
+    sending a request that the slot/rate gates see. This caps that at
+    MAX_CONNECTIONS and refuses the excess with a 503 before a thread exists.
+    A slot is released in process_request_thread's finally, i.e. exactly once
+    per connection that was admitted; a refused connection never gets one.
+    """
+
+    daemon_threads = True
+    allow_reuse_address = True
+
+    def __init__(self, *args, **kwargs):
+        self.max_connections = max(1, MAX_CONNECTIONS)
+        self._connection_slots = threading.BoundedSemaphore(self.max_connections)
+        self._refused = 0
+        self._refused_lock = threading.Lock()
+        ThreadingHTTPServer.__init__(self, *args, **kwargs)
+
+    def process_request(self, request, client_address):
+        if not self._connection_slots.acquire(blocking=False):
+            with self._refused_lock:
+                self._refused += 1
+                refused = self._refused
+            try:
+                sendall = getattr(request, "sendall", None)
+                if sendall is not None:
+                    sendall(b"HTTP/1.1 503 Service Unavailable\r\n"
+                            b"Retry-After: 1\r\nContent-Length: 0\r\n"
+                            b"Connection: close\r\n\r\n")
+            except OSError:
+                pass
+            finally:
+                self.shutdown_request(request)
+            if refused == 1 or refused % 100 == 0:
+                sys.stderr.write("pocket-conquest-bridge: refused connection "
+                                 "(max %d live, %d refused so far)\n"
+                                 % (self.max_connections, refused))
+            return
+        try:
+            ThreadingHTTPServer.process_request(self, request, client_address)
+        except Exception:
+            self._connection_slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            ThreadingHTTPServer.process_request_thread(self, request, client_address)
+        finally:
+            self._connection_slots.release()
+
+    def refused_count(self):
+        with self._refused_lock:
+            return self._refused
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "pocket-conquest-bridge/1.0"
     protocol_version = "HTTP/1.1"
@@ -469,6 +743,28 @@ class Handler(BaseHTTPRequestHandler):
     def _origin(self):
         headers = getattr(self, "headers", None)
         return (headers.get("Origin", "") if headers is not None else "")
+
+    def _client_ip(self):
+        """The caller's address, for per-IP buckets (0392 PC-05).
+
+        The service binds loopback behind nginx, so the TCP peer is the proxy
+        for every request: keying a bucket on it would give every public caller
+        the same bucket. A forwarded address is therefore trusted ONLY when the
+        peer itself is loopback (the deployed shape), and only its LAST hop is
+        read: nginx appends what it observed via $proxy_add_x_forwarded_for, so
+        the last entry is proxy-observed while earlier entries are
+        caller-supplied and are never used. A non-loopback peer keeps its own
+        socket address, so the header cannot mint a fresh bucket.
+        """
+        addr = getattr(self, "client_address", None)
+        peer = addr[0] if addr else "-"
+        headers = getattr(self, "headers", None)
+        if headers is not None and peer in LOOPBACK_PEERS:
+            forwarded = headers.get("X-Forwarded-For", "")
+            hops = [h.strip() for h in forwarded.split(",") if h.strip()]
+            if hops and valid_ip(hops[-1]):
+                return hops[-1]
+        return peer
 
     def _drain(self):
         try:
@@ -552,15 +848,66 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(403, {"error": "origin not allowed"}, origin, drain=True)
                 log("GET", path, 403, "none", started)
                 return
+            if not GET_LIMITER.allow(self._client_ip()) or not GAME_LIMITER.allow(gid):
+                self.close_connection = True
+                self._send(429, {"error": "too many requests"}, origin,
+                           {"Retry-After": "1"}, drain=True)
+                log("GET", path, 429, "none", started, " event=poll game=%s" % gid)
+                return
+            # 0392 PC-01: the seat token is the credential, not the id. An
+            # unknown id, a wrong token and a pre-0392 adopted game all answer
+            # the same 401, so the reply is not an id oracle.
+            seat = GAMES.verify_seat(gid, self.headers.get(SEAT_HEADER))
+            if seat is None:
+                self.close_connection = True
+                self._send(401, {"error": "not authorised for this game"}, origin, drain=True)
+                log("GET", path, 401, "none", started, " event=poll")
+                return
             position = GAMES.get(gid)
             if position is None:
                 self.close_connection = True
                 self._send(404, {"error": "no such game"}, origin, drain=True)
                 log("GET", path, 404, "none", started)
                 return
-            self._send(200, {"id": gid, "game": "pocket-conquest",
-                             "state": gs.page_state_from_engine(position)}, origin)
-            log("GET", path, 200, "engine", started, " event=poll game=%s" % gid)
+            # PC-04: the poll returns that seat's own view of the board.
+            self._send(200, {"id": gid, "game": "pocket-conquest", "you": seat,
+                             "rev": GAMES.rev(gid),
+                             "state": gs.page_state_from_engine(position, seat=seat)}, origin)
+            log("GET", path, 200, "engine", started, " event=poll game=%s seat=%s" % (gid, seat))
+            return
+        if kind == "friend":
+            if not origin_allowed(origin):
+                self.close_connection = True
+                self._send(403, {"error": "origin not allowed"}, origin, drain=True)
+                log("GET", path, 403, "none", started)
+                return
+            # 0392 review fix (PC-04/PC-05): the friend poll is neither public
+            # nor unlimited. A friend poll is a per-seat read now: the caller
+            # must present its own play token, the reply carries that seat's
+            # fogged view only, and the same per-IP/per-game buckets the Juno
+            # poll uses now cover this path too. An unknown id, a wrong token
+            # and a non-friend game all answer the same 401, so the reply is
+            # not an id oracle.
+            if not GET_LIMITER.allow(self._client_ip()) or not GAME_LIMITER.allow(gid):
+                self.close_connection = True
+                self._send(429, {"error": "too many requests"}, origin,
+                           {"Retry-After": "1"}, drain=True)
+                log("GET", path, 429, "none", started, " event=friend_poll game=%s" % gid)
+                return
+            position, meta = GAMES.friend_state(gid)
+            seat = gs.friend_side_for_token(meta, self.headers.get(SEAT_HEADER)) if isinstance(meta, dict) else None
+            if seat is None:
+                self.close_connection = True
+                self._send(401, {"error": "not authorised for this game"}, origin, drain=True)
+                log("GET", path, 401, "none", started, " event=friend_poll")
+                return
+            self._send(200, {"id": gid, "game": "pocket-conquest", "kind": "friend",
+                             "you": seat,
+                             "ply": int(meta.get("ply", 1)),
+                             "side_to_move": meta.get("side_to_move"),
+                             "state": gs.page_state_from_engine(position, seat=seat)}, origin)
+            log("GET", path, 200, "friend", started, " event=friend_poll game=%s ply=%d seat=%s"
+                % (gid, int(meta.get("ply", 1)), seat))
             return
         self._send(404, {"error": "not found"}, origin)
         log("GET", path, 404, "none", started)
@@ -570,7 +917,7 @@ class Handler(BaseHTTPRequestHandler):
         origin = self._origin()
         path = self._path()
         kind, gid = route(path)
-        if kind not in ("move", "games", "game_move"):
+        if kind not in ("move", "games", "game_move", "friends", "friend_move", "friend_join"):
             # The body has not been read: close, or HTTP/1.1 keep-alive would
             # parse it back as the next request line on this socket.
             self.close_connection = True
@@ -587,7 +934,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send(429, {"error": "too many requests"}, origin, drain=True)
             log("POST", path, 429, "none", started)
             return
-        if kind == "games" and not CREATE_LIMITER.allow():
+        if kind in ("games", "friends") and not CREATE_LIMITER.allow():
             self.close_connection = True
             self._send(429, {"error": "too many games"}, origin, drain=True)
             log("POST", path, 429, "none", started)
@@ -617,6 +964,8 @@ class Handler(BaseHTTPRequestHandler):
             if kind == "move":
                 raw = self.rfile.read(length)
                 position, page_moves, legal = parse_request(raw)
+                if not AI_BUDGET.has_room():
+                    raise BudgetExhausted("model call budget spent")
                 move, usage, note, attempts = pick_move(position, legal, started)
             elif kind == "games":
                 body = self._json_body(length)
@@ -625,26 +974,124 @@ class Handler(BaseHTTPRequestHandler):
                 capitals = self._game_capitals(body)
                 position = self._game_position(body, "S", capitals)
                 new_id = GAMES.create(position, capitals)
+                seats = GAMES.seats(new_id) or {}
+                # The creator is Nord and is handed both tokens: the ember one
+                # is the invite secret that goes into a join link, so it must
+                # cross the wire exactly once, here (0392 PC-01).
                 self._send(200, {"id": new_id, "game": "pocket-conquest",
-                                 "state": gs.page_state_from_engine(position)}, origin)
+                                 "you": "nord", "rev": GAMES.rev(new_id),
+                                 "seatToken": seats.get("nord"),
+                                 "inviteToken": seats.get("ember"),
+                                 "state": gs.page_state_from_engine(position, seat="nord")},
+                           origin)
                 log("POST", path, 200, "engine", started, " event=create game=%s" % new_id)
                 return
-            else:
+            elif kind == "friends":
                 body = self._json_body(length)
+                capitals = self._game_capitals(body)
+                position = self._game_position(body, "S", capitals)
+                new_id, creator_token, invite = GAMES.create_friend(position, capitals)
+                # Only the creator's own token comes back here; the opponent's is
+                # issued at /join from the single-use invite (Copilot 0340 f1).
+                self._send(201, {"id": new_id, "game": "pocket-conquest", "kind": "friend",
+                                 "ply": 1, "side_to_move": gs.FRIEND_SIDES[0],
+                                 "tokens": {gs.FRIEND_SIDES[0]: creator_token}, "invite": invite,
+                                 "state": gs.page_state_from_engine(position, seat=gs.FRIEND_SIDES[0])}, origin)
+                log("POST", path, 201, "friend", started, " event=friend_create game=%s" % new_id)
+                return
+            elif kind == "friend_join":
+                body = self._json_body(length)
+                side, token, meta = GAMES.friend_join(gid, body.get("invite"))
+                position, _meta = GAMES.friend_state(gid)
+                # 0392 review fix: the joiner's view is fogged, and capital fog
+                # hides the foe capital, but the joiner's client must build the
+                # board's two capitals to run the game. The creation-time capital
+                # map goes only in this invite-authenticated reply (the joiner is
+                # the opponent, not a public reader); polls stay fully filtered.
+                capmap = {gs.ENGINE_OWNER_TO_PAGE[s]: t
+                          for t, s in (GAMES.get_capitals(gid) or {}).items()
+                          if s in gs.ENGINE_OWNER_TO_PAGE}
+                self._send(200, {"id": gid, "game": "pocket-conquest", "kind": "friend",
+                                 "side": side, "token": token,
+                                 "capitals": capmap,
+                                 "ply": int(meta.get("ply", 1)),
+                                 "side_to_move": meta.get("side_to_move"),
+                                 "state": gs.page_state_from_engine(position, seat=side) if position else None}, origin)
+                log("POST", path, 200, "friend", started, " event=friend_join game=%s side=%s" % (gid, side))
+                return
+            elif kind == "friend_move":
+                body = self._json_body(length)
+                position, meta = GAMES.friend_state(gid)
+                if position is None:
+                    raise gs.FriendError(404, "no such game")
+                side = gs.friend_side_for_token(meta, body.get("token"))
+                if side is None:
+                    raise gs.FriendError(403, "that token does not belong to this game")
+                if side != meta.get("side_to_move"):
+                    raise gs.FriendError(409, "it is not that side's turn")
+                ply = body.get("ply")
+                if not isinstance(ply, int) or isinstance(ply, bool):
+                    raise BadRequest("body must carry the ply as an integer")
+                if ply != int(meta.get("ply", 0)) + 1:
+                    raise gs.FriendError(409, "expected ply %d" % (int(meta.get("ply", 0)) + 1))
+                # The board the caller sent is validated against the same bounds the
+                # page's decodeState enforces. The engine's `side` is the side that
+                # is ABOUT TO ACT, and a friend post is always the end of the
+                # poster's turn -- so it is the OTHER side, not the poster. (Passing
+                # the poster made every polled state read "Nord to move, ply 1" even
+                # though the meta ply had advanced.)
+                engine_side = "R" if side == gs.FRIEND_SIDES[0] else "S"
+                position_new = self._game_position(body, engine_side, GAMES.get_capitals(gid))
+                # 0392 review fix: the seat echoes the fogged board it was sent,
+                # so only tiles it has revealed may change the stored game.
+                position_new = gs.merge_unseen_tiles(side, position, position_new)
+                next_side = GAMES.friend_move(gid, body.get("token"), ply, position_new)
+                self._send(200, {"id": gid, "game": "pocket-conquest", "kind": "friend",
+                                 "ply": ply, "side_to_move": next_side,
+                                 "state": gs.page_state_from_engine(position_new, seat=side)}, origin)
+                log("POST", path, 200, "friend", started,
+                    " event=friend_move game=%s ply=%d side=%s" % (gid, ply, side))
+                return
+            else:
+                # 0392 PC-01/PC-03/PC-07: the id alone no longer authorises a
+                # turn, and an unknown id is never created from the caller's
+                # payload (the old adopt path was the id-is-the-credential
+                # hole, and it bypassed the create bucket and MAX_GAMES).
+                seat = GAMES.verify_seat(gid, self.headers.get(SEAT_HEADER))
+                stored = GAMES.get(gid) if seat is not None else None
+                if seat is None or stored is None:
+                    raise Unauthorised()
+                body = self._json_body(length)
+                # Compare-and-swap: the caller quotes the rev it read, so two
+                # seats submitting from the same ply cannot both win silently.
+                expected_rev = body.get("rev")
+                if expected_rev is None:
+                    expected_rev = self.headers.get("If-Match")
+                if expected_rev is None:
+                    raise BadRequest("body must carry the rev it was read at")
+                try:
+                    expected_rev = int(expected_rev)
+                except (TypeError, ValueError):
+                    raise BadRequest("rev must be an integer")
+                if expected_rev != GAMES.rev(gid):
+                    raise StaleGame()
                 # Resolve capitals through the map stored at creation, so a
                 # randomised board works; an adopted id has none and falls back
                 # to the default board (pre-0283 games).
                 position = self._game_position(body, "R", GAMES.get_capitals(gid))
-                stored = GAMES.get(gid)
-                if stored is not None and _ply(position) < _ply(stored):
+                if _ply(position) < _ply(stored):
                     # The page is authoritative for the board, but a state that
                     # rewinds the stored game is refused (review pass 3, LOW):
                     # the id alone must not let a caller replay an earlier ply.
                     raise BadRequest("state is older than the stored game")
-                adopted = GAMES.adopt(gid, position)
                 legal = pc.legal_moves(position)
                 if not legal:
                     raise BadRequest("the position has no legal moves")
+                # 0392 PR2: refuse before touching the model, so an exhausted
+                # budget costs nothing and the caller gets 503 + Retry-After
+                # instead of a 500 that looks like a broken bridge.
+                if not AI_BUDGET.has_room():
+                    raise BudgetExhausted("model call budget spent")
                 move, usage, note, attempts = self._juno_turn(
                     position, bounded_legal(legal), started)
                 if move is None:
@@ -657,15 +1104,38 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 updated = pc.apply_move(position, move)
                 updated = pc.apply_move(updated, "END")
-                GAMES.put(gid, updated)
-                self._send(200, {"id": gid, "move": move,
-                                 "state": gs.page_state_from_engine(updated)}, origin)
-                extra = " event=game_move game=%s adopted=%s move=%s" % (
-                    gid, adopted, move.replace(" ", "_"))
+                GAMES.put(gid, updated, expected_rev=expected_rev)
+                self._send(200, {"id": gid, "move": move, "you": seat,
+                                 "rev": GAMES.rev(gid),
+                                 "state": gs.page_state_from_engine(updated, seat=seat)}, origin)
+                extra = " event=game_move game=%s seat=%s move=%s" % (
+                    gid, seat, move.replace(" ", "_"))
                 if usage:
                     extra += " usage=%s" % json.dumps(usage)
                 log("POST", path, 200, "model", started, extra)
                 return
+        except StaleGame:
+            # 409, not 400: the caller's copy is valid, just behind. The page
+            # re-polls and retries with the new rev.
+            self.close_connection = True
+            self._send(409, {"error": "that turn was already played"}, origin, drain=True)
+            log("POST", path, 409, "none", started, " event=game_move game=%s" % gid)
+            return
+        except Unauthorised:
+            self.close_connection = True
+            self._send(401, {"error": "not authorised for this game"}, origin, drain=True)
+            log("POST", path, 401, "none", started, " event=game_move")
+            return
+        except BudgetExhausted as exc:
+            # 0392 PR2: the model spend brake. 503 (not 500) so the page's
+            # documented "bridge cannot answer, play the computer" fallback is
+            # what a client sees, and Retry-After says when to try again.
+            self.close_connection = True
+            self._send(503, {"error": "the opponent's model budget is spent"},
+                       origin, {"Retry-After": "120"}, drain=True)
+            log("POST", path, 503, "model", started,
+                " event=budget_exhausted detail=%s" % str(exc)[:160])
+            return
         except gs.StoreWriteError as exc:
             # Fail closed (Copilot 0328 pass 1): the move is not applied and the
             # caller is told to retry -- never a 200 for a game that exists only
@@ -674,6 +1144,12 @@ class Handler(BaseHTTPRequestHandler):
             self._send(503, {"error": "the game could not be saved"},
                        origin, {"Retry-After": "1"}, drain=True)
             log("POST", path, 503, "store", started, " detail=%s" % str(exc)[:160])
+            return
+        except gs.FriendError as exc:
+            # A friend-rule violation: fail closed, state untouched, 4xx with the reason.
+            self.close_connection = True
+            self._send(exc.status, {"error": str(exc)}, origin, drain=True)
+            log("POST", path, exc.status, "none", started, " event=friend_reject")
             return
         except BadRequest as exc:
             # Close and drain: with HTTP/1.1 keep-alive a pipelined request left
@@ -748,6 +1224,11 @@ class Handler(BaseHTTPRequestHandler):
             return text
 
         move, trace = agent_core.pick_legal(position, model_call, retries=1)
+        if move is None and any("BudgetExhausted" in str(t.get("error", "")) for t in trace):
+            # agent_core treats every model_call exception as a retryable
+            # failure; a spent budget is not retryable, so re-raise it here
+            # rather than letting it become an anonymous 500.
+            raise BudgetExhausted("model call budget spent during the turn")
         return move, usage or None, trace, trace
 
     def log_message(self, fmt, *args):
@@ -756,20 +1237,32 @@ class Handler(BaseHTTPRequestHandler):
 
 def main():
     check_upstream_url(DEEPSEEK_URL)
+    # 0392: a public instance may be deployed to serve PvP (friend sessions)
+    # only, with no model credential on that host -- the friend path never
+    # calls the model. Without the key the Juno/bot move path answers 503 and
+    # the page falls back to its built-in computer, which it already does for a
+    # 500. PC_BRIDGE_REQUIRE_MODEL=1 restores the old fail-closed start for a
+    # host that must serve the model path.
     if not os.environ.get("DEEPSEEK_API_KEY"):
-        # Fail closed: every request would end in a 500, which is worse than a
-        # service that refuses to start and says why.
-        sys.stderr.write("pocket-conquest-bridge: fatal: DEEPSEEK_API_KEY is not set\n")
-        raise SystemExit(1)
+        if os.environ.get("PC_BRIDGE_REQUIRE_MODEL", "").strip() in ("1", "yes", "true"):
+            sys.stderr.write("pocket-conquest-bridge: fatal: DEEPSEEK_API_KEY is not set "
+                             "and PC_BRIDGE_REQUIRE_MODEL is on\n")
+            raise SystemExit(1)
+        sys.stderr.write("pocket-conquest-bridge: running WITHOUT a model key: "
+                         "friend sessions are served, /games moves answer 503\n")
     # Prove the engine imports and the initial position is self-consistent before
     # taking traffic.
     pc.legal_moves(pc.initial_position())
-    server = ThreadingHTTPServer((BIND, PORT), Handler)
+    server = BoundedThreadingHTTPServer((BIND, PORT), Handler)
     server.daemon_threads = True
     sys.stderr.write("pocket-conquest-bridge: listening on http://%s:%d (model=%s, "
-                     "max_concurrency=%d, rate=%d/min burst=%d, origins=%s)\n"
-                     % (BIND, PORT, MODEL, MAX_CONCURRENCY, RATE_LIMIT_PER_MIN,
-                        RATE_BURST, ",".join(ALLOWED_ORIGINS) or "any"))
+                     "max_concurrency=%d, max_connections=%d, rate=%d/min burst=%d, "
+                     "origins=%s, ai_budget=%s)\n"
+                     % (BIND, PORT, MODEL, MAX_CONCURRENCY, MAX_CONNECTIONS,
+                        RATE_LIMIT_PER_MIN, RATE_BURST,
+                        ",".join(ALLOWED_ORIGINS) or "built-in",
+                        ("%d/h %d/d" % (AI_CALLS_PER_HOUR, AI_CALLS_PER_DAY))
+                        if AI_BUDGET_ENABLED else "off"))
     sys.stderr.flush()
     try:
         server.serve_forever()

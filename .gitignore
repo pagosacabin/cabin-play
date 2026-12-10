@@ -2,3 +2,5 @@ secrets.yaml
 preview.png
 guition-jc4827w543/tools/audit-page.png
 .worktrees/
+# 0364: regression/proof output is regenerated on demand, not committed.
+pocket-conquest-page/proof-logs/

@@ -95,9 +95,11 @@ def page_payload(pos):
             "board": tiles, "fog": fog}
 
 
-def get(url, origin="http://localhost:8765"):
+def get(url, origin="http://localhost:8765", headers=None):
     req = urllib.request.Request(url, method="GET")
     req.add_header("Origin", origin)
+    for key, value in (headers or {}).items():
+        req.add_header(key, value)
     try:
         with urllib.request.urlopen(req, timeout=5) as r:
             return r.status, json.loads(r.read().decode())
@@ -163,13 +165,25 @@ def main():
         status, created = post(base + "/games", {"game": "pocket-conquest", "state": page_payload(pos)})
         check("POST /games creates a game", status == 200 and created.get("id"), f"{status} {created}")
         if created.get("id"):
-            status, state = get(base + f"/games/{created['id']}")
+            # 0392 PC-01: a poll needs the seat token the create reply handed out.
+            status, state = get(base + f"/games/{created['id']}",
+                                headers={"X-Seat-Token": created.get("seatToken") or ""})
             check("GET /games/<id> returns 200", status == 200, str(status))
             check("the served state carries both reveal sets",
                   bool(state.get("state", {}).get("fog", {}).get("nord")), json.dumps(state)[:200])
-            check("barbarian tiles survive the round-trip",
-                  any(t.get("barbarians", 0) > 0 for t in state["state"]["tiles"].values()),
-                  "camps present in the served state")
+            # 0392 PC-04: a seat's poll is its own fog view, so a camp on an
+            # unrevealed tile must NOT be readable off the API. The board is
+            # still there -- only the contents of hidden tiles are masked.
+            tiles = (state.get("state") or {}).get("tiles") or {}
+            hidden = [t for t in tiles.values() if t.get("hidden")]
+            shown = [t for t in tiles.values() if not t.get("hidden")]
+            check("a seat's poll masks the tiles it has not revealed",
+                  bool(hidden) and all(t.get("barbarians") in (0, None) and t.get("owner") is None
+                                       for t in hidden),
+                  "%d hidden / %d shown" % (len(hidden), len(shown)))
+            check("revealed tiles still carry their barbarian counts",
+                  all("barbarians" in t for t in shown),
+                  "fields present on the %d revealed tiles" % len(shown))
     finally:
         proc.terminate()
         try:

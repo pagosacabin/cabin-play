@@ -30,6 +30,8 @@ tiles are rejected, and the whole board must be present. A rejected state is a
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import os
 import secrets
@@ -41,6 +43,14 @@ import pocket_conquest as pc
 
 MAX_GAMES = 500
 GAME_TTL_SECONDS = 6 * 60 * 60
+
+# 0392 PC-01: the two seats a game has. A seat token is the only credential a
+# player holds (Stephen: link + token is the whole login), so it is minted with
+# `secrets.token_hex` at the same entropy as the game id and compared in
+# constant time. Tokens live in the game entry, which is written to the state
+# file 0600 -- that file is the credential store, so it is never served.
+SEATS = ("nord", "ember")
+SEAT_TOKEN_BYTES = 16
 
 
 class StoreWriteError(RuntimeError):
@@ -66,6 +76,9 @@ PAGE_TERRAIN_TO_ENGINE = {
 ENGINE_TERRAIN_TO_PAGE = {"plain": "plains", "hill": "hills", "town": "town", "capital": "capital"}
 PAGE_OWNER_TO_ENGINE = {"nord": "S", "ember": "R"}
 ENGINE_OWNER_TO_PAGE = {"S": "nord", "R": "ember"}
+# The engine tile fields fog hides (0392 PC-04): terrain/name/capital stay public.
+HIDDEN_TILE_KEYS = ("owner", "town", "armies", "moved", "spent", "built", "built_armies",
+                    "treasure", "camp", "barbarians")
 # The DEFAULT board's capitals (index.html CAPITALS). The engine needs each
 # capital tile's ORIGINAL side even after it has been captured, and the page may
 # now randomise the layout, so the authoritative map is the one recorded per game
@@ -76,6 +89,10 @@ DEFAULT_CAPITAL_SIDE = {"B5": "S", "E1": "R"}
 # Backwards-compatible name (0279 modules/tests referenced CAPITAL_SIDE).
 CAPITAL_SIDE = DEFAULT_CAPITAL_SIDE
 DEFAULT_TOWN_NAMES = {"D1": "Northford", "B3": "Crossroads", "E5": "Southmere"}
+
+
+class StaleState(RuntimeError):
+    """The stored game moved past the revision the caller quoted (PC-07)."""
 
 
 class GameStateError(ValueError):
@@ -354,11 +371,60 @@ def engine_position_from_page(raw, side, capitals=None):
         raise GameStateError(str(exc))
 
 
-def page_state_from_engine(position):
-    """Convert an engine position into the shape the page's `adoptState()` reads."""
+def merge_unseen_tiles(posting_seat, stored, posted):
+    """Restore the contents of tiles `posting_seat` cannot see from `stored`.
+
+    0392 review fix (PC-04 follow-on). The friend protocol is still
+    client-authoritative for the board (PC-02 is the server-authority work), so
+    a seat echoes the board it holds back on its move. A seat's reply is now its
+    own fogged view, which zeroes tiles it has not revealed -- so without this
+    merge the first fogged round trip would erase the opponent's hidden armies
+    from the stored game. Only tiles the seat has revealed may change; every
+    other tile keeps the stored value. With no fog on the game the posted board
+    is returned untouched, which is the pre-0392 behaviour.
+
+    `posted` is mutated and returned.
+    """
+    fog = posted.get("fog") if isinstance(posted.get("fog"), dict) else None
+    if not fog:
+        fog = stored.get("fog") if isinstance(stored.get("fog"), dict) else None
+    if not fog:
+        return posted
+    engine_side = PAGE_OWNER_TO_ENGINE.get(posting_seat)
+    if engine_side is None:
+        return posted
+    revealed = set(fog.get(engine_side, []))
+    stored_grid = stored.get("grid") or {}
+    for name, tile in (posted.get("grid") or {}).items():
+        if name in revealed or not isinstance(tile, dict):
+            continue
+        keep = stored_grid.get(name)
+        if not isinstance(keep, dict):
+            continue
+        for key in HIDDEN_TILE_KEYS:
+            if key in keep:
+                tile[key] = keep[key]
+    return posted
+
+
+def page_state_from_engine(position, seat=None):
+    """Convert an engine position into the shape the page's `adoptState()` reads.
+
+    0392 PC-04: with `seat` set ("nord"/"ember") the reply is that seat's own
+    view — a tile the seat has not revealed loses the contents the fog rule
+    hides (owner, armies, town name, treasure, camp, barbarians) and carries
+    `hidden: true`. Without a seat the full board is returned, which is what
+    the local (non-networked) page and the existing proofs use.
+    """
     side = position["side"]
     ply = 2 * position["turn"] - (1 if side == "S" else 0)
     win = pc.winner(position)
+    fog = position.get("fog") if isinstance(position.get("fog"), dict) else None
+    revealed = None
+    if seat is not None and fog is not None:
+        engine_side = PAGE_OWNER_TO_ENGINE.get(seat)
+        if engine_side is not None:
+            revealed = set(fog.get(engine_side, []))
     tiles = {}
     for name in pc.board_names(position["grid"]):
         tile = position["grid"][name]
@@ -389,6 +455,23 @@ def page_state_from_engine(position):
             "camp": bool(tile.get("camp", False)),
             "barbarians": int(tile.get("barbarians", 0) or 0),
         }
+        if revealed is not None and name not in revealed:
+            # PC-04: a hidden tile keeps its identity and terrain (the board
+            # grid is public) and nothing else. The page renders "?" for it
+            # from the fog list, so dropping the contents changes no rendering
+            # rule — it only stops a caller reading the board off the API.
+            tiles[name].update({
+                "name": "",
+                "owner": None,
+                "armies": 0,
+                "immobile": 0,
+                "spent": 0,
+                "acquiredPly": 0,
+                "treasure": None,
+                "camp": False,
+                "barbarians": 0,
+                "hidden": True,
+            })
     state = {
         "game": "pocket-conquest",
         "turn": ENGINE_OWNER_TO_PAGE.get(side),
@@ -403,10 +486,16 @@ def page_state_from_engine(position):
     }
     fog = position.get("fog")
     if isinstance(fog, dict):
-        state["fog"] = {
-            page_side: list(fog.get(engine_side, []))
-            for page_side, engine_side in PAGE_OWNER_TO_ENGINE.items()
-        }
+        if seat is not None:
+            # PC-04: a seat is told its own reveal set only. Sending both would
+            # hand it the opponent's map, which is the very thing fog hides.
+            engine_side = PAGE_OWNER_TO_ENGINE.get(seat)
+            state["fog"] = {seat: list(fog.get(engine_side, []))}
+        else:
+            state["fog"] = {
+                page_side: list(fog.get(engine_side, []))
+                for page_side, engine_side in PAGE_OWNER_TO_ENGINE.items()
+            }
     return state
 
 
@@ -494,11 +583,22 @@ class GameStore:
                     continue
                 if capitals is not None and not isinstance(capitals, dict):
                     capitals = None
+                meta = entry.get("meta")
+                seats = entry.get("seats")
+                if not isinstance(seats, dict):
+                    seats = None
+                else:
+                    seats = {seat: tok for seat, tok in seats.items()
+                             if seat in SEATS and isinstance(tok, str) and tok}
+                    seats = seats or None
                 self.games[gid] = {
                     "position": position,
                     "capitals": dict(capitals) if capitals else None,
                     "touched": float(entry.get("touched") or now),
                     "moves": int(entry.get("moves") or 0),
+                    "meta": dict(meta) if isinstance(meta, dict) else None,
+                    "seats": seats,
+                    "rev": int(entry.get("rev") or 0),
                 }
                 loaded += 1
             self._prune_locked(now)
@@ -540,7 +640,22 @@ class GameStore:
             oldest = min(self.games.items(), key=lambda item: item[1]["touched"])[0]
             self.games.pop(oldest, None)
 
-    def create(self, position, capitals=None):
+    # ---- 0340: friend sessions -------------------------------------------
+    # A friend game is the same stored position as a Juno game plus a small meta
+    # block: which side is to move and one hashed token per side.  Tokens are
+    # only ever stored as SHA-256 digests, so neither the state file nor a log
+    # can be turned back into a playable link.
+    def create_friend(self, position, capitals=None):
+        """Mint a friend session; returns (game id, creator token, invite token).
+
+        0340 review (Copilot LOCKED, finding 1): the creator must not receive the
+        opponent's play token -- otherwise the link it sends is the opponent's own
+        credential and the creator could move for them. So create mints only the
+        creator's token plus a single-use INVITE token; the opponent's token is
+        issued at join and returned once, to the joiner.
+        """
+        creator_token = secrets.token_urlsafe(24)
+        invite_token = secrets.token_urlsafe(24)
         now = time.time()
         with self.lock:
             before = dict(self.games)
@@ -553,6 +668,161 @@ class GameStore:
                 "capitals": dict(capitals) if capitals else None,
                 "touched": now,
                 "moves": 0,
+                "meta": {
+                    "kind": "friend",
+                    "ply": 1,
+                    "side_to_move": FRIEND_SIDES[0],
+                    "tokens": {FRIEND_SIDES[0]: _hash_token(creator_token)},
+                    "invite": _hash_token(invite_token),
+                },
+            }
+            try:
+                self._save_locked()
+            except StoreWriteError:
+                self.games = before
+                raise
+            return gid, creator_token, invite_token
+
+    def friend_state(self, gid):
+        """(position, meta) for a friend game, or (None, None).
+
+        0340 review (Copilot LOCKED, item 6): a READ does not touch the entry.
+        Updating `touched` here mutated the in-memory record before any
+        authorization and without persisting it, so a rejected request still
+        changed live state. Only friend_move (a persisted write) refreshes it.
+        """
+        with self.lock:
+            entry = self.games.get(gid)
+            if entry is None:
+                return None, None
+            meta = entry.get("meta")
+            if not isinstance(meta, dict) or meta.get("kind") != "friend":
+                return None, None
+            return entry["position"], dict(meta)
+
+    def friend_join(self, gid, invite):
+        """Exchange a single-use invite for the opponent's play token.
+
+        Returns (side, token, meta). The invite is cleared in the same persisted
+        write, so a second exchange is refused: the link can be sent on, but only
+        the first joiner gets a token. A failed write rolls the entry back.
+        """
+        now = time.time()
+        with self.lock:
+            entry = self.games.get(gid)
+            if entry is None:
+                # 0392 review fix: an unknown id answers exactly what a bad
+                # invite answers, so the join reply is not a session-id oracle.
+                raise FriendError(403, "that invite does not belong to this game")
+            meta = entry.get("meta")
+            if not isinstance(meta, dict) or meta.get("kind") != "friend":
+                raise FriendError(403, "that invite does not belong to this game")
+            stored = meta.get("invite")
+            if not stored:
+                raise FriendError(409, "this game has already been joined")
+            if not isinstance(invite, str) or not invite or not hmac.compare_digest(str(stored), _hash_token(invite)):
+                raise FriendError(403, "that invite does not belong to this game")
+            # 0392: the joiner takes the seat NOBODY holds yet. Deriving it from
+            # side_to_move gave the joiner the creator's own seat whenever the
+            # creator had already taken a turn before the link was opened (the
+            # documented order), overwriting the creator's token hash and then
+            # failing the first exchange for the joiner's side.
+            side = FRIEND_SIDES[1] if FRIEND_SIDES[0] in (meta.get("tokens") or {}) else FRIEND_SIDES[0]
+            if side in (meta.get("tokens") or {}):
+                raise FriendError(409, "both seats are already taken")
+            token = secrets.token_urlsafe(24)
+            before = dict(self.games)
+            new_meta = dict(meta)
+            tokens = dict(meta.get("tokens") or {})
+            tokens[side] = _hash_token(token)
+            new_meta["tokens"] = tokens
+            new_meta.pop("invite", None)
+            self.games[gid] = {
+                "position": entry["position"],
+                "capitals": entry.get("capitals"),
+                "touched": now,
+                "moves": entry.get("moves", 0),
+                "meta": new_meta,
+            }
+            try:
+                self._save_locked()
+            except StoreWriteError:
+                self.games = before
+                raise
+            return side, token, dict(new_meta)
+
+    def friend_move(self, gid, token, ply, position):
+        """Advance a friend game by one ply, or raise FriendError.
+
+        Everything happens under one lock and one persisted write: the side the
+        token belongs to must be the side to move, the ply must advance by
+        exactly one, and a failed write rolls the entry back so a caller is
+        never told a turn was stored when only memory holds it.
+        """
+        now = time.time()
+        with self.lock:
+            entry = self.games.get(gid)
+            if entry is None:
+                # 0392 review fix: same reply as a wrong token (no id oracle).
+                raise FriendError(403, "that token does not belong to this game")
+            meta = entry.get("meta")
+            if not isinstance(meta, dict) or meta.get("kind") != "friend":
+                raise FriendError(403, "that token does not belong to this game")
+            tokens = meta.get("tokens") or {}
+            side = friend_side_for_token(meta, token)
+            if side is None:
+                raise FriendError(403, "that token does not belong to this game")
+            if side != meta.get("side_to_move"):
+                raise FriendError(409, "it is not that side's turn")
+            if ply != meta.get("ply", 0) + 1:
+                raise FriendError(409, "expected ply %d" % (int(meta.get("ply", 0)) + 1))
+            before = dict(self.games)
+            # 0392: a move advances the turn, it does not close the session. The
+            # meta is carried forward and only ply/side_to_move change, so the
+            # single-use invite survives until someone actually joins: the page
+            # tells the creator to "send the link, play your turn, then end turn",
+            # and rebuilding meta from four keys dropped the invite on that first
+            # move, making every link sent in the documented order answer 409.
+            new_meta = dict(meta)
+            new_meta["ply"] = ply
+            new_meta["side_to_move"] = FRIEND_SIDES[1] if side == FRIEND_SIDES[0] else FRIEND_SIDES[0]
+            self.games[gid] = {
+                "position": position,
+                "capitals": entry.get("capitals"),
+                "touched": now,
+                "moves": int(entry.get("moves") or 0) + 1,
+                "meta": new_meta,
+            }
+            try:
+                self._save_locked()
+            except StoreWriteError:
+                self.games = before
+                raise
+            return self.games[gid]["meta"]["side_to_move"]
+
+    # ---- 0392 PC-01: seat tokens for the Juno-mode game ------------------
+    @staticmethod
+    def mint_seats():
+        """A fresh token per seat. Never derived from the game id."""
+        return {seat: secrets.token_hex(SEAT_TOKEN_BYTES) for seat in SEATS}
+
+    def create(self, position, capitals=None, seats=None):
+        now = time.time()
+        with self.lock:
+            before = dict(self.games)
+            self._prune_locked(now)
+            gid = secrets.token_hex(8)
+            while gid in self.games:
+                gid = secrets.token_hex(8)
+            self.games[gid] = {
+                "position": position,
+                "capitals": dict(capitals) if capitals else None,
+                "touched": now,
+                "moves": 0,
+                # PC-01: the credential. PC-07: `rev` is the CAS counter a
+                # caller must echo back on a move (see put()).
+                "seats": dict(seats) if seats else self.mint_seats(),
+                "rev": 0,
             }
             try:
                 self._save_locked()
@@ -576,7 +846,12 @@ class GameStore:
             self._prune_locked(now)
             if gid in self.games:
                 return False
-            self.games[gid] = {"position": position, "capitals": None, "touched": now, "moves": 0}
+            # PC-03 (0392): an adopted id predates the credential model and has
+            # no seat tokens, so it can never be moved -- verify_seat() returns
+            # None for it. The server refuses to adopt new ids at all; this path
+            # only rehydrates a game the page carried across a restart.
+            self.games[gid] = {"position": position, "capitals": None, "touched": now,
+                               "moves": 0, "seats": None, "rev": 0}
             try:
                 self._save_locked()
             except StoreWriteError:
@@ -606,18 +881,30 @@ class GameStore:
             entry["touched"] = now
             return entry["position"]
 
-    def put(self, gid, position):
+    def put(self, gid, position, expected_rev=None):
+        """Store a new position; `expected_rev` makes it a compare-and-swap.
+
+        PC-07 (0392): two clients that both poll the same ply and both submit a
+        turn would otherwise last-writer-wins. A caller that quotes the rev it
+        read gets StaleState instead of silently overwriting the other move.
+        """
         now = time.time()
         with self.lock:
             entry = self.games.get(gid)
             if entry is None:
                 return False
+            current_rev = int(entry.get("rev") or 0)
+            if expected_rev is not None and int(expected_rev) != current_rev:
+                raise StaleState("game %s moved on (rev %d, caller had %d)"
+                                 % (gid, current_rev, int(expected_rev)))
             before = self.games.get(gid)
             self.games[gid] = {
                 "position": position,
                 "capitals": entry.get("capitals"),
                 "touched": now,
                 "moves": int(entry.get("moves") or 0) + 1,
+                "seats": entry.get("seats"),
+                "rev": current_rev + 1,
             }
             try:
                 self._save_locked()
@@ -629,9 +916,74 @@ class GameStore:
                 raise
             return True
 
+    def seats(self, gid):
+        """A copy of the seat tokens, or None when the game has none.
+
+        Only the creator should ever see this; the reply to a create/join is the
+        one place a token crosses the wire.
+        """
+        with self.lock:
+            entry = self.games.get(gid)
+            if entry is None:
+                return None
+            tokens = entry.get("seats")
+            return dict(tokens) if tokens else None
+
+    def verify_seat(self, gid, token):
+        """The seat this token belongs to, or None. Constant-time per seat.
+
+        A missing token, a missing game, a game without tokens (adopted pre-0392
+        ids) and a wrong token are all indistinguishable to the caller: None.
+        """
+        if not isinstance(token, str) or not token:
+            return None
+        with self.lock:
+            entry = self.games.get(gid)
+            if entry is None:
+                return None
+            tokens = entry.get("seats")
+            if not isinstance(tokens, dict):
+                return None
+            for seat in SEATS:
+                stored = tokens.get(seat)
+                if isinstance(stored, str) and hmac.compare_digest(stored, token):
+                    return seat
+        return None
+
+    def rev(self, gid):
+        with self.lock:
+            entry = self.games.get(gid)
+            return None if entry is None else int(entry.get("rev") or 0)
+
     def count(self):
         with self.lock:
             return len(self.games)
+
+
+FRIEND_SIDES = ("nord", "ember")
+
+
+class FriendError(Exception):
+    """A friend-session rule was broken; the caller maps .status to a 4xx."""
+
+    def __init__(self, status, message):
+        Exception.__init__(self, message)
+        self.status = status
+
+
+def _hash_token(token):
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def friend_side_for_token(meta, token):
+    """Which side a token belongs to, or None.  Comparison is constant-time."""
+    if not isinstance(token, str) or not token:
+        return None
+    digest = _hash_token(token)
+    for name, stored in (meta.get("tokens") or {}).items():
+        if stored and hmac.compare_digest(str(stored), digest):
+            return name
+    return None
 
 
 def valid_game_id(gid):
@@ -863,6 +1215,115 @@ def selftest():
                 continue
             raise AssertionError("treasure %r was accepted" % (bad,))
 
+    # -- 0392 PC-01 / PC-07: seat credentials and compare-and-swap ----------
+    def _store():
+        return GameStore(max_games=10, ttl=60)
+
+    def test_seat_tokens_are_minted_and_verified():
+        store = _store()
+        gid = store.create(pc.initial_position("v1.0"))
+        seats = store.seats(gid)
+        assert seats is not None
+        assert set(seats) == set(SEATS), seats
+        assert all(len(t) == 2 * SEAT_TOKEN_BYTES for t in seats.values()), seats
+        assert len(set(seats.values())) == 2, "seats must not share a token"
+        assert store.verify_seat(gid, seats["nord"]) == "nord"
+        assert store.verify_seat(gid, seats["ember"]) == "ember"
+        assert store.verify_seat(gid, "0" * 2 * SEAT_TOKEN_BYTES) is None
+        assert store.verify_seat(gid, "") is None
+        assert store.verify_seat(gid, None) is None
+        assert store.verify_seat("0" * 16, seats["nord"]) is None
+
+    def test_seat_tokens_are_not_derived_from_the_game_id():
+        store = _store()
+        gid = store.create(pc.initial_position("v1.0"))
+        seats = store.seats(gid)
+        assert seats is not None
+        for token in seats.values():
+            assert token not in gid and gid not in token, (gid, token)
+
+    def test_adopted_game_has_no_credential():
+        store = _store()
+        gid = "a" * 16
+        assert store.adopt(gid, pc.initial_position("v1.0")) is True
+        assert store.seats(gid) is None
+        assert store.verify_seat(gid, "anything") is None
+
+    def test_seat_tokens_survive_a_persisted_roundtrip():
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "games.json")
+            first = GameStore(max_games=10, ttl=60, state_path=path)
+            gid = first.create(pc.initial_position("v1.0"))
+            seats = first.seats(gid)
+            assert seats is not None
+            second = GameStore(max_games=10, ttl=60, state_path=path)
+            assert second.seats(gid) == seats
+            assert second.verify_seat(gid, seats["ember"]) == "ember"
+            assert second.rev(gid) == 0
+
+    def test_friend_invite_survives_the_creator_move():
+        """A move must not close the session: the invite is exchanged on join."""
+        store = _store()
+        pos = pc.initial_position("v1.0")
+        gid, creator, invite = store.create_friend(pos)
+        # The page's own instruction is "send the link, play your turn, then end
+        # turn", so the creator's first move normally happens before the opponent
+        # opens the link.
+        assert store.friend_move(gid, creator, 2, pos) == "ember"
+        side, token, meta = store.friend_join(gid, invite)
+        assert side == "ember" and token, (side, bool(token))
+        assert meta.get("ply") == 2 and meta.get("side_to_move") == "ember", meta
+        # The creator keeps its own seat: the join must not touch nord's token.
+        assert store.friend_state(gid)[1]["tokens"].get("nord")
+        # Still single-use, and the creator's token still authorises its own turn.
+        try:
+            store.friend_join(gid, invite)
+        except FriendError as exc:
+            assert exc.status == 409, exc.status
+        else:
+            raise AssertionError("the invite was exchanged twice")
+        assert store.friend_move(gid, token, 3, pos) == "nord"
+
+    def test_friend_join_side_ignores_the_ply():
+        """The joiner takes the free seat whether or not the creator has moved."""
+        store = _store()
+        pos = pc.initial_position("v1.0")
+        gid, creator, invite = store.create_friend(pos)
+        side, token, _meta = store.friend_join(gid, invite)
+        assert side == "ember" and token
+        # A join only ever fills the empty seat; both-taken can only be reached
+        # if a caller re-mints a token, so assert the guard's shape directly.
+        meta = store.friend_state(gid)[1]
+        meta["tokens"] = {"nord": meta["tokens"]["nord"], "ember": meta["tokens"]["ember"]}
+        meta["invite"] = meta.get("invite") or _hash_token("x")
+        store.games[gid]["meta"] = meta
+        try:
+            store.friend_join(gid, "x")
+        except FriendError as exc:
+            assert exc.status == 409, exc.status
+        else:
+            raise AssertionError("a full session accepted another join")
+
+    def test_put_is_compare_and_swap():
+        store = _store()
+        pos = pc.initial_position("v1.0")
+        gid = store.create(pos)
+        assert store.rev(gid) == 0
+        assert store.put(gid, pos, expected_rev=0) is True
+        assert store.rev(gid) == 1
+        try:
+            store.put(gid, pos, expected_rev=0)
+        except StaleState as exc:
+            assert "rev 1" in str(exc), exc
+        else:
+            raise AssertionError("a stale rev overwrote the newer state")
+        assert store.rev(gid) == 1
+        # No expected_rev keeps the pre-0392 last-writer-wins behaviour for the
+        # legacy single-move endpoint, which never quotes a rev.
+        assert store.put(gid, pos) is True
+        assert store.rev(gid) == 2
+
     for name, fn in (
         ("test_roundtrip_initial", test_roundtrip_initial),
         ("test_partial_stack_stays_partly_movable", test_partial_stack_stays_partly_movable),
@@ -878,6 +1339,13 @@ def selftest():
         ("test_treasure_roundtrip", test_treasure_roundtrip),
         ("test_treasure_claim_through_the_adapter", test_treasure_claim_through_the_adapter),
         ("test_bad_treasure_is_rejected", test_bad_treasure_is_rejected),
+        ("test_seat_tokens_are_minted_and_verified", test_seat_tokens_are_minted_and_verified),
+        ("test_seat_tokens_are_not_derived_from_the_game_id", test_seat_tokens_are_not_derived_from_the_game_id),
+        ("test_adopted_game_has_no_credential", test_adopted_game_has_no_credential),
+        ("test_seat_tokens_survive_a_persisted_roundtrip", test_seat_tokens_survive_a_persisted_roundtrip),
+        ("test_put_is_compare_and_swap", test_put_is_compare_and_swap),
+        ("test_friend_invite_survives_the_creator_move", test_friend_invite_survives_the_creator_move),
+        ("test_friend_join_side_ignores_the_ply", test_friend_join_side_ignores_the_ply),
     ):
         check(name, fn)
     for message in failures:

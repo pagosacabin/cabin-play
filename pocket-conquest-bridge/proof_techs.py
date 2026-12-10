@@ -21,6 +21,8 @@ import time
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import random
+
 import agent_core
 import pocket_conquest as pc
 
@@ -252,12 +254,51 @@ def test_bridge_research():
         stub.server_close()
 
 
+def test_siege_town_assault():
+    """0336: a militia-2 town falls to a 2-army stack with Siege and holds without it."""
+    def assault(siege):
+        pos = pc.normalise_position(pc.initial_position())
+        pos["grid"]["D3"]["owner"] = "S"
+        pos["grid"]["D3"]["armies"] = 2
+        pos["grid"]["E3"]["town"]["militia"] = 2
+        pos["techs"]["S"] = ["siege"] if siege else []
+        # Fixed dice for both arms: the techs field feeds the move's default
+        # RNG seed, so an unseeded comparison would change the dice too.
+        out = pc.apply_move(pos, "M D3 E3 2", rng=random.Random(0))
+        return out["grid"]["E3"]
+    plain, with_siege = assault(False), assault(True)
+    assert plain["owner"] != "S" and plain["town"]["militia"] >= 1, plain
+    assert with_siege["owner"] == "S" and with_siege["town"]["militia"] == 0, with_siege
+    return ("militia 2 vs 2 armies: without Siege holds with %d militia; with Siege "
+            "captured" % plain["town"]["militia"])
+
+
+def test_siege_ignores_armies_in_the_open():
+    """0336: the same stack, same dice, against a 2-army stack on a plain -- no bonus."""
+    def assault(siege):
+        pos = pc.normalise_position(pc.initial_position())
+        pos["grid"]["D3"]["owner"] = "S"
+        pos["grid"]["D3"]["armies"] = 2
+        pos["grid"]["E3"]["town"] = None
+        pos["grid"]["E3"]["terrain"] = "plain"
+        pos["grid"]["E3"]["owner"] = "R"
+        pos["grid"]["E3"]["armies"] = 2
+        pos["techs"]["S"] = ["siege"] if siege else []
+        out = pc.apply_move(pos, "M D3 E3 2", rng=random.Random(0))
+        t = out["grid"]["E3"]
+        return (t["owner"], t["armies"])
+    assert assault(False) == assault(True), (assault(False), assault(True))
+    return "open-field assault identical with and without Siege: %s" % (assault(True),)
+
+
 def main():
     check("smithing_flips_a_tie_to_a_win", test_smithing)
     check("fortification_flips_a_tie_to_a_hold", test_fortification)
     check("tech_and_relic_stack", test_tech_and_relic_stack)
     check("logistics_two_tile_move_blocks_the_attack", test_logistics)
     check("banking_raises_town_income", test_banking)
+    check("siege_captures_a_militia_2_town", test_siege_town_assault)
+    check("siege_ignores_armies_in_the_open", test_siege_ignores_armies_in_the_open)
     check("one_tech_per_turn_and_gold", test_one_per_turn_and_gold)
     check("research_is_allowed_any_time_in_turn", test_research_any_time_in_turn)
     check("prompt_carries_the_rules", test_prompt_carries_the_rules)

@@ -197,10 +197,12 @@ finally:
 
 
 # ------------------------------------------------------------------ Part B
-def http(method, path, body=None, timeout=90):
+def http(method, path, body=None, timeout=90, headers=None):
     data = json.dumps(body).encode() if body is not None else None
     req = urllib.request.Request(BASE + path, data=data, method=method)
     req.add_header("Origin", "http://127.0.0.1")
+    for key, value in (headers or {}).items():
+        req.add_header(key, value)
     if data:
         req.add_header("Content-Type", "application/json")
     try:
@@ -277,14 +279,24 @@ try:
     gid = body.get("id") if code == 200 else None
     check("B2a a randomised-board game is created", code == 200 and bool(gid),
           "%s %s" % (code, str(body)[:120]))
+    # 0392 PC-01/PC-07: the id alone is no longer a credential. The creator is
+    # handed Nord's seat token once, and every read/move must carry it plus the
+    # CAS revision it is moving from.
+    seat = body.get("seatToken") if code == 200 else None
+    headers = {"X-Seat-Token": seat} if seat else {}
+    rev = body.get("rev", 0) if code == 200 else 0
+    check("B2a2 the creator receives a seat token and a rev", bool(seat) and isinstance(rev, int),
+          str(sorted(body))[:160])
 
     code2, body2 = (0, {})
     for attempt in range(3):
-        code2, body2 = http("POST", "/pocket-conquest/games/%s/move" % gid, {"state": page}, timeout=120)
+        code2, body2 = http("POST", "/pocket-conquest/games/%s/move" % gid,
+                            {"state": page, "rev": rev}, timeout=120, headers=headers)
         if code2 == 200:
             break
         time.sleep(2)
     check("B2b the first move succeeds", code2 == 200, "%s %s" % (code2, str(body2)[:160]))
+    rev = body2.get("rev", rev)
     state_after = body2.get("state")
     state_after_req = as_request(state_after) if isinstance(state_after, dict) else None
 
@@ -297,14 +309,15 @@ try:
     check("B3c the restarted service is a new process", pid1 and pid2 and pid1 != pid2,
           "%s -> %s" % (pid1, pid2))
 
-    code3, body3 = http("GET", "/pocket-conquest/games/%s" % gid)
+    code3, body3 = http("GET", "/pocket-conquest/games/%s" % gid, headers=headers)
     same = (code3 == 200 and body3.get("state") == state_after)
     check("B3d the game is still there after the restart (GET 200, same state)",
           same, "GET %s" % code3)
 
     code4, body4 = (0, {})
     for attempt in range(3):
-        code4, body4 = http("POST", "/pocket-conquest/games/%s/move" % gid, {"state": state_after_req}, timeout=120)
+        code4, body4 = http("POST", "/pocket-conquest/games/%s/move" % gid,
+                            {"state": state_after_req, "rev": rev}, timeout=120, headers=headers)
         if code4 == 200:
             break
         time.sleep(2)

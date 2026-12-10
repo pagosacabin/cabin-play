@@ -1,0 +1,42 @@
+# 0392: the PUBLIC bridge, hosted on the Contabo VPS next to the page it serves.
+# Differs from the laptop units in four ways:
+#   * system unit (multi-user.target) under User=deploy, not a user unit;
+#   * no DeepSeek key on this host -- PC_BRIDGE_REQUIRE_MODEL stays unset, so the
+#     instance serves friend sessions and answers 503 on the model path, which
+#     the page already treats as "use the built-in computer";
+#   * the origin allowlist is pinned to the public page's origins (PC-08);
+#   * the mount prefix is the one nginx actually forwards
+#     (/pocket-conquest-preview/bridge/ -> stripped by proxy_pass).
+[Unit]
+Description=Pocket Conquest public bridge (nordtronics.io preview)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=deploy
+Group=deploy
+WorkingDirectory=/home/deploy/pocket-conquest-bridge/app
+Environment=PC_BRIDGE_PORT=8768
+Environment=PC_BRIDGE_MOUNT_PREFIXES=/pocket-conquest-preview,/pocket-conquest
+Environment=PC_BRIDGE_ALLOWED_ORIGINS=https://nordtronics.io,https://www.nordtronics.io
+Environment=PC_BRIDGE_RATE_PER_MIN=60
+Environment=PC_BRIDGE_MAX_CONCURRENCY=4
+ExecStart=/usr/bin/python3 /home/deploy/pocket-conquest-bridge/app/server.py
+Restart=on-failure
+RestartSec=3
+StandardError=journal
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+StateDirectory=pocket-conquest-bridge
+
+[Install]
+WantedBy=multi-user.target

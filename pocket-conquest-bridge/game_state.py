@@ -30,6 +30,7 @@ tiles are rejected, and the whole board must be present. A rejected state is a
 
 from __future__ import annotations
 
+import hmac
 import json
 import os
 import secrets
@@ -41,6 +42,14 @@ import pocket_conquest as pc
 
 MAX_GAMES = 500
 GAME_TTL_SECONDS = 6 * 60 * 60
+
+# 0392 PC-01: the two seats a game has. A seat token is the only credential a
+# player holds (Stephen: link + token is the whole login), so it is minted with
+# `secrets.token_hex` at the same entropy as the game id and compared in
+# constant time. Tokens live in the game entry, which is written to the state
+# file 0600 -- that file is the credential store, so it is never served.
+SEATS = ("nord", "ember")
+SEAT_TOKEN_BYTES = 16
 
 
 class StoreWriteError(RuntimeError):
@@ -76,6 +85,10 @@ DEFAULT_CAPITAL_SIDE = {"B5": "S", "E1": "R"}
 # Backwards-compatible name (0279 modules/tests referenced CAPITAL_SIDE).
 CAPITAL_SIDE = DEFAULT_CAPITAL_SIDE
 DEFAULT_TOWN_NAMES = {"D1": "Northford", "B3": "Crossroads", "E5": "Southmere"}
+
+
+class StaleState(RuntimeError):
+    """The stored game moved past the revision the caller quoted (PC-07)."""
 
 
 class GameStateError(ValueError):
@@ -494,11 +507,20 @@ class GameStore:
                     continue
                 if capitals is not None and not isinstance(capitals, dict):
                     capitals = None
+                seats = entry.get("seats")
+                if not isinstance(seats, dict):
+                    seats = None
+                else:
+                    seats = {seat: tok for seat, tok in seats.items()
+                             if seat in SEATS and isinstance(tok, str) and tok}
+                    seats = seats or None
                 self.games[gid] = {
                     "position": position,
                     "capitals": dict(capitals) if capitals else None,
                     "touched": float(entry.get("touched") or now),
                     "moves": int(entry.get("moves") or 0),
+                    "seats": seats,
+                    "rev": int(entry.get("rev") or 0),
                 }
                 loaded += 1
             self._prune_locked(now)
@@ -540,7 +562,12 @@ class GameStore:
             oldest = min(self.games.items(), key=lambda item: item[1]["touched"])[0]
             self.games.pop(oldest, None)
 
-    def create(self, position, capitals=None):
+    @staticmethod
+    def mint_seats():
+        """A fresh token per seat. Never derived from the game id."""
+        return {seat: secrets.token_hex(SEAT_TOKEN_BYTES) for seat in SEATS}
+
+    def create(self, position, capitals=None, seats=None):
         now = time.time()
         with self.lock:
             before = dict(self.games)
@@ -553,6 +580,10 @@ class GameStore:
                 "capitals": dict(capitals) if capitals else None,
                 "touched": now,
                 "moves": 0,
+                # PC-01: the credential. PC-07: `rev` is the CAS counter a
+                # caller must echo back on a move (see put()).
+                "seats": dict(seats) if seats else self.mint_seats(),
+                "rev": 0,
             }
             try:
                 self._save_locked()
@@ -576,7 +607,12 @@ class GameStore:
             self._prune_locked(now)
             if gid in self.games:
                 return False
-            self.games[gid] = {"position": position, "capitals": None, "touched": now, "moves": 0}
+            # PC-03 (0392): an adopted id predates the credential model and has
+            # no seat tokens, so it can never be moved -- verify_seat() returns
+            # None for it. The server refuses to adopt new ids at all; this path
+            # only rehydrates a game the page carried across a restart.
+            self.games[gid] = {"position": position, "capitals": None, "touched": now,
+                               "moves": 0, "seats": None, "rev": 0}
             try:
                 self._save_locked()
             except StoreWriteError:
@@ -606,18 +642,30 @@ class GameStore:
             entry["touched"] = now
             return entry["position"]
 
-    def put(self, gid, position):
+    def put(self, gid, position, expected_rev=None):
+        """Store a new position; `expected_rev` makes it a compare-and-swap.
+
+        PC-07 (0392): two clients that both poll the same ply and both submit a
+        turn would otherwise last-writer-wins. A caller that quotes the rev it
+        read gets StaleState instead of silently overwriting the other move.
+        """
         now = time.time()
         with self.lock:
             entry = self.games.get(gid)
             if entry is None:
                 return False
+            current_rev = int(entry.get("rev") or 0)
+            if expected_rev is not None and int(expected_rev) != current_rev:
+                raise StaleState("game %s moved on (rev %d, caller had %d)"
+                                 % (gid, current_rev, int(expected_rev)))
             before = self.games.get(gid)
             self.games[gid] = {
                 "position": position,
                 "capitals": entry.get("capitals"),
                 "touched": now,
                 "moves": int(entry.get("moves") or 0) + 1,
+                "seats": entry.get("seats"),
+                "rev": current_rev + 1,
             }
             try:
                 self._save_locked()
@@ -628,6 +676,45 @@ class GameStore:
                     self.games[gid] = before
                 raise
             return True
+
+    def seats(self, gid):
+        """A copy of the seat tokens, or None when the game has none.
+
+        Only the creator should ever see this; the reply to a create/join is the
+        one place a token crosses the wire.
+        """
+        with self.lock:
+            entry = self.games.get(gid)
+            if entry is None:
+                return None
+            tokens = entry.get("seats")
+            return dict(tokens) if tokens else None
+
+    def verify_seat(self, gid, token):
+        """The seat this token belongs to, or None. Constant-time per seat.
+
+        A missing token, a missing game, a game without tokens (adopted pre-0392
+        ids) and a wrong token are all indistinguishable to the caller: None.
+        """
+        if not isinstance(token, str) or not token:
+            return None
+        with self.lock:
+            entry = self.games.get(gid)
+            if entry is None:
+                return None
+            tokens = entry.get("seats")
+            if not isinstance(tokens, dict):
+                return None
+            for seat in SEATS:
+                stored = tokens.get(seat)
+                if isinstance(stored, str) and hmac.compare_digest(stored, token):
+                    return seat
+        return None
+
+    def rev(self, gid):
+        with self.lock:
+            entry = self.games.get(gid)
+            return None if entry is None else int(entry.get("rev") or 0)
 
     def count(self):
         with self.lock:
@@ -863,6 +950,72 @@ def selftest():
                 continue
             raise AssertionError("treasure %r was accepted" % (bad,))
 
+    # -- 0392 PC-01 / PC-07: seat credentials and compare-and-swap ----------
+    def _store():
+        return GameStore(max_games=10, ttl=60)
+
+    def test_seat_tokens_are_minted_and_verified():
+        store = _store()
+        gid = store.create(pc.initial_position("v1.0"))
+        seats = store.seats(gid)
+        assert seats is not None
+        assert set(seats) == set(SEATS), seats
+        assert all(len(t) == 2 * SEAT_TOKEN_BYTES for t in seats.values()), seats
+        assert len(set(seats.values())) == 2, "seats must not share a token"
+        assert store.verify_seat(gid, seats["nord"]) == "nord"
+        assert store.verify_seat(gid, seats["ember"]) == "ember"
+        assert store.verify_seat(gid, "0" * 2 * SEAT_TOKEN_BYTES) is None
+        assert store.verify_seat(gid, "") is None
+        assert store.verify_seat(gid, None) is None
+        assert store.verify_seat("0" * 16, seats["nord"]) is None
+
+    def test_seat_tokens_are_not_derived_from_the_game_id():
+        store = _store()
+        gid = store.create(pc.initial_position("v1.0"))
+        seats = store.seats(gid)
+        assert seats is not None
+        for token in seats.values():
+            assert token not in gid and gid not in token, (gid, token)
+
+    def test_adopted_game_has_no_credential():
+        store = _store()
+        gid = "a" * 16
+        assert store.adopt(gid, pc.initial_position("v1.0")) is True
+        assert store.seats(gid) is None
+        assert store.verify_seat(gid, "anything") is None
+
+    def test_seat_tokens_survive_a_persisted_roundtrip():
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "games.json")
+            first = GameStore(max_games=10, ttl=60, state_path=path)
+            gid = first.create(pc.initial_position("v1.0"))
+            seats = first.seats(gid)
+            assert seats is not None
+            second = GameStore(max_games=10, ttl=60, state_path=path)
+            assert second.seats(gid) == seats
+            assert second.verify_seat(gid, seats["ember"]) == "ember"
+            assert second.rev(gid) == 0
+
+    def test_put_is_compare_and_swap():
+        store = _store()
+        pos = pc.initial_position("v1.0")
+        gid = store.create(pos)
+        assert store.rev(gid) == 0
+        assert store.put(gid, pos, expected_rev=0) is True
+        assert store.rev(gid) == 1
+        try:
+            store.put(gid, pos, expected_rev=0)
+        except StaleState as exc:
+            assert "rev 1" in str(exc), exc
+        else:
+            raise AssertionError("a stale rev overwrote the newer state")
+        assert store.rev(gid) == 1
+        # No expected_rev keeps the pre-0392 last-writer-wins behaviour for the
+        # legacy single-move endpoint, which never quotes a rev.
+        assert store.put(gid, pos) is True
+        assert store.rev(gid) == 2
+
     for name, fn in (
         ("test_roundtrip_initial", test_roundtrip_initial),
         ("test_partial_stack_stays_partly_movable", test_partial_stack_stays_partly_movable),
@@ -878,6 +1031,11 @@ def selftest():
         ("test_treasure_roundtrip", test_treasure_roundtrip),
         ("test_treasure_claim_through_the_adapter", test_treasure_claim_through_the_adapter),
         ("test_bad_treasure_is_rejected", test_bad_treasure_is_rejected),
+        ("test_seat_tokens_are_minted_and_verified", test_seat_tokens_are_minted_and_verified),
+        ("test_seat_tokens_are_not_derived_from_the_game_id", test_seat_tokens_are_not_derived_from_the_game_id),
+        ("test_adopted_game_has_no_credential", test_adopted_game_has_no_credential),
+        ("test_seat_tokens_survive_a_persisted_roundtrip", test_seat_tokens_survive_a_persisted_roundtrip),
+        ("test_put_is_compare_and_swap", test_put_is_compare_and_swap),
     ):
         check(name, fn)
     for message in failures:

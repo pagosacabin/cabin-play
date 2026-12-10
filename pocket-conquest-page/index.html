@@ -4514,8 +4514,24 @@ function zoomClampPan() {
   var W = w.offsetWidth, H = w.offsetHeight;
   var minX = W - W * ZOOM.z, minY = H - H * ZOOM.z;
   ZOOM.x = Math.min(0, Math.max(minX, ZOOM.x));
-  ZOOM.y = Math.min(0, Math.max(minY, ZOOM.y));
   if (!isFinite(ZOOM.x)) ZOOM.x = 0;
+  /* 0386: the pan window is held on the EFFECTIVE offset (ZOOM.y + the 0383
+     auto-pan dy), not on ZOOM.y alone. Clamping ZOOM.y while AUTO-PAN adds dy
+     outside the clamp slides the whole window by dy: one direction's range
+     collapses to nothing (the finger moves and the board does not) while the
+     other lets the plate leave the frame, leaving an empty band under it. Both
+     are unreachable now: ty is clamped to the same visible bounds 0369 proved
+     ([H(1-z), 0] on the plate's own box) and ZOOM.y is back-solved from it, so
+     the full range is available in both directions at every dy. At and below 1x
+     there is no gesture pan at all: ZOOM.y is left alone so a folded auto-pan
+     offset (see syncSel) still renders, and one zoom-in clamps it back into the
+     window like any other pan. */
+  if (ZOOM.z > 1.001) {
+    var ty = ZOOM.y + AUTOPAN.dy;
+    if (!isFinite(ty)) ty = 0;
+    ty = Math.min(0, Math.max(minY, ty));
+    ZOOM.y = ty - AUTOPAN.dy;
+  }
   if (!isFinite(ZOOM.y)) ZOOM.y = 0;
 }
 // Zoom to z, keeping the content point under (cx, cy) fixed. cx/cy are SCREEN
@@ -10277,6 +10293,12 @@ bootScreens();
     }
     if (dy === AUTOPAN.dy) return;
     AUTOPAN.dy = dy;
+    /* 0386: the new dy is the EFFECTIVE offset's other half, so re-clamp it now.
+       Without this the auto-pan can leave the plate outside the gesture window
+       (an empty band above or below it), and the first drag after it would have
+       to snap the board back. At 1x the clamp is a no-op and the 0383 auto-pan
+       keeps its full band range. */
+    if (typeof zoomClampPan === "function") zoomClampPan();
     if (typeof zoomApply === "function") zoomApply();
   }
 
@@ -10296,6 +10318,17 @@ bootScreens();
       if (title) title.textContent = "Field orders \u2014 tap a stack";
       dismissedKey = null;
       if (openSet.sel) closeSheet("sel");
+      /* 0386: a leftover auto-pan offset with no selection is a trap of its own --
+         at 1x there is no gesture pan to undo it, so the board stayed displaced
+         until a reload. Folding dy into ZOOM.y is a visual no-op (zoomApply draws
+         ZOOM.y + dy) and hands the offset back to the gesture clamp, which is the
+         only thing that can move it again once the board is zoomed. */
+      if (AUTOPAN.dy) {
+        ZOOM.y += AUTOPAN.dy;
+        AUTOPAN.dy = 0;
+        if (typeof zoomClampPan === "function") zoomClampPan();
+        if (typeof zoomApply === "function") zoomApply();
+      }
     }
     fitBoard();
     /* 0383: a NEW selection re-pans the board; the same selection (a stepper tap

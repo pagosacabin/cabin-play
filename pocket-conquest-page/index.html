@@ -2475,6 +2475,32 @@
       #screen-game .sheet .menu-legend b { color: #2a2118; }
       #screen-game .sheet .log { max-height: 34dvh; }
       #screen-game .sheet #mode-friend { margin-top: 6px; }
+      /* 0391: the war log and the legend are the menu sheet's two reading
+         surfaces, and both used to inherit their ink from the sheet wash -- so
+         how readable they were depended on which tile sat behind the frosted
+         glass (over a snow tile the wash composite lands near #665c51 and the
+         gold swatch measured 4.33:1). They are cards of their own now, on the
+         same 0384 system as every other panel: a near-solid ink layer that is
+         independent of the backdrop, with the log's entry classes (the battle
+         rows, the gold rows, the flavour asides and the comment stamp) given
+         explicit ink instead of the light-theme accents they inherited. */
+      #screen-game #sheetMenu .shbody .panel,
+      #screen-game #sheetMenu .menu-legend {
+        background: rgba(20, 14, 9, .78);
+        border: 1px solid rgba(200, 164, 90, .32);
+        border-radius: 9px;
+        color: #f7edd8;
+      }
+      #screen-game #sheetMenu .menu-legend { padding: 2px 8px; margin: 3px 0 0; }
+      #screen-game #sheetMenu .menu-legend b { color: #fff6e2; }
+      #screen-game #sheetMenu .shbody .panel h3 { color: #fff3d3; }
+      #screen-game #sheetMenu .log div { color: #f7edd8; border-bottom-color: rgba(200, 164, 90, .22); }
+      #screen-game #sheetMenu .log .lt { color: #dccaa4; }
+      #screen-game #sheetMenu .log .flavor { color: #efe0bf; }
+      #screen-game #sheetMenu .log .comment { color: #f7edd8; background: rgba(43, 94, 167, .22); }
+      #screen-game #sheetMenu .log .comment .lt { color: #cfe0ff; }
+      #screen-game #sheetMenu .log .gold { color: #ffd98a; }
+      #screen-game #sheetMenu .log .battle { color: #f7edd8; }
 
       /* Landscape / desktop: the board frame keeps its stated max width so a
          wide window does not turn the 7x7 grid into a plate of pancakes. */
@@ -3103,7 +3129,7 @@
             <div class="panel" id="turnPanel">
                       <div class="row">
                         <button class="btn" id="newGameBtn">New game</button>
-                        <button class="btn" id="gameMenuBtn">Menu</button>
+                        <button class="btn" id="gameMenuBtn">Title screen</button>
                         <span id="newGameHint" style="font-size:.85rem;color:var(--ink-soft)"></span>
                       </div>
                     </div>

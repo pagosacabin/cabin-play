@@ -360,6 +360,8 @@ def main():
         guard = sorted(hidden)[0]
         stored["grid"][guard]["armies"] = 5
         stored["grid"][guard]["owner"] = "R"
+        stored["grid"][guard]["spent"] = 3
+        stored["grid"][guard]["moved"] = True
         # As a fogged client sees it: zeroed contents on every hidden tile.
         posted = json.loads(json.dumps(stored))
         for n in hidden:
@@ -368,7 +370,10 @@ def main():
         for n in hidden:
             assert merged["grid"][n]["armies"] == stored["grid"][n]["armies"], n
             assert merged["grid"][n]["owner"] == stored["grid"][n]["owner"], n
+            assert merged["grid"][n].get("spent") == stored["grid"][n].get("spent"), n
+            assert merged["grid"][n].get("moved") == stored["grid"][n].get("moved"), n
         assert merged["grid"][guard]["armies"] == 5 and merged["grid"][guard]["owner"] == "R", guard
+        assert merged["grid"][guard]["spent"] == 3 and merged["grid"][guard]["moved"] is True, guard
         # A tile the seat HAS revealed is still the caller's to report.
         seen = sorted(revealed)
         assert seen, revealed

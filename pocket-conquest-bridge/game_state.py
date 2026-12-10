@@ -77,7 +77,7 @@ ENGINE_TERRAIN_TO_PAGE = {"plain": "plains", "hill": "hills", "town": "town", "c
 PAGE_OWNER_TO_ENGINE = {"nord": "S", "ember": "R"}
 ENGINE_OWNER_TO_PAGE = {"S": "nord", "R": "ember"}
 # The engine tile fields fog hides (0392 PC-04): terrain/name/capital stay public.
-HIDDEN_TILE_KEYS = ("owner", "town", "armies", "spent", "built", "built_armies",
+HIDDEN_TILE_KEYS = ("owner", "town", "armies", "moved", "spent", "built", "built_armies",
                     "treasure", "camp", "barbarians")
 # The DEFAULT board's capitals (index.html CAPITALS). The engine needs each
 # capital tile's ORIGINAL side even after it has been captured, and the page may

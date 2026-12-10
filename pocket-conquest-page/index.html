@@ -9038,6 +9038,9 @@ async function onlineJoin(id, invite, base) {
     try { data = await res.json(); } catch (parseErr) { data = null; }
     if (!res.ok) throw new Error((data && data.error) || ("HTTP " + res.status));
     if (!data.token) throw new Error("no player token in the reply");
+    // 0392: the join reply's fogged state needs the creation-time capital map to
+    // build the board (capital fog hides the foe capital from this seat).
+    if (data.capitals && data.state && !data.state.capitals) data.state.capitals = data.capitals;
     if (!applyOnlineState(data.state || data)) throw new Error("the bridge sent no usable board");
     var side = data.side === "nord" ? "nord" : "ember";
     ui.mode = "friend";

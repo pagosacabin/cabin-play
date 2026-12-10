@@ -279,17 +279,24 @@ def run():
               bool(play) and play[0]["cls"] == "capture", str(play[:1]))
         # 6d (Nova, PR #10): Ember's side name is two words. The capture mark must key
         # on SIDE_NAME, not on a one-word faction token, or half the captures lose it.
+        # Select the row BY ITS TEXT (Nova's NIT): LOG_MARKS leaves a Nordhold capture in
+        # S.log, so "the first .capture" could pass while Ember's own row lost the class.
         ember = pg.evaluate("""() => {
           S.log.unshift({ ply: S.ply, side: 'ember', kind: 'battle',
                           text: 'Ember Court takes B4 with 4 armies!' });
           renderLog();
-          var el = document.querySelector('#log .capture');
-          var out = el ? {cls: el.className, text: el.textContent.trim()} : null;
+          var rows = [].slice.call(document.querySelectorAll('#log > div'));
+          var hit = rows.filter(function (r) { return r.textContent.indexOf('Ember Court takes B4') >= 0; });
+          var other = rows.filter(function (r) { return r.textContent.indexOf('Nordhold takes') >= 0; });
+          var out = {cls: hit.length ? hit[0].className : null,
+                     text: hit.length ? hit[0].textContent.trim() : null,
+                     nordCls: other.length ? other[0].className : null};
           S.log.shift(); renderLog();
           return out;
         }""")
         check("6d an Ember Court capture line is marked as a capture",
-              bool(ember) and "capture" in ember["cls"], str(ember))
+              ember["cls"] is not None and "capture" in ember["cls"] and
+              ember["nordCls"] is not None and "capture" in ember["nordCls"], str(ember))
 
         # ---------------------------------------------------------------- case 7
         p7 = pg.evaluate(SEED, {"fog": "seen", "drama": True})

@@ -848,8 +848,17 @@ class Handler(BaseHTTPRequestHandler):
                 body = self._json_body(length)
                 side, token, meta = GAMES.friend_join(gid, body.get("invite"))
                 position, _meta = GAMES.friend_state(gid)
+                # 0392 review fix: the joiner's view is fogged, and capital fog
+                # hides the foe capital, but the joiner's client must build the
+                # board's two capitals to run the game. The creation-time capital
+                # map goes only in this invite-authenticated reply (the joiner is
+                # the opponent, not a public reader); polls stay fully filtered.
+                capmap = {gs.ENGINE_OWNER_TO_PAGE[s]: t
+                          for t, s in (GAMES.get_capitals(gid) or {}).items()
+                          if s in gs.ENGINE_OWNER_TO_PAGE}
                 self._send(200, {"id": gid, "game": "pocket-conquest", "kind": "friend",
                                  "side": side, "token": token,
+                                 "capitals": capmap,
                                  "ply": int(meta.get("ply", 1)),
                                  "side_to_move": meta.get("side_to_move"),
                                  "state": gs.page_state_from_engine(position, seat=side) if position else None}, origin)

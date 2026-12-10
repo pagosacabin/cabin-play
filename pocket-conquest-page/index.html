@@ -8954,6 +8954,13 @@ function onlineLayout(remote) {
     if (t.terrain === "capital" && (t.owner === "nord" || t.owner === "ember") && !layout.capitals[t.owner]) layout.capitals[t.owner] = id;
     if (t.terrain === "town") layout.towns[id] = { name: t.name || "Town", militia: Math.max(1, (t.armies | 0) || 1) };
   });
+  // 0392: an online seat view hides the foe capital (capital fog), so the join
+  // reply carries the creation-time capital map — the joiner needs both capitals
+  // to build the board it will play on.
+  if (remote.capitals) {
+    if (!layout.capitals.nord && remote.capitals.nord) layout.capitals.nord = remote.capitals.nord;
+    if (!layout.capitals.ember && remote.capitals.ember) layout.capitals.ember = remote.capitals.ember;
+  }
   if (!layout.capitals.nord || !layout.capitals.ember) return null;
   return layout;
 }

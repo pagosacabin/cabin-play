@@ -8689,6 +8689,11 @@ async function junoStart() {
     var data = await res.json();
     ui.junoGameId = data.id || data.gameId || null;
     if (!ui.junoGameId) throw new Error("no game id in reply");
+    // 0392 PC-01/PC-07: the bridge hands the creator Nord's seat token exactly
+    // once and the id is no longer a credential, so keep both the token and the
+    // CAS revision; every later poll and move must carry them.
+    ui.junoSeat = data.seatToken || "";
+    ui.junoRev = (typeof data.rev === "number") ? data.rev : 0;
     setJunoStatus("Juno game created: " + ui.junoGameId + ". Play your turn, then End turn sends it.", "ok");
   } catch (err) {
     setJunoStatus("Couldn't reach the Juno game API (" + err.message + "). Nothing was sent — check the address, or play vs Computer.", "err");
@@ -8759,8 +8764,8 @@ async function junoSendAndPoll() {
   ui.locked = true; render();
   try {
     var res = await fetchWithTimeout(base + "/games/" + encodeURIComponent(ui.junoGameId) + "/move", {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ game: "pocket-conquest", state: statePayload("ember") })
+      method: "POST", headers: { "Content-Type": "application/json", "X-Seat-Token": ui.junoSeat || "" },
+      body: JSON.stringify({ game: "pocket-conquest", state: statePayload("ember"), rev: ui.junoRev | 0 })
     }, 30000);
     if (!res.ok) throw new Error("HTTP " + res.status);
     // The bridge computes Ember's move and returns the finished game
@@ -8768,6 +8773,7 @@ async function junoSendAndPoll() {
     // polled reply, instead of ignoring it and polling for it.
     var postData = null;
     try { postData = await res.json(); } catch (parseErr) { postData = null; }
+    if (postData && typeof postData.rev === "number") ui.junoRev = postData.rev;
     if (postData && tryApplyJunoReply(postData)) {
       ui.locked = false; ui.busy = false;
       $("junoFallbackBtn").classList.add("hidden");
@@ -8785,9 +8791,11 @@ async function junoSendAndPoll() {
   var startedAt = Date.now();
   ui.junoPollTimer = setInterval(async function () {
     try {
-      var r = await fetchWithTimeout(base + "/games/" + encodeURIComponent(ui.junoGameId), { method: "GET" }, 15000);
+      var r = await fetchWithTimeout(base + "/games/" + encodeURIComponent(ui.junoGameId),
+        { method: "GET", headers: { "X-Seat-Token": ui.junoSeat || "" } }, 15000);
       if (!r.ok) throw new Error("HTTP " + r.status);
       var data = await r.json();
+      if (data && typeof data.rev === "number") ui.junoRev = data.rev;
       if (tryApplyJunoReply(data)) {
         clearInterval(ui.junoPollTimer); ui.junoPollTimer = null;
         ui.locked = false; ui.busy = false;
@@ -8865,14 +8873,17 @@ function adoptState(remote) {
 var ONLINE_KEY = "pc-online-v1";
 var ONLINE_BASE_KEY = "pc-online-base";
 // 0345: the page is served from two paths and each implies its own bridge, so
-// neither address field ever needs pasting. The live install is mounted at
-// /pocket-conquest/ and the preview at /pocket-conquest-preview/; anything else
-// (a local file, jshell) keeps the live URL. A stored or typed base still wins.
+// neither address field ever needs pasting. A stored or typed base still wins.
+// 0392: the preview bridge is now hosted next to the page on nordtronics.io
+// (nginx proxies /pocket-conquest-preview/bridge/ to the VPS service), so the
+// preview default is SAME-ORIGIN -- no Tailscale, no laptop, nothing to paste.
+// The live 0.8 install is untouched until 0.9 promotion.
 function bridgeBaseDefault() {
   var path = (location && location.pathname) || "";
-  return path.indexOf("pocket-conquest-preview") > -1
-    ? "https://home.tail2bff3f.ts.net/pocket-conquest-preview"
-    : "https://home.tail2bff3f.ts.net/pocket-conquest";
+  if (path.indexOf("pocket-conquest-preview") > -1) {
+    return location.origin + "/pocket-conquest-preview/bridge";
+  }
+  return "https://home.tail2bff3f.ts.net/pocket-conquest";
 }
 function onlineBase() {
   var el = $("onlineUrl");

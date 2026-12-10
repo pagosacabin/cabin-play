@@ -22,10 +22,12 @@ ORIGIN = "https://nordtronics.io"
 BASE = (sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8767").rstrip("/")
 
 
-def call(method, path, body=None, origin=None, timeout=35):
+def call(method, path, body=None, origin=None, timeout=35, headers=None):
     data = json.dumps(body).encode("utf-8") if body is not None else None
     req = urllib.request.Request(BASE + path, data=data, method=method)
     req.add_header("Content-Type", "application/json")
+    for key, value in (headers or {}).items():
+        req.add_header(key, value)
     if origin:
         req.add_header("Origin", origin)
     try:
@@ -123,6 +125,11 @@ def main():
         print("FAIL: create did not return a game id")
         return 1
     gid = created["id"]
+    # 0392 PC-01/PC-07: the id alone no longer authorises a read or a move. The
+    # creator is handed Nord's seat token once, and each move echoes the rev it
+    # is moving from (CAS).
+    seat_headers = {"X-Seat-Token": created.get("seatToken") or ""}
+    rev = created.get("rev", 0)
 
     # The player's own turn, played by the page locally: one legal nord move.
     nord = pc.apply_move(nord, pc.legal_moves(nord)[0])
@@ -131,8 +138,8 @@ def main():
     ember_state = page_payload(nord, "ember")
 
     status, headers, body = call("POST", "/games/%s/move" % gid, {
-        "game": "pocket-conquest", "state": ember_state,
-    }, origin=ORIGIN, timeout=30)
+        "game": "pocket-conquest", "state": ember_state, "rev": rev,
+    }, origin=ORIGIN, timeout=30, headers=seat_headers)
     moved = show("POST /games/{id}/move (the player's End turn)", status, headers, body)
     if status != 200 or not moved:
         failures.append("move failed")
@@ -146,7 +153,8 @@ def main():
             juno_move, after["side"], after["turn"],
             sum(t["armies"] for t in after["grid"].values() if t["owner"] == "R")))
 
-    status, headers, body = call("GET", "/games/%s" % gid, origin=ORIGIN)
+    status, headers, body = call("GET", "/games/%s" % gid, origin=ORIGIN,
+                                 headers=seat_headers)
     polled = show("GET /games/{id} (the 4 s poll)", status, headers, body)
     if status != 200 or not polled:
         failures.append("poll failed")

@@ -84,9 +84,35 @@ MAX_HEADER_BYTES = 8192
 # optional: with no PC_BRIDGE_ALLOWED_ORIGINS set, any origin is granted a CORS
 # read (the endpoint carries no credentials and no cookies, and the token bucket
 # is the spend bound). Set the variable to pin it to known origins.
+# 0392 PC-08: an unset PC_BRIDGE_ALLOWED_ORIGINS used to mean "echo any origin".
+# The endpoint now carries credentials (per-seat tokens), so the fallback is a
+# concrete allowlist instead: the public page's own origins plus loopback for
+# local work. Set the variable to pin a different set.
+DEFAULT_ORIGINS_ALLOWED = True   # matched by _default_origin_ok() below
+SEAT_HEADER = "X-Seat-Token"
+
+def _default_origin_ok(origin):
+    """The built-in allowlist used when PC_BRIDGE_ALLOWED_ORIGINS is unset."""
+    if not origin:
+        # A same-origin or non-browser caller (curl, a proxy that strips
+        # Origin) sends no Origin header. No CORS grant is needed for it, and
+        # refusing it would break the bridge's own health checks.
+        return True
+    parsed = urllib.parse.urlparse(origin)
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme in ("http", "https") and host in ("127.0.0.1", "::1", "localhost"):
+        return True
+    return origin.rstrip("/") in (
+        "https://nordtronics.io",
+        "https://www.nordtronics.io",
+        "https://home.tail2bff3f.ts.net",
+    )
+
+
 ALLOWED_ORIGINS = tuple(
     o.strip() for o in os.environ.get("PC_BRIDGE_ALLOWED_ORIGINS", "").split(",") if o.strip()
 )
+
 # Tailscale Serve with --set-path keeps the prefix in the forwarded path (proven on
 # the chess bridge, /chese-move), so under the mount `/pocket-conquest` the page's
 # POST arrives as either `/pocket-conquest` (mount root), `/pocket-conquest/` or
@@ -244,8 +270,69 @@ CREATE_BURST = int(os.environ.get("PC_BRIDGE_CREATE_BURST", "5"))
 CREATE_LIMITER = RateLimiter(CREATE_PER_MIN, CREATE_BURST)
 
 
+class KeyedLimiter:
+    """Per-key token buckets, bounded (0392 PC-05).
+
+    The global buckets let one caller spend everyone's budget and leave GET
+    unlimited. A per-IP bucket for reads, plus a per-game bucket, keeps one
+    poller from crowding out the rest. The table is capped so a spray of source
+    addresses cannot grow it without bound; the oldest idle bucket is evicted.
+    """
+
+    def __init__(self, per_min, burst, max_keys=2048, idle=600.0):
+        self.per_min = per_min
+        self.burst = burst
+        self.max_keys = max_keys
+        self.idle = idle
+        self.buckets = {}
+        self.lock = threading.Lock()
+
+    def allow(self, key):
+        now = time.monotonic()
+        key = key or "-"
+        with self.lock:
+            bucket = self.buckets.get(key)
+            if bucket is None:
+                if len(self.buckets) >= self.max_keys:
+                    self._evict_locked(now, force=True)
+                bucket = self.buckets[key] = [float(self.burst), now]
+            tokens, stamp = bucket
+            tokens = min(float(self.burst), tokens + (now - stamp) * (self.per_min / 60.0))
+            bucket[1] = now
+            if tokens < 1.0:
+                bucket[0] = tokens
+                return False
+            bucket[0] = tokens - 1.0
+            return True
+
+    def _evict_locked(self, now, force=False):
+        stale = [k for k, (_, stamp) in self.buckets.items() if now - stamp > self.idle]
+        for key in stale:
+            self.buckets.pop(key, None)
+        if force and len(self.buckets) >= self.max_keys:
+            oldest = sorted(self.buckets.items(), key=lambda kv: kv[1][1])
+            for key, _ in oldest[: max(1, self.max_keys // 8)]:
+                self.buckets.pop(key, None)
+
+
+GET_PER_MIN_PER_IP = int(os.environ.get("PC_BRIDGE_GET_PER_MIN", "120"))
+GET_BURST_PER_IP = int(os.environ.get("PC_BRIDGE_GET_BURST", "30"))
+GET_LIMITER = KeyedLimiter(GET_PER_MIN_PER_IP, GET_BURST_PER_IP)
+GAME_PER_MIN = int(os.environ.get("PC_BRIDGE_GAME_PER_MIN", "60"))
+GAME_BURST = int(os.environ.get("PC_BRIDGE_GAME_BURST", "15"))
+GAME_LIMITER = KeyedLimiter(GAME_PER_MIN, GAME_BURST)
+
+
 class BadRequest(Exception):
     pass
+
+
+class Unauthorised(Exception):
+    """The seat token did not name a seat of this game (0392 PC-01)."""
+
+
+class StaleGame(Exception):
+    """The caller's rev is behind the stored game (0392 PC-07)."""
 
 
 def log(method, path, status, source, started, extra=""):
@@ -256,40 +343,36 @@ def log(method, path, status, source, started, extra=""):
 
 
 def cors_headers(origin):
-    """ACAO for the allowlisted origins, or for any origin when none is pinned.
+    """ACAO for an allowlisted origin (pinned, or the built-in list).
 
-    Echoing the caller's Origin is safe only because this endpoint carries no
-    cookies, no credentials and no session state. If either is ever added, pin
-    PC_BRIDGE_ALLOWED_ORIGINS instead of echoing.
+    0392 PC-08: the endpoint carries a per-seat credential now, so echoing an
+    arbitrary origin is no longer safe. With PC_BRIDGE_ALLOWED_ORIGINS unset the
+    built-in list applies (the public page plus loopback); a foreign origin gets
+    no grant at all.
     """
-    if not ALLOWED_ORIGINS:
-        return {
-            "Access-Control-Allow-Origin": origin or "*",
-            "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-            "Access-Control-Allow-Headers": "content-type",
-            # Chrome's Private/Local Network Access: a page on a public origin
-            # (https://nordtronics.io) fetching a private address (the Tailscale
-            # name) is blocked before the request is sent unless the preflight
-            # carries this header. Without it the page reports exactly the
-            # symptom this task exists to fix: "Failed to fetch".
-            "Access-Control-Allow-Private-Network": "true",
-            "Access-Control-Max-Age": "600",
-            "Vary": "Origin",
-        }
-    if origin not in ALLOWED_ORIGINS:
+    allowed = origin_allowed(origin)
+    if not allowed:
         return {"Vary": "Origin"}
-    return {
-        "Access-Control-Allow-Origin": origin,
+    headers = {
+        "Access-Control-Allow-Origin": origin or "*",
         "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-        "Access-Control-Allow-Headers": "content-type",
-        "Access-Control-Allow-Private-Network": "true",
+        "Access-Control-Allow-Headers": "content-type, %s" % SEAT_HEADER.lower(),
         "Access-Control-Max-Age": "600",
         "Vary": "Origin",
     }
+    if origin:
+        # Chrome's Private/Local Network Access: a page on a public origin
+        # fetching a private address is blocked before the request is sent
+        # unless the preflight carries this header. It only makes sense for a
+        # real browser origin, so it is not granted to an Origin-less caller.
+        headers["Access-Control-Allow-Private-Network"] = "true"
+    return headers
 
 
 def origin_allowed(origin):
-    return not ALLOWED_ORIGINS or origin in ALLOWED_ORIGINS
+    if ALLOWED_ORIGINS:
+        return origin in ALLOWED_ORIGINS
+    return _default_origin_ok(origin)
 
 
 def ask_model(prompt, deadline, prior_error=None):
@@ -470,6 +553,17 @@ class Handler(BaseHTTPRequestHandler):
         headers = getattr(self, "headers", None)
         return (headers.get("Origin", "") if headers is not None else "")
 
+    def _client_ip(self):
+        """The caller's address, for per-IP buckets (0392 PC-05).
+
+        X-Forwarded-For is deliberately NOT trusted: the service binds loopback
+        behind one proxy today, and taking the header would let any caller mint
+        a fresh bucket per request. A single reverse proxy that rewrites the
+        header is a configuration change for PC_BRIDGE_TRUST_PROXY.
+        """
+        addr = getattr(self, "client_address", None)
+        return addr[0] if addr else "-"
+
     def _drain(self):
         try:
             self.connection.settimeout(0.2)
@@ -552,15 +646,32 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(403, {"error": "origin not allowed"}, origin, drain=True)
                 log("GET", path, 403, "none", started)
                 return
+            if not GET_LIMITER.allow(self._client_ip()) or not GAME_LIMITER.allow(gid):
+                self.close_connection = True
+                self._send(429, {"error": "too many requests"}, origin,
+                           {"Retry-After": "1"}, drain=True)
+                log("GET", path, 429, "none", started, " event=poll game=%s" % gid)
+                return
+            # 0392 PC-01: the seat token is the credential, not the id. An
+            # unknown id, a wrong token and a pre-0392 adopted game all answer
+            # the same 401, so the reply is not an id oracle.
+            seat = GAMES.verify_seat(gid, self.headers.get(SEAT_HEADER))
+            if seat is None:
+                self.close_connection = True
+                self._send(401, {"error": "not authorised for this game"}, origin, drain=True)
+                log("GET", path, 401, "none", started, " event=poll")
+                return
             position = GAMES.get(gid)
             if position is None:
                 self.close_connection = True
                 self._send(404, {"error": "no such game"}, origin, drain=True)
                 log("GET", path, 404, "none", started)
                 return
-            self._send(200, {"id": gid, "game": "pocket-conquest",
-                             "state": gs.page_state_from_engine(position)}, origin)
-            log("GET", path, 200, "engine", started, " event=poll game=%s" % gid)
+            # PC-04: the poll returns that seat's own view of the board.
+            self._send(200, {"id": gid, "game": "pocket-conquest", "you": seat,
+                             "rev": GAMES.rev(gid),
+                             "state": gs.page_state_from_engine(position, seat=seat)}, origin)
+            log("GET", path, 200, "engine", started, " event=poll game=%s seat=%s" % (gid, seat))
             return
         self._send(404, {"error": "not found"}, origin)
         log("GET", path, 404, "none", started)
@@ -625,23 +736,50 @@ class Handler(BaseHTTPRequestHandler):
                 capitals = self._game_capitals(body)
                 position = self._game_position(body, "S", capitals)
                 new_id = GAMES.create(position, capitals)
+                seats = GAMES.seats(new_id) or {}
+                # The creator is Nord and is handed both tokens: the ember one
+                # is the invite secret that goes into a join link, so it must
+                # cross the wire exactly once, here (0392 PC-01).
                 self._send(200, {"id": new_id, "game": "pocket-conquest",
-                                 "state": gs.page_state_from_engine(position)}, origin)
+                                 "you": "nord", "rev": GAMES.rev(new_id),
+                                 "seatToken": seats.get("nord"),
+                                 "inviteToken": seats.get("ember"),
+                                 "state": gs.page_state_from_engine(position, seat="nord")},
+                           origin)
                 log("POST", path, 200, "engine", started, " event=create game=%s" % new_id)
                 return
             else:
+                # 0392 PC-01/PC-03/PC-07: the id alone no longer authorises a
+                # turn, and an unknown id is never created from the caller's
+                # payload (the old adopt path was the id-is-the-credential
+                # hole, and it bypassed the create bucket and MAX_GAMES).
+                seat = GAMES.verify_seat(gid, self.headers.get(SEAT_HEADER))
+                stored = GAMES.get(gid) if seat is not None else None
+                if seat is None or stored is None:
+                    raise Unauthorised()
                 body = self._json_body(length)
+                # Compare-and-swap: the caller quotes the rev it read, so two
+                # seats submitting from the same ply cannot both win silently.
+                expected_rev = body.get("rev")
+                if expected_rev is None:
+                    expected_rev = self.headers.get("If-Match")
+                if expected_rev is None:
+                    raise BadRequest("body must carry the rev it was read at")
+                try:
+                    expected_rev = int(expected_rev)
+                except (TypeError, ValueError):
+                    raise BadRequest("rev must be an integer")
+                if expected_rev != GAMES.rev(gid):
+                    raise StaleGame()
                 # Resolve capitals through the map stored at creation, so a
                 # randomised board works; an adopted id has none and falls back
                 # to the default board (pre-0283 games).
                 position = self._game_position(body, "R", GAMES.get_capitals(gid))
-                stored = GAMES.get(gid)
-                if stored is not None and _ply(position) < _ply(stored):
+                if _ply(position) < _ply(stored):
                     # The page is authoritative for the board, but a state that
                     # rewinds the stored game is refused (review pass 3, LOW):
                     # the id alone must not let a caller replay an earlier ply.
                     raise BadRequest("state is older than the stored game")
-                adopted = GAMES.adopt(gid, position)
                 legal = pc.legal_moves(position)
                 if not legal:
                     raise BadRequest("the position has no legal moves")
@@ -657,15 +795,28 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 updated = pc.apply_move(position, move)
                 updated = pc.apply_move(updated, "END")
-                GAMES.put(gid, updated)
-                self._send(200, {"id": gid, "move": move,
-                                 "state": gs.page_state_from_engine(updated)}, origin)
-                extra = " event=game_move game=%s adopted=%s move=%s" % (
-                    gid, adopted, move.replace(" ", "_"))
+                GAMES.put(gid, updated, expected_rev=expected_rev)
+                self._send(200, {"id": gid, "move": move, "you": seat,
+                                 "rev": GAMES.rev(gid),
+                                 "state": gs.page_state_from_engine(updated, seat=seat)}, origin)
+                extra = " event=game_move game=%s seat=%s move=%s" % (
+                    gid, seat, move.replace(" ", "_"))
                 if usage:
                     extra += " usage=%s" % json.dumps(usage)
                 log("POST", path, 200, "model", started, extra)
                 return
+        except StaleGame:
+            # 409, not 400: the caller's copy is valid, just behind. The page
+            # re-polls and retries with the new rev.
+            self.close_connection = True
+            self._send(409, {"error": "that turn was already played"}, origin, drain=True)
+            log("POST", path, 409, "none", started, " event=game_move game=%s" % gid)
+            return
+        except Unauthorised:
+            self.close_connection = True
+            self._send(401, {"error": "not authorised for this game"}, origin, drain=True)
+            log("POST", path, 401, "none", started, " event=game_move")
+            return
         except gs.StoreWriteError as exc:
             # Fail closed (Copilot 0328 pass 1): the move is not applied and the
             # caller is told to retry -- never a 200 for a game that exists only

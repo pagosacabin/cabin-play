@@ -367,11 +367,24 @@ def engine_position_from_page(raw, side, capitals=None):
         raise GameStateError(str(exc))
 
 
-def page_state_from_engine(position):
-    """Convert an engine position into the shape the page's `adoptState()` reads."""
+def page_state_from_engine(position, seat=None):
+    """Convert an engine position into the shape the page's `adoptState()` reads.
+
+    0392 PC-04: with `seat` set ("nord"/"ember") the reply is that seat's own
+    view — a tile the seat has not revealed loses the contents the fog rule
+    hides (owner, armies, town name, treasure, camp, barbarians) and carries
+    `hidden: true`. Without a seat the full board is returned, which is what
+    the local (non-networked) page and the existing proofs use.
+    """
     side = position["side"]
     ply = 2 * position["turn"] - (1 if side == "S" else 0)
     win = pc.winner(position)
+    fog = position.get("fog") if isinstance(position.get("fog"), dict) else None
+    revealed = None
+    if seat is not None and fog is not None:
+        engine_side = PAGE_OWNER_TO_ENGINE.get(seat)
+        if engine_side is not None:
+            revealed = set(fog.get(engine_side, []))
     tiles = {}
     for name in pc.board_names(position["grid"]):
         tile = position["grid"][name]
@@ -402,6 +415,23 @@ def page_state_from_engine(position):
             "camp": bool(tile.get("camp", False)),
             "barbarians": int(tile.get("barbarians", 0) or 0),
         }
+        if revealed is not None and name not in revealed:
+            # PC-04: a hidden tile keeps its identity and terrain (the board
+            # grid is public) and nothing else. The page renders "?" for it
+            # from the fog list, so dropping the contents changes no rendering
+            # rule — it only stops a caller reading the board off the API.
+            tiles[name].update({
+                "name": "",
+                "owner": None,
+                "armies": 0,
+                "immobile": 0,
+                "spent": 0,
+                "acquiredPly": 0,
+                "treasure": None,
+                "camp": False,
+                "barbarians": 0,
+                "hidden": True,
+            })
     state = {
         "game": "pocket-conquest",
         "turn": ENGINE_OWNER_TO_PAGE.get(side),
@@ -416,10 +446,16 @@ def page_state_from_engine(position):
     }
     fog = position.get("fog")
     if isinstance(fog, dict):
-        state["fog"] = {
-            page_side: list(fog.get(engine_side, []))
-            for page_side, engine_side in PAGE_OWNER_TO_ENGINE.items()
-        }
+        if seat is not None:
+            # PC-04: a seat is told its own reveal set only. Sending both would
+            # hand it the opponent's map, which is the very thing fog hides.
+            engine_side = PAGE_OWNER_TO_ENGINE.get(seat)
+            state["fog"] = {seat: list(fog.get(engine_side, []))}
+        else:
+            state["fog"] = {
+                page_side: list(fog.get(engine_side, []))
+                for page_side, engine_side in PAGE_OWNER_TO_ENGINE.items()
+            }
     return state
 
 

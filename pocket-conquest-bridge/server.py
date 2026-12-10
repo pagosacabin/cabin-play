@@ -75,6 +75,27 @@ MAX_CONCURRENCY = int(os.environ.get("PC_BRIDGE_MAX_CONCURRENCY", "4"))
 SLOTS = threading.BoundedSemaphore(MAX_CONCURRENCY)
 SLOT_WAIT = 0.25
 
+# 0392 PR2 (PC-06): SLOTS bounds requests that are already being served; it does
+# not bound *connections*. ThreadingHTTPServer spawns a thread per accepted
+# socket, so a caller that opens sockets and sends nothing (or slowly) can hold
+# threads and memory without ever reaching the slot gate. This cap refuses the
+# connection outright past MAX_CONNECTIONS with a 503 and a close, and
+# Handler.timeout below drops an idle/keep-alive socket.
+MAX_CONNECTIONS = int(os.environ.get("PC_BRIDGE_MAX_CONNECTIONS", "32"))
+# Handler.timeout (HEADER_TIMEOUT) is the idle/keep-alive bound: socketserver applies
+# it to every accepted socket, so a connection that goes quiet is closed by it.
+
+# 0392 PR2 (PC-06 / "AI budget cap"): the /games move path spends money on every
+# call. Per-request bounds (MAX_BODY, MAX_LEGAL_FOR_PROMPT, MODEL_MAX_TOKENS)
+# bound one call's size; these bound the number of calls, so a public endpoint
+# cannot run up an unbounded bill even when every call is legal and small.
+# Both windows are rolling and the counters live in memory: a restart resets
+# them, which is the conservative direction for a spend brake (it can only
+# under-count, never over-count).
+AI_CALLS_PER_HOUR = int(os.environ.get("PC_BRIDGE_AI_CALLS_PER_HOUR", "120"))
+AI_CALLS_PER_DAY = int(os.environ.get("PC_BRIDGE_AI_CALLS_PER_DAY", "2000"))
+AI_BUDGET_ENABLED = os.environ.get("PC_BRIDGE_AI_BUDGET", "1").strip() not in ("0", "off", "no")
+
 RATE_LIMIT_PER_MIN = int(os.environ.get("PC_BRIDGE_RATE_PER_MIN", "60"))
 RATE_BURST = int(os.environ.get("PC_BRIDGE_RATE_BURST", "10"))
 
@@ -330,6 +351,74 @@ class KeyedLimiter:
                 self.buckets.pop(key, None)
 
 
+class CallBudget:
+    """Rolling-window cap on model calls (0392 PR2, AI budget cap).
+
+    Not a token counter: one call's prompt and reply are already bounded by
+    MAX_LEGAL_FOR_PROMPT and MODEL_MAX_TOKENS, so bounding the CALL COUNT bounds
+    the spend without needing the provider's billing API. Two windows (hour and
+    day) are kept; a call needs room in both. Only successful reservations are
+    recorded, and nothing else about the caller is kept.
+    """
+
+    def __init__(self, per_hour, per_day, clock=time.monotonic):
+        self.per_hour = max(0, int(per_hour))
+        self.per_day = max(0, int(per_day))
+        self.clock = clock
+        self.calls = []           # monotonic timestamps, oldest first
+        self._hour = []
+        self.lock = threading.Lock()
+
+    def _prune_locked(self, now):
+        horizon = now - 86400.0
+        if len(self.calls) > self.per_day + 64:
+            self.calls = [t for t in self.calls if t > horizon]
+        hour_ago = now - 3600.0
+        while self.calls and self.calls[0] <= horizon:
+            self.calls.pop(0)
+        self._hour = [t for t in self.calls if t > hour_ago]
+
+    def take(self):
+        """Reserve one call. False means the budget is spent."""
+        if not AI_BUDGET_ENABLED:
+            return True
+        with self.lock:
+            now = self.clock()
+            self._prune_locked(now)
+            if self.per_day and len(self.calls) >= self.per_day:
+                return False
+            if self.per_hour and len(self._hour) >= self.per_hour:
+                return False
+            self.calls.append(now)
+            self._hour.append(now)
+            return True
+
+    def has_room(self):
+        """Peek without reserving: True when another call would be allowed."""
+        if not AI_BUDGET_ENABLED:
+            return True
+        with self.lock:
+            now = self.clock()
+            self._prune_locked(now)
+            if self.per_day and len(self.calls) >= self.per_day:
+                return False
+            return not (self.per_hour and len(self._hour) >= self.per_hour)
+
+    def state(self):
+        """(used_last_hour, used_last_day) — for logs and the health probe."""
+        with self.lock:
+            now = self.clock()
+            self._prune_locked(now)
+            return len(self._hour), len(self.calls)
+
+
+AI_BUDGET = CallBudget(AI_CALLS_PER_HOUR, AI_CALLS_PER_DAY)
+
+
+class BudgetExhausted(Exception):
+    """No model call may be made: the hourly/daily call budget is spent."""
+
+
 GET_PER_MIN_PER_IP = int(os.environ.get("PC_BRIDGE_GET_PER_MIN", "120"))
 GET_BURST_PER_IP = int(os.environ.get("PC_BRIDGE_GET_BURST", "30"))
 GET_LIMITER = KeyedLimiter(GET_PER_MIN_PER_IP, GET_BURST_PER_IP)
@@ -418,6 +507,12 @@ def ask_model(prompt, deadline, prior_error=None):
     key = os.environ.get("DEEPSEEK_API_KEY", "").strip()
     if not key:
         return None, "no DEEPSEEK_API_KEY in the service environment", None
+    # 0392 PR2: reserve a call before spending one. Refused here (not after the
+    # reply) so an exhausted budget costs nothing and cannot be raced past by
+    # parallel requests -- take() is atomic under the budget's own lock.
+    if not AI_BUDGET.take():
+        raise BudgetExhausted(
+            "model call budget spent (%d/hour, %d/day)" % (AI_CALLS_PER_HOUR, AI_CALLS_PER_DAY))
     remaining = deadline - time.monotonic()
     if remaining <= 0.3:
         return None, "no time left for the model call", None
@@ -551,6 +646,64 @@ class BoundedReader:
 
     def __getattr__(self, name):
         return getattr(self.stream, name)
+
+
+class BoundedThreadingHTTPServer(ThreadingHTTPServer):
+    """ThreadingHTTPServer with a hard cap on live connections (0392 PR2, PC-06).
+
+    ThreadingHTTPServer spawns a thread per accepted socket with no ceiling, so
+    an unauthenticated caller can hold sockets (and threads) open without ever
+    sending a request that the slot/rate gates see. This caps that at
+    MAX_CONNECTIONS and refuses the excess with a 503 before a thread exists.
+    A slot is released in process_request_thread's finally, i.e. exactly once
+    per connection that was admitted; a refused connection never gets one.
+    """
+
+    daemon_threads = True
+    allow_reuse_address = True
+
+    def __init__(self, *args, **kwargs):
+        self.max_connections = max(1, MAX_CONNECTIONS)
+        self._connection_slots = threading.BoundedSemaphore(self.max_connections)
+        self._refused = 0
+        self._refused_lock = threading.Lock()
+        ThreadingHTTPServer.__init__(self, *args, **kwargs)
+
+    def process_request(self, request, client_address):
+        if not self._connection_slots.acquire(blocking=False):
+            with self._refused_lock:
+                self._refused += 1
+                refused = self._refused
+            try:
+                sendall = getattr(request, "sendall", None)
+                if sendall is not None:
+                    sendall(b"HTTP/1.1 503 Service Unavailable\r\n"
+                            b"Retry-After: 1\r\nContent-Length: 0\r\n"
+                            b"Connection: close\r\n\r\n")
+            except OSError:
+                pass
+            finally:
+                self.shutdown_request(request)
+            if refused == 1 or refused % 100 == 0:
+                sys.stderr.write("pocket-conquest-bridge: refused connection "
+                                 "(max %d live, %d refused so far)\n"
+                                 % (self.max_connections, refused))
+            return
+        try:
+            ThreadingHTTPServer.process_request(self, request, client_address)
+        except Exception:
+            self._connection_slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            ThreadingHTTPServer.process_request_thread(self, request, client_address)
+        finally:
+            self._connection_slots.release()
+
+    def refused_count(self):
+        with self._refused_lock:
+            return self._refused
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -811,6 +964,8 @@ class Handler(BaseHTTPRequestHandler):
             if kind == "move":
                 raw = self.rfile.read(length)
                 position, page_moves, legal = parse_request(raw)
+                if not AI_BUDGET.has_room():
+                    raise BudgetExhausted("model call budget spent")
                 move, usage, note, attempts = pick_move(position, legal, started)
             elif kind == "games":
                 body = self._json_body(length)
@@ -932,6 +1087,11 @@ class Handler(BaseHTTPRequestHandler):
                 legal = pc.legal_moves(position)
                 if not legal:
                     raise BadRequest("the position has no legal moves")
+                # 0392 PR2: refuse before touching the model, so an exhausted
+                # budget costs nothing and the caller gets 503 + Retry-After
+                # instead of a 500 that looks like a broken bridge.
+                if not AI_BUDGET.has_room():
+                    raise BudgetExhausted("model call budget spent")
                 move, usage, note, attempts = self._juno_turn(
                     position, bounded_legal(legal), started)
                 if move is None:
@@ -965,6 +1125,16 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection = True
             self._send(401, {"error": "not authorised for this game"}, origin, drain=True)
             log("POST", path, 401, "none", started, " event=game_move")
+            return
+        except BudgetExhausted as exc:
+            # 0392 PR2: the model spend brake. 503 (not 500) so the page's
+            # documented "bridge cannot answer, play the computer" fallback is
+            # what a client sees, and Retry-After says when to try again.
+            self.close_connection = True
+            self._send(503, {"error": "the opponent's model budget is spent"},
+                       origin, {"Retry-After": "120"}, drain=True)
+            log("POST", path, 503, "model", started,
+                " event=budget_exhausted detail=%s" % str(exc)[:160])
             return
         except gs.StoreWriteError as exc:
             # Fail closed (Copilot 0328 pass 1): the move is not applied and the
@@ -1054,6 +1224,11 @@ class Handler(BaseHTTPRequestHandler):
             return text
 
         move, trace = agent_core.pick_legal(position, model_call, retries=1)
+        if move is None and any("BudgetExhausted" in str(t.get("error", "")) for t in trace):
+            # agent_core treats every model_call exception as a retryable
+            # failure; a spent budget is not retryable, so re-raise it here
+            # rather than letting it become an anonymous 500.
+            raise BudgetExhausted("model call budget spent during the turn")
         return move, usage or None, trace, trace
 
     def log_message(self, fmt, *args):
@@ -1078,12 +1253,16 @@ def main():
     # Prove the engine imports and the initial position is self-consistent before
     # taking traffic.
     pc.legal_moves(pc.initial_position())
-    server = ThreadingHTTPServer((BIND, PORT), Handler)
+    server = BoundedThreadingHTTPServer((BIND, PORT), Handler)
     server.daemon_threads = True
     sys.stderr.write("pocket-conquest-bridge: listening on http://%s:%d (model=%s, "
-                     "max_concurrency=%d, rate=%d/min burst=%d, origins=%s)\n"
-                     % (BIND, PORT, MODEL, MAX_CONCURRENCY, RATE_LIMIT_PER_MIN,
-                        RATE_BURST, ",".join(ALLOWED_ORIGINS) or "any"))
+                     "max_concurrency=%d, max_connections=%d, rate=%d/min burst=%d, "
+                     "origins=%s, ai_budget=%s)\n"
+                     % (BIND, PORT, MODEL, MAX_CONCURRENCY, MAX_CONNECTIONS,
+                        RATE_LIMIT_PER_MIN, RATE_BURST,
+                        ",".join(ALLOWED_ORIGINS) or "built-in",
+                        ("%d/h %d/d" % (AI_CALLS_PER_HOUR, AI_CALLS_PER_DAY))
+                        if AI_BUDGET_ENABLED else "off"))
     sys.stderr.flush()
     try:
         server.serve_forever()

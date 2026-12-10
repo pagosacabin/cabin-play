@@ -62,7 +62,7 @@ def req(method, path, body=None, token=None, timeout=25):
 def main(resume=None):
     if resume:
         session = json.loads(resume)
-        status, game = req("GET", "/friends/%s" % session["id"], timeout=20)
+        status, game = req("GET", "/friends/%s" % session["id"], token=session.get("token"), timeout=20)
         check("after the restart the same session still reads", status == 200, str(status))
         check("the stored ply survived the restart", game.get("ply") == session["ply"],
               "%s vs %s" % (game.get("ply"), session["ply"]))
@@ -96,14 +96,18 @@ def main(resume=None):
     status, again = req("POST", "/friends/%s/join" % gid, {"invite": invite})
     check("the invite is single-use (a forwarded second join is refused)", status == 409, str(status))
 
-    # Turn 1: Nord moves and posts ply 2.
-    moved = pf.payload_from(joined["state"], 2)
+    # Turn 1: Nord moves and posts ply 2. Each mover builds from its OWN view:
+    # 0392 review fix makes a friend read per-seat, and the bridge keeps the
+    # stored contents of any tile the poster has not revealed.
+    status, nord_view = req("GET", "/friends/%s" % gid, token=nord_token)
+    check("Nord's own view reads (per-seat read)", status == 200, str(status))
+    moved = pf.payload_from(nord_view["state"], 2)
     pf.move_one(moved, "nord")
     status, body = req("POST", "/friends/%s/move" % gid,
                        {"token": nord_token, "ply": 2, "state": moved})
     check("Nord's turn posts (ply 2)", status == 200, "%s %s" % (status, str(body)[:160]))
 
-    status, polled = req("GET", "/friends/%s" % gid)
+    status, polled = req("GET", "/friends/%s" % gid, token=ember_token)
     check("Ember's poll sees Nord's move", status == 200 and polled.get("ply") == 2
           and polled.get("side_to_move") == "ember",
           "%s ply=%s side=%s" % (status, polled.get("ply"), polled.get("side_to_move")))
@@ -121,7 +125,7 @@ def main(resume=None):
     status, body = req("POST", "/friends/%s/move" % gid,
                        {"token": ember_token, "ply": 3, "state": reply})
     check("Ember's reply posts (ply 3)", status == 200, "%s %s" % (status, str(body)[:160]))
-    status, polled = req("GET", "/friends/%s" % gid)
+    status, polled = req("GET", "/friends/%s" % gid, token=nord_token)
     check("Nord's poll sees the reply and the turn back", status == 200 and polled.get("ply") == 3
           and polled.get("side_to_move") == "nord",
           "%s ply=%s side=%s" % (status, polled.get("ply"), polled.get("side_to_move")))
@@ -134,7 +138,7 @@ def main(resume=None):
     status, _ = req("POST", "/games/%s/move" % gid, {"state": moved})
     check("POST /games/{id}/move without a seat token is 401", status == 401, str(status))
 
-    print(json.dumps({"id": gid, "ply": 3}))
+    print(json.dumps({"id": gid, "ply": 3, "token": nord_token}))
     return 0 if not fails else 1
 
 

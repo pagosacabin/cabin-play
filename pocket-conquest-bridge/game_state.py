@@ -76,6 +76,9 @@ PAGE_TERRAIN_TO_ENGINE = {
 ENGINE_TERRAIN_TO_PAGE = {"plain": "plains", "hill": "hills", "town": "town", "capital": "capital"}
 PAGE_OWNER_TO_ENGINE = {"nord": "S", "ember": "R"}
 ENGINE_OWNER_TO_PAGE = {"S": "nord", "R": "ember"}
+# The engine tile fields fog hides (0392 PC-04): terrain/name/capital stay public.
+HIDDEN_TILE_KEYS = ("owner", "town", "armies", "spent", "built", "built_armies",
+                    "treasure", "camp", "barbarians")
 # The DEFAULT board's capitals (index.html CAPITALS). The engine needs each
 # capital tile's ORIGINAL side even after it has been captured, and the page may
 # now randomise the layout, so the authoritative map is the one recorded per game
@@ -366,6 +369,42 @@ def engine_position_from_page(raw, side, capitals=None):
         return pc.normalise_position(payload)
     except ValueError as exc:
         raise GameStateError(str(exc))
+
+
+def merge_unseen_tiles(posting_seat, stored, posted):
+    """Restore the contents of tiles `posting_seat` cannot see from `stored`.
+
+    0392 review fix (PC-04 follow-on). The friend protocol is still
+    client-authoritative for the board (PC-02 is the server-authority work), so
+    a seat echoes the board it holds back on its move. A seat's reply is now its
+    own fogged view, which zeroes tiles it has not revealed -- so without this
+    merge the first fogged round trip would erase the opponent's hidden armies
+    from the stored game. Only tiles the seat has revealed may change; every
+    other tile keeps the stored value. With no fog on the game the posted board
+    is returned untouched, which is the pre-0392 behaviour.
+
+    `posted` is mutated and returned.
+    """
+    fog = posted.get("fog") if isinstance(posted.get("fog"), dict) else None
+    if not fog:
+        fog = stored.get("fog") if isinstance(stored.get("fog"), dict) else None
+    if not fog:
+        return posted
+    engine_side = PAGE_OWNER_TO_ENGINE.get(posting_seat)
+    if engine_side is None:
+        return posted
+    revealed = set(fog.get(engine_side, []))
+    stored_grid = stored.get("grid") or {}
+    for name, tile in (posted.get("grid") or {}).items():
+        if name in revealed or not isinstance(tile, dict):
+            continue
+        keep = stored_grid.get(name)
+        if not isinstance(keep, dict):
+            continue
+        for key in HIDDEN_TILE_KEYS:
+            if key in keep:
+                tile[key] = keep[key]
+    return posted
 
 
 def page_state_from_engine(position, seat=None):
@@ -672,10 +711,12 @@ class GameStore:
         with self.lock:
             entry = self.games.get(gid)
             if entry is None:
-                raise FriendError(404, "no such game")
+                # 0392 review fix: an unknown id answers exactly what a bad
+                # invite answers, so the join reply is not a session-id oracle.
+                raise FriendError(403, "that invite does not belong to this game")
             meta = entry.get("meta")
             if not isinstance(meta, dict) or meta.get("kind") != "friend":
-                raise FriendError(404, "no such game")
+                raise FriendError(403, "that invite does not belong to this game")
             stored = meta.get("invite")
             if not stored:
                 raise FriendError(409, "this game has already been joined")
@@ -722,10 +763,11 @@ class GameStore:
         with self.lock:
             entry = self.games.get(gid)
             if entry is None:
-                raise FriendError(404, "no such game")
+                # 0392 review fix: same reply as a wrong token (no id oracle).
+                raise FriendError(403, "that token does not belong to this game")
             meta = entry.get("meta")
             if not isinstance(meta, dict) or meta.get("kind") != "friend":
-                raise FriendError(404, "no such game")
+                raise FriendError(403, "that token does not belong to this game")
             tokens = meta.get("tokens") or {}
             side = friend_side_for_token(meta, token)
             if side is None:

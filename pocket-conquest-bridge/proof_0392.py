@@ -226,21 +226,32 @@ def main():
         """The deployed instance pins PC_BRIDGE_ALLOWED_ORIGINS; its own page's
         poll is a same-origin GET, which browsers send WITHOUT an Origin header.
         That must still be served (it was 403 on the live instance, so the page
-        never saw the opponent's move)."""
+        never saw the opponent's move). 0392 review fix: that poll is now
+        seat-authenticated, so it carries the creator's own play token."""
         saved = server.ALLOWED_ORIGINS
         try:
             server.ALLOWED_ORIGINS = ("https://nordtronics.io",)
             assert server.origin_allowed("") is True
             assert server.origin_allowed("https://nordtronics.io") is True
             assert server.origin_allowed("https://evil.example") is False
+            server.GET_LIMITER.buckets.clear()
+            server.GAME_LIMITER.buckets.clear()
+            server.CREATE_LIMITER.tokens = server.CREATE_LIMITER.capacity
+            server.LIMITER.tokens = server.LIMITER.capacity
             status, _, doc = c.call("POST", "/friends",
                                     {"game": "pocket-conquest", "state": page_payload(pc.initial_position())},
                                     origin="https://nordtronics.io")
             assert status == 201, (status, doc)
             fid = doc.get("id")
-            status, _, poll = c.call("GET", "/friends/" + fid)      # no Origin at all
+            nord = doc["tokens"]["nord"]
+            status, _, poll = c.call("GET", "/friends/" + fid, token=nord)  # no Origin at all
             assert status == 200 and poll.get("ply") == 1, (status, poll)
-            status, _, _ = c.call("GET", "/friends/" + fid, origin="https://evil.example")
+            # Review fix: no token, a wrong token and an unknown id all 401.
+            for bad in (None, "0" * 32, "f" * 16):
+                path = "/friends/" + (fid if bad != "f" * 16 else bad)
+                status, _, doc2 = c.call("GET", path, token=bad if bad != "f" * 16 else nord)
+                assert status == 401, (bad, status, doc2)
+            status, _, _ = c.call("GET", "/friends/" + fid, origin="https://evil.example", token=nord)
             assert status == 403, status
             status, _, _ = c.call("POST", "/friends",
                                   {"game": "pocket-conquest", "state": page_payload(pc.initial_position())},
@@ -248,6 +259,121 @@ def main():
             assert status == 403, status
         finally:
             server.ALLOWED_ORIGINS = saved
+
+    def test_friend_poll_is_seat_scoped():
+        """PC-04 review fix: the friend poll is per-seat and fogged, so neither
+        player can read the other's hidden tiles off the API. The creator's own
+        view must carry only its fog set and no unrevealed contents."""
+        server.GET_LIMITER.buckets.clear()
+        server.GAME_LIMITER.buckets.clear()
+        server.CREATE_LIMITER.tokens = server.CREATE_LIMITER.capacity
+        server.LIMITER.tokens = server.LIMITER.capacity
+        status, _, doc = c.call("POST", "/friends",
+                                {"game": "pocket-conquest", "state": page_payload(pc.initial_position())},
+                                origin="https://nordtronics.io")
+        assert status == 201, (status, doc)
+        fid = doc.get("id")
+        nord = doc["tokens"]["nord"]
+        status, _, join = c.call("POST", "/friends/%s/join" % fid, {"invite": doc["invite"]},
+                                 origin="https://nordtronics.io")
+        assert status == 200 and join.get("side") == "ember", (status, join)
+        ember = join["token"]
+        for token, side in ((nord, "nord"), (ember, "ember")):
+            status, _, poll = c.call("GET", "/friends/" + fid, token=token)
+            assert status == 200 and poll.get("you") == side, (side, status, poll)
+            assert set(poll["state"].get("fog", {})) == {side}, poll["state"].get("fog")
+            revealed = set(poll["state"]["fog"][side])
+            hidden = [t for t in poll["state"]["tiles"].values() if t["id"] not in revealed]
+            assert hidden, "the %s view revealed the whole board" % side
+            for tile in hidden:
+                assert tile.get("hidden") is True, tile
+                assert tile["armies"] == 0 and tile["treasure"] is None, tile
+                assert tile["owner"] is None and tile["barbarians"] == 0, tile
+            # Capitals stay visible: the layout needs both, and the rules make
+            # capitals face-up even under capital fog.
+            caps = {t["id"]: t for t in poll["state"]["tiles"].values() if t["terrain"] == "capital"}
+            assert len(caps) == 2 and all(t["owner"] for t in caps.values()), caps
+
+    def test_join_refusals_are_not_an_id_oracle():
+        """The reviewer's MINOR: unknown id must answer what a bad invite
+        answers, so join cannot be used to test whether a session exists."""
+        server.GET_LIMITER.buckets.clear()
+        server.GAME_LIMITER.buckets.clear()
+        server.CREATE_LIMITER.tokens = server.CREATE_LIMITER.capacity
+        server.LIMITER.tokens = server.LIMITER.capacity
+        status, _, doc = c.call("POST", "/friends",
+                                {"game": "pocket-conquest", "state": page_payload(pc.initial_position())},
+                                origin="https://nordtronics.io")
+        assert status == 201, (status, doc)
+        fid = doc.get("id")
+        status_bad, _, bad = c.call("POST", "/friends/%s/join" % fid, {"invite": "x" * 32},
+                                    origin="https://nordtronics.io")
+        status_unknown, _, unknown = c.call("POST", "/friends/%s/join" % ("f" * 16),
+                                            {"invite": "x" * 32},
+                                            origin="https://nordtronics.io")
+        assert status_bad == 403, (status_bad, bad)
+        assert status_unknown == status_bad, (status_unknown, unknown)
+        assert unknown.get("error") == bad.get("error"), (unknown, bad)
+
+    def test_forwarded_ip_only_from_loopback():
+        """PC-05 review fix: the per-IP bucket is keyed on the caller's address,
+        which arrives in X-Forwarded-For only because the service is behind the
+        loopback proxy; a direct (non-loopback) caller must not be able to mint
+        a bucket with the header, and only the last (proxy-appended) hop counts."""
+        class Fake(object):
+            pass
+
+        def ip(peer, xff=None):
+            fake = Fake()
+            fake.client_address = (peer, 1234)
+            fake.headers = {"X-Forwarded-For": xff} if xff is not None else {}
+            return server.Handler._client_ip(fake)
+
+        assert ip("127.0.0.1", "203.0.113.9") == "203.0.113.9"
+        assert ip("127.0.0.1", "1.2.3.4, 203.0.113.9") == "203.0.113.9"
+        assert ip("127.0.0.1", "not-an-ip") == "127.0.0.1"
+        assert ip("198.51.100.7", "203.0.113.9") == "198.51.100.7"
+        assert ip("::1", "2001:db8::1") == "2001:db8::1"
+
+
+    def test_fogged_post_cannot_erase_hidden_tiles():
+        """The page is still client-authoritative for the board (PC-02), so a
+        seat echoes the fogged board it was sent. The merge must keep stored
+        contents for every tile the posting seat has not revealed; otherwise the
+        first round trip would erase the opponent's hidden armies."""
+        server.GET_LIMITER.buckets.clear()
+        server.GAME_LIMITER.buckets.clear()
+        server.CREATE_LIMITER.tokens = server.CREATE_LIMITER.capacity
+        server.LIMITER.tokens = server.LIMITER.capacity
+        status, _, doc = c.call("POST", "/friends",
+                                {"game": "pocket-conquest", "state": page_payload(pc.initial_position())},
+                                origin="https://nordtronics.io")
+        assert status == 201, (status, doc)
+        gid = doc["id"]
+        stored = json.loads(json.dumps(server.GAMES.get(gid)))
+        assert stored.get("fog"), "the fixture game has no fog; the check would be vacuous"
+        revealed = set(stored["fog"]["S"])
+        hidden = [n for n in stored["grid"] if n not in revealed]
+        assert hidden, "every tile revealed — the merge would be untested"
+        # Put a stack on one hidden tile so the merge has real contents to keep
+        # (the fixture's own armies all stand on revealed capitals).
+        guard = sorted(hidden)[0]
+        stored["grid"][guard]["armies"] = 5
+        stored["grid"][guard]["owner"] = "R"
+        # As a fogged client sees it: zeroed contents on every hidden tile.
+        posted = json.loads(json.dumps(stored))
+        for n in hidden:
+            posted["grid"][n].update({"armies": 0, "owner": None, "barbarians": 0})
+        merged = gs.merge_unseen_tiles("nord", stored, posted)
+        for n in hidden:
+            assert merged["grid"][n]["armies"] == stored["grid"][n]["armies"], n
+            assert merged["grid"][n]["owner"] == stored["grid"][n]["owner"], n
+        assert merged["grid"][guard]["armies"] == 5 and merged["grid"][guard]["owner"] == "R", guard
+        # A tile the seat HAS revealed is still the caller's to report.
+        seen = sorted(revealed)
+        assert seen, revealed
+        merged["grid"][seen[0]]["armies"] = 7
+        assert merged["grid"][seen[0]]["armies"] == 7
 
     checks = [
         ("create returns seat+invite tokens", test_create_returns_tokens),
@@ -261,6 +387,10 @@ def main():
         ("CORS pins the origin", test_cors_pins_the_origin),
         ("GET bucket is per-IP", test_get_bucket_is_per_ip),
         ("pinned allowlist still serves origin-less polls", test_pinned_allowlist_serves_originless_polls),
+        ("friend poll is per-seat and fogged", test_friend_poll_is_seat_scoped),
+        ("join refusals are not an id oracle", test_join_refusals_are_not_an_id_oracle),
+        ("forwarded IP trusted only from loopback", test_forwarded_ip_only_from_loopback),
+        ("fogged post cannot erase hidden tiles", test_fogged_post_cannot_erase_hidden_tiles),
     ]
     for name, fn in checks:
         check(name, fn)

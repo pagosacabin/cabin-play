@@ -50,10 +50,15 @@ def check(name, cond, detail=""):
         fails.append(name)
 
 
-def req(method, path, body=None):
+def req(method, path, body=None, token=None):
     data = None if body is None else json.dumps(body).encode()
+    headers = {"Content-Type": "application/json"}
+    # 0392 review fix: a friend read is per-seat now, so a poll carries the
+    # caller's own play token.
+    if token:
+        headers["X-Seat-Token"] = token
     r = urllib.request.Request(BASE + path, data=data, method=method,
-                               headers={"Content-Type": "application/json"})
+                               headers=headers)
     try:
         with urllib.request.urlopen(r, timeout=20) as resp:
             return resp.status, json.loads(resp.read().decode() or "{}")
@@ -66,7 +71,9 @@ def start():
     env.update({"PC_BRIDGE_PORT": str(PORT), "PC_BRIDGE_STATE_FILE": STATE,
                 "DEEPSEEK_API_KEY": "dummy", "PC_BRIDGE_RATE_PER_MIN": "3000",
                 "PC_BRIDGE_RATE_BURST": "500",
-                "PC_BRIDGE_CREATE_PER_MIN": "600", "PC_BRIDGE_CREATE_BURST": "200"})
+                "PC_BRIDGE_CREATE_PER_MIN": "600", "PC_BRIDGE_CREATE_BURST": "200",
+                "PC_BRIDGE_GET_PER_MIN": "6000", "PC_BRIDGE_GET_BURST": "1000",
+                "PC_BRIDGE_GAME_PER_MIN": "6000", "PC_BRIDGE_GAME_BURST": "1000"})
     return subprocess.Popen([sys.executable, "server.py"], cwd=HERE, env=env,
                             stdout=open("/tmp/proof_friends_bridge.log", "ab"),
                             stderr=subprocess.STDOUT)
@@ -157,7 +164,9 @@ def move_one(st, side):
 
 
 def post_turn(gid, token, side):
-    code, cur = req("GET", "/friends/%s" % gid)
+    code, cur = req("GET", "/friends/%s" % gid, token=token)
+    if code != 200:
+        raise SystemExit("post_turn GET -> %s %s" % (code, cur))
     new_ply = cur["ply"] + 1
     st = payload_from(cur["state"], new_ply)
     frm, to = move_one(st, side)
@@ -217,11 +226,13 @@ def main():
         check("the second joiner got no token", "token" not in again)
 
         # --- read + turn 1 --------------------------------------------------
-        code, st1 = req("GET", "/friends/%s" % gid)
-        check("read is public -> 200 with a board", code == 200 and len(st1["state"]["tiles"]) == 49)
+        code, st1 = req("GET", "/friends/%s" % gid, token=A)
+        check("own-token read -> 200 with a board", code == 200 and len(st1["state"]["tiles"]) == 49)
+        code, anon = req("GET", "/friends/%s" % gid)
+        check("token-less read -> 401 (review fix: read is per-seat)", code == 401, "HTTP %s" % code)
         code, r1, ply1, frm1, to1 = post_turn(gid, A, "nord")
         check("A's move -> 200", code == 200, "HTTP %s" % code)
-        code, poll = req("GET", "/friends/%s" % gid)
+        code, poll = req("GET", "/friends/%s" % gid, token=B)
         check("B's poll shows ply 2, ember to move, the moved board",
               poll["ply"] == 2 and poll["side_to_move"] == "ember"
               and poll["state"]["turn"] == "ember" and poll["state"]["ply"] == 2
@@ -230,8 +241,8 @@ def main():
                                               poll["state"].get("turn"), poll["state"].get("ply")))
 
         # --- refusals -------------------------------------------------------
-        before = json.dumps(req("GET", "/friends/%s" % gid), sort_keys=True)
-        s3 = payload_from(req("GET", "/friends/%s" % gid)[1]["state"], 3)
+        before = json.dumps(req("GET", "/friends/%s" % gid, token=A), sort_keys=True)
+        s3 = payload_from(req("GET", "/friends/%s" % gid, token=B)[1]["state"], 3)
         move_one(s3, "ember")
         code, o = req("POST", "/friends/%s/move" % gid, {"game": "pocket-conquest", "token": A, "ply": 3, "state": s3})
         check("out-of-turn post (nord twice) -> 409", code == 409, "%s %s" % (code, o))
@@ -241,13 +252,13 @@ def main():
         check("skipped ply -> 409", code == 409, "%s %s" % (code, o))
         code, o = req("POST", "/friends/%s/move" % gid, {"game": "pocket-conquest", "token": B, "ply": 3, "state": {"turn": 2}})
         check("malformed state -> 400", code == 400, "%s %s" % (code, o))
-        after = json.dumps(req("GET", "/friends/%s" % gid), sort_keys=True)
+        after = json.dumps(req("GET", "/friends/%s" % gid, token=A), sort_keys=True)
         check("every rejection left the stored game byte-identical", before == after)
 
         # --- turn 2 ---------------------------------------------------------
         code, r2, ply2, frm2, to2 = post_turn(gid, B, "ember")
         check("B's move -> 200", code == 200, "HTTP %s" % code)
-        code, poll = req("GET", "/friends/%s" % gid)
+        code, poll = req("GET", "/friends/%s" % gid, token=A)
         check("A's poll shows ply 3, nord to move",
               poll["ply"] == 3 and poll["side_to_move"] == "nord" and poll["state"]["ply"] == 3)
 
@@ -291,14 +302,14 @@ def main():
         if not wait_up():
             check("bridge restarted", False)
         else:
-            code, after_restart = req("GET", "/friends/%s" % gid)
+            code, after_restart = req("GET", "/friends/%s" % gid, token=A)
             check("after a restart both sides read the same session (ply 3)",
                   code == 200 and after_restart["ply"] == 3 and after_restart["side_to_move"] == "nord")
             code, body4, ply4, _f, _t = post_turn(gid, A, "nord")
             check("play continues after the restart (ply 4 accepted)", code == 200, "HTTP %s" % code)
 
         # --- length ---------------------------------------------------------
-        code, cur = req("GET", "/friends/%s" % gid)
+        code, cur = req("GET", "/friends/%s" % gid, token=A)
         ply = cur["ply"]
         side = cur["side_to_move"]
         tok = A if side == "nord" else B
@@ -311,7 +322,7 @@ def main():
                 break
             side = "ember" if side == "nord" else "nord"
             tok = A if side == "nord" else B
-        code, cur = req("GET", "/friends/%s" % gid)
+        code, cur = req("GET", "/friends/%s" % gid, token=tok)
         check("a 24-ply alternating game stays consistent", ok and cur["ply"] == ply,
               "ply=%s expected=%s" % (cur["ply"], ply))
 
@@ -324,15 +335,15 @@ def main():
             if code != 201:
                 check("100 sessions created", False, "stopped at %d: %s" % (i, b))
                 break
-            ids.append(b["id"])
+            ids.append((b["id"], b["tokens"]["nord"]))
         create_ms = (time.time() - t0) * 1000.0 / max(1, len(ids))
         t0 = time.time()
-        for i in ids:
-            req("GET", "/friends/%s" % i)
+        for i, t in ids:
+            req("GET", "/friends/%s" % i, token=t)
         get_ms = (time.time() - t0) * 1000.0 / max(1, len(ids))
         t0 = time.time()
-        for i in ids:
-            req("GET", "/friends/%s" % i)
+        for i, t in ids:
+            req("GET", "/friends/%s" % i, token=t)
         size = os.path.getsize(STATE)
         print("SCALE create %.1f ms/session, get %.1f ms, store %d B total, %d B/session"
               % (create_ms, get_ms, size, size // max(1, len(ids))))

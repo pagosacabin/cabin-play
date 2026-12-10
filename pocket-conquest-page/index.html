@@ -8822,6 +8822,10 @@ function adoptState(remote) {
     Object.keys(S.tiles).forEach(function (id) {
       var rt = remote.tiles[id];
       if (rt) {
+        // 0392: an online reply is that seat's fogged view. A hidden tile
+        // carries no contents, so keep the local copy rather than overwrite
+        // it with zeros (the bridge keeps the stored value for unseen tiles).
+        if (rt.hidden === true) return;
         S.tiles[id].owner = rt.owner;
         S.tiles[id].armies = rt.armies | 0;
         S.tiles[id].immobile = rt.immobile | 0;
@@ -9064,7 +9068,7 @@ async function onlinePollOnce() {
   // A won game whose final publish failed retries it on the poll tick.
   if (S && S.winner && S.winner === s.side && !s.finalSent) { onlinePublishFinal(); return; }
   try {
-    var res = await fetchWithTimeout(s.base + "/friends/" + encodeURIComponent(s.id), { method: "GET" }, 12000);
+    var res = await fetchWithTimeout(s.base + "/friends/" + encodeURIComponent(s.id), { method: "GET", headers: { "X-Seat-Token": s.token } }, 12000);
     if (!res.ok) return;
     var data = await res.json();
     if (!data || !data.ply || data.ply <= (s.ply || 1)) return;
@@ -9366,7 +9370,7 @@ async function onlineRefreshNow(force) {
   var s = ui.online;
   if (!s) return false;
   try {
-    var res = await fetchWithTimeout(s.base + "/friends/" + encodeURIComponent(s.id), { method: "GET" }, 12000);
+    var res = await fetchWithTimeout(s.base + "/friends/" + encodeURIComponent(s.id), { method: "GET", headers: { "X-Seat-Token": s.token } }, 12000);
     if (!res.ok) {
       onlineStatus("Showing the last known board \u2014 the bridge answered HTTP " + res.status + ".", "err");
       return false;
@@ -9399,7 +9403,7 @@ function shelfRefreshOnline() {
   var parked = rec.games.filter(function (g) { return g.kind === "online" && g.online; }).slice(0, 4);
   parked.forEach(function (g) {
     var url = g.online.base + "/friends/" + encodeURIComponent(g.online.id);
-    fetchWithTimeout(url, { method: "GET" }, 8000).then(function (res) {
+    fetchWithTimeout(url, { method: "GET", headers: { "X-Seat-Token": g.online.token || "" } }, 8000).then(function (res) {
       return res.ok ? res.json() : null;
     }).then(function (data) {
       if (!data) return;

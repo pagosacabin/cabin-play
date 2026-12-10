@@ -29,6 +29,7 @@ Hardening (inherited from the reviewed chess bridge):
 """
 
 import json
+import ipaddress
 import os
 import sys
 import threading
@@ -335,6 +336,17 @@ GET_LIMITER = KeyedLimiter(GET_PER_MIN_PER_IP, GET_BURST_PER_IP)
 GAME_PER_MIN = int(os.environ.get("PC_BRIDGE_GAME_PER_MIN", "60"))
 GAME_BURST = int(os.environ.get("PC_BRIDGE_GAME_BURST", "15"))
 GAME_LIMITER = KeyedLimiter(GAME_PER_MIN, GAME_BURST)
+# 0392 review fix: the only peers whose X-Forwarded-For is proxy-observed.
+LOOPBACK_PEERS = {"127.0.0.1", "::1"}
+
+
+def valid_ip(value):
+    """True for an IPv4/IPv6 literal, so a header cannot key a bucket by junk."""
+    try:
+        ipaddress.ip_address(value)
+        return True
+    except ValueError:
+        return False
 
 
 class BadRequest(Exception):
@@ -582,13 +594,24 @@ class Handler(BaseHTTPRequestHandler):
     def _client_ip(self):
         """The caller's address, for per-IP buckets (0392 PC-05).
 
-        X-Forwarded-For is deliberately NOT trusted: the service binds loopback
-        behind one proxy today, and taking the header would let any caller mint
-        a fresh bucket per request. A single reverse proxy that rewrites the
-        header is a configuration change for PC_BRIDGE_TRUST_PROXY.
+        The service binds loopback behind nginx, so the TCP peer is the proxy
+        for every request: keying a bucket on it would give every public caller
+        the same bucket. A forwarded address is therefore trusted ONLY when the
+        peer itself is loopback (the deployed shape), and only its LAST hop is
+        read: nginx appends what it observed via $proxy_add_x_forwarded_for, so
+        the last entry is proxy-observed while earlier entries are
+        caller-supplied and are never used. A non-loopback peer keeps its own
+        socket address, so the header cannot mint a fresh bucket.
         """
         addr = getattr(self, "client_address", None)
-        return addr[0] if addr else "-"
+        peer = addr[0] if addr else "-"
+        headers = getattr(self, "headers", None)
+        if headers is not None and peer in LOOPBACK_PEERS:
+            forwarded = headers.get("X-Forwarded-For", "")
+            hops = [h.strip() for h in forwarded.split(",") if h.strip()]
+            if hops and valid_ip(hops[-1]):
+                return hops[-1]
+        return peer
 
     def _drain(self):
         try:
@@ -705,21 +728,33 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(403, {"error": "origin not allowed"}, origin, drain=True)
                 log("GET", path, 403, "none", started)
                 return
-            # 0340: read is public to anyone holding the link (the link carries the
-            # game id; the tokens travel only to the two players).  Declared, not
-            # accidental -- a friend game holds no account data, only a board.
-            position, meta = GAMES.friend_state(gid)
-            if position is None:
+            # 0392 review fix (PC-04/PC-05): the friend poll is neither public
+            # nor unlimited. A friend poll is a per-seat read now: the caller
+            # must present its own play token, the reply carries that seat's
+            # fogged view only, and the same per-IP/per-game buckets the Juno
+            # poll uses now cover this path too. An unknown id, a wrong token
+            # and a non-friend game all answer the same 401, so the reply is
+            # not an id oracle.
+            if not GET_LIMITER.allow(self._client_ip()) or not GAME_LIMITER.allow(gid):
                 self.close_connection = True
-                self._send(404, {"error": "no such game"}, origin, drain=True)
-                log("GET", path, 404, "none", started)
+                self._send(429, {"error": "too many requests"}, origin,
+                           {"Retry-After": "1"}, drain=True)
+                log("GET", path, 429, "none", started, " event=friend_poll game=%s" % gid)
+                return
+            position, meta = GAMES.friend_state(gid)
+            seat = gs.friend_side_for_token(meta, self.headers.get(SEAT_HEADER)) if isinstance(meta, dict) else None
+            if seat is None:
+                self.close_connection = True
+                self._send(401, {"error": "not authorised for this game"}, origin, drain=True)
+                log("GET", path, 401, "none", started, " event=friend_poll")
                 return
             self._send(200, {"id": gid, "game": "pocket-conquest", "kind": "friend",
+                             "you": seat,
                              "ply": int(meta.get("ply", 1)),
                              "side_to_move": meta.get("side_to_move"),
-                             "state": gs.page_state_from_engine(position)}, origin)
-            log("GET", path, 200, "friend", started, " event=friend_poll game=%s ply=%d"
-                % (gid, int(meta.get("ply", 1))))
+                             "state": gs.page_state_from_engine(position, seat=seat)}, origin)
+            log("GET", path, 200, "friend", started, " event=friend_poll game=%s ply=%d seat=%s"
+                % (gid, int(meta.get("ply", 1)), seat))
             return
         self._send(404, {"error": "not found"}, origin)
         log("GET", path, 404, "none", started)
@@ -806,7 +841,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(201, {"id": new_id, "game": "pocket-conquest", "kind": "friend",
                                  "ply": 1, "side_to_move": gs.FRIEND_SIDES[0],
                                  "tokens": {gs.FRIEND_SIDES[0]: creator_token}, "invite": invite,
-                                 "state": gs.page_state_from_engine(position)}, origin)
+                                 "state": gs.page_state_from_engine(position, seat=gs.FRIEND_SIDES[0])}, origin)
                 log("POST", path, 201, "friend", started, " event=friend_create game=%s" % new_id)
                 return
             elif kind == "friend_join":
@@ -817,7 +852,7 @@ class Handler(BaseHTTPRequestHandler):
                                  "side": side, "token": token,
                                  "ply": int(meta.get("ply", 1)),
                                  "side_to_move": meta.get("side_to_move"),
-                                 "state": gs.page_state_from_engine(position) if position else None}, origin)
+                                 "state": gs.page_state_from_engine(position, seat=side) if position else None}, origin)
                 log("POST", path, 200, "friend", started, " event=friend_join game=%s side=%s" % (gid, side))
                 return
             elif kind == "friend_move":
@@ -843,10 +878,13 @@ class Handler(BaseHTTPRequestHandler):
                 # though the meta ply had advanced.)
                 engine_side = "R" if side == gs.FRIEND_SIDES[0] else "S"
                 position_new = self._game_position(body, engine_side, GAMES.get_capitals(gid))
+                # 0392 review fix: the seat echoes the fogged board it was sent,
+                # so only tiles it has revealed may change the stored game.
+                position_new = gs.merge_unseen_tiles(side, position, position_new)
                 next_side = GAMES.friend_move(gid, body.get("token"), ply, position_new)
                 self._send(200, {"id": gid, "game": "pocket-conquest", "kind": "friend",
                                  "ply": ply, "side_to_move": next_side,
-                                 "state": gs.page_state_from_engine(position_new)}, origin)
+                                 "state": gs.page_state_from_engine(position_new, seat=side)}, origin)
                 log("POST", path, 200, "friend", started,
                     " event=friend_move game=%s ply=%d side=%s" % (gid, ply, side))
                 return

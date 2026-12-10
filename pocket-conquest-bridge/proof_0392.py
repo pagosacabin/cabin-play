@@ -222,6 +222,33 @@ def main():
         assert 429 in codes, codes[:5]
         assert codes[0] == 200
 
+    def test_pinned_allowlist_serves_originless_polls():
+        """The deployed instance pins PC_BRIDGE_ALLOWED_ORIGINS; its own page's
+        poll is a same-origin GET, which browsers send WITHOUT an Origin header.
+        That must still be served (it was 403 on the live instance, so the page
+        never saw the opponent's move)."""
+        saved = server.ALLOWED_ORIGINS
+        try:
+            server.ALLOWED_ORIGINS = ("https://nordtronics.io",)
+            assert server.origin_allowed("") is True
+            assert server.origin_allowed("https://nordtronics.io") is True
+            assert server.origin_allowed("https://evil.example") is False
+            status, _, doc = c.call("POST", "/friends",
+                                    {"game": "pocket-conquest", "state": page_payload(pc.initial_position())},
+                                    origin="https://nordtronics.io")
+            assert status == 201, (status, doc)
+            fid = doc.get("id")
+            status, _, poll = c.call("GET", "/friends/" + fid)      # no Origin at all
+            assert status == 200 and poll.get("ply") == 1, (status, poll)
+            status, _, _ = c.call("GET", "/friends/" + fid, origin="https://evil.example")
+            assert status == 403, status
+            status, _, _ = c.call("POST", "/friends",
+                                  {"game": "pocket-conquest", "state": page_payload(pc.initial_position())},
+                                  origin="https://evil.example")
+            assert status == 403, status
+        finally:
+            server.ALLOWED_ORIGINS = saved
+
     checks = [
         ("create returns seat+invite tokens", test_create_returns_tokens),
         ("poll needs a seat token", test_poll_needs_a_seat_token),
@@ -233,6 +260,7 @@ def main():
         ("concurrent move + replay: one 200, one 409, rev once", test_move_cas_race_and_replay),
         ("CORS pins the origin", test_cors_pins_the_origin),
         ("GET bucket is per-IP", test_get_bucket_is_per_ip),
+        ("pinned allowlist still serves origin-less polls", test_pinned_allowlist_serves_originless_polls),
     ]
     for name, fn in checks:
         check(name, fn)

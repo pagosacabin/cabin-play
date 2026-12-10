@@ -384,6 +384,18 @@ def cors_headers(origin):
 
 
 def origin_allowed(origin):
+    """True when this request may call the bridge.
+
+    0392: a request with NO Origin header is allowed even when the allowlist is
+    pinned. Browsers omit Origin on same-origin GETs and non-browser callers
+    (curl, a proxy, the health check) never send one; refusing those made the
+    page's own 5 s poll answer 403 on the deployed instance, which pins
+    PC_BRIDGE_ALLOWED_ORIGINS. A cross-site browser request always carries
+    Origin on POST and any non-simple GET, so the CSRF surface is still the
+    checked one, and every state-changing call still needs a seat token.
+    """
+    if not origin:
+        return True
     if ALLOWED_ORIGINS:
         return origin in ALLOWED_ORIGINS
     return _default_origin_ok(origin)

@@ -9,6 +9,8 @@ import random
 import re
 import sys
 
+import shared_rng
+
 # Boards. v1.1 (task 0292) is 7x7 with seven fixed hills; v1.0 is the 6x5 board
 # that shipped first and that old share codes still carry. Both shapes load; a
 # position's own tile names decide which one it is.
@@ -193,11 +195,16 @@ def _is_strict_int(value: object) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
-def _deterministic_rng(payload: object) -> random.Random:
-    """Create a deterministic Random instance seeded from a JSON-serialisable object."""
-    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    seed = int.from_bytes(hashlib.sha256(encoded).digest()[:8], "big")
-    return random.Random(seed)
+def _deterministic_rng(payload: object) -> "shared_rng.SharedRng":
+    """Deterministic dice stream seeded from a JSON-serialisable object.
+
+    PC-02: the stream is the shared 32-bit generator (``shared_rng``), not
+    ``random.Random``, so the page can reproduce it exactly. Every *combat*
+    site seeds through ``shared_rng.dice_rng`` instead (board + move), and this
+    helper remains for the non-combat callers (move selection) and for tests.
+    """
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+    return shared_rng.SharedRng(shared_rng.fnv1a32(encoded))
 
 
 def initial_position(board: str = DEFAULT_BOARD) -> dict:
@@ -1136,7 +1143,9 @@ def apply_move(position: dict, move: str, rng: random.Random | None = None) -> d
     dst = grid[dst_name]
 
     if _is_attack_target(dst, side):
-        roller = rng if rng is not None else _deterministic_rng({"p": pos, "m": move})
+        # PC-02: seeded from the board *before* this order and the order's own
+        # text, so the page's identical d6 stream reproduces every roll.
+        roller = rng if rng is not None else shared_rng.dice_rng(move, pos)
         # 0300: a town can be held by militia AND a barbarian stack at once.
         # The defenders are fought as an ordered list -- militia first, then the
         # barbarians -- and the tile changes hands only when every group is
@@ -1307,7 +1316,7 @@ def random_legal(position: dict, rng: random.Random | None = None) -> str:
     moves = legal_moves(position)
     if not moves:
         raise ValueError("No legal moves available")
-    chooser = rng if rng is not None else _deterministic_rng(position)
+    chooser = rng if rng is not None else shared_rng.dice_rng("CHOOSE", position)
     return chooser.choice(moves)
 
 
@@ -1450,9 +1459,8 @@ def barbarian_turn(position: dict, roller=None) -> list[dict]:
     logging; the engine's own state is what matters.
     """
     grid = position["grid"]
-    roller = roller if roller is not None else _deterministic_rng(
-        {"b": position.get("turn"), "s": position.get("side"), "c": "barbarians"}
-    )
+    # PC-02: the same board-before-the-phase + "BARBARIANS" seed the page uses.
+    roller = roller if roller is not None else shared_rng.dice_rng("BARBARIANS", position)
     events: list[dict] = []
     revealed: set[str] = set()
     for side in SIDES:

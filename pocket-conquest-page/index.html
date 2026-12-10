@@ -3553,7 +3553,65 @@ function moveDestinationsView(id, side) {
   });
   return out;
 }
-function d6() { return 1 + Math.floor(Math.random() * 6); }
+/* ---- PC-02 shared dice stream ------------------------------------------
+   Mirror of pocket-conquest-bridge/shared_rng.py, held together by
+   tests/proof_pc02.py (golden vectors run through both). Every combat roll on
+   this page comes from here, seeded from the board *before* the order and the
+   order's own engine-grammar text -- so the server, replaying the same order
+   against the same board, rolls the same dice and can reject a board that the
+   dice do not produce. The seed string is ASCII-only (tile names, owner codes,
+   integers) so charCodeAt == UTF-8 and FNV-1a agrees byte for byte. */
+function pcImul(a, b) { return Math.imul(a, b) >>> 0; }
+function pcFnv1a32(str) {
+  var h = 0x811c9dc5;
+  for (var i = 0; i < str.length; i++) {
+    h = (h ^ (str.charCodeAt(i) & 0xFF)) >>> 0;
+    h = pcImul(h, 0x01000193);
+  }
+  return h >>> 0;
+}
+function pcOwnerCode(owner) {
+  // Page names and engine codes are both accepted: the page holds "nord"/"ember",
+  // the golden vectors carry the engine's "S"/"R", and a single mapping keeps the
+  // seed identical either way.
+  if (owner === "nord" || owner === "S") return "S";
+  if (owner === "ember" || owner === "R") return "R";
+  return "-";
+}
+function pcBoardFingerprint(tiles, side) {
+  var names = Object.keys(tiles).sort(), parts = [];
+  for (var i = 0; i < names.length; i++) {
+    var t = tiles[names[i]] || {};
+    parts.push(names[i] + "=" + pcOwnerCode(t.owner) + ":" + ((t.armies | 0) || 0));
+  }
+  return pcOwnerCode(side) + ";" + parts.join(",");
+}
+function pcDiceSeed(move, tiles, side) {
+  return pcFnv1a32(move + "|" + pcBoardFingerprint(tiles, side));
+}
+function pcRngNew(seed) { return { a: seed >>> 0 }; }
+function pcRngNext(s) {
+  s.a = (s.a + 0x6D2B79F5) >>> 0;
+  var t = s.a;
+  t = Math.imul(t ^ (t >>> 15), t | 1) >>> 0;
+  var u = Math.imul(t ^ (t >>> 7), t | 61) >>> 0;
+  t = (t ^ ((t + u) >>> 0)) >>> 0;
+  return (t ^ (t >>> 14)) >>> 0;
+}
+function pcRngRandom(s) { return pcRngNext(s) / 4294967296; }
+// The live stream for the order being resolved; null outside a combat phase
+// (setup/treasure placement and the bot's tie-breaking use Math.random and are
+// named in the proof -- none of them can change a combat result).
+var PC_DICE = null;
+// The orders this side has issued this turn, in engine grammar, in order. Only
+// the online side records: the server replays exactly this list (PC-02).
+var TURN_MOVES = [];
+function recordIntent(side, text) {
+  if (typeof ui !== "undefined" && ui && ui.online && side === ui.online.side) TURN_MOVES.push(text);
+}
+function pcDiceBegin(move) { PC_DICE = pcRngNew(pcDiceSeed(move, S.tiles, S.turn)); }
+function pcDiceEnd() { PC_DICE = null; }
+function d6() { return PC_DICE ? 1 + Math.floor(pcRngRandom(PC_DICE) * 6) : 1 + Math.floor(Math.random() * 6); }
 
 /* ============ Treasures ============ */
 // 3-4 plain tiles carry a treasure (2-3 in a v1.0 6x5 game), at least 2
@@ -4023,6 +4081,7 @@ function doResearch(side, tech) {
   if (tech === "cartography") revealFixedFor(side);
   logLine("tech", SIDE_NAME[side] + " researches " + TECHS[tech].name + " (−" + cost + " gold) — " + TECHS[tech].blurb + ".");
   flavorLine("tech", side);
+  recordIntent(side, "T " + tech);
   return true;
 }
 function canBuildAt(t, side) {
@@ -4051,6 +4110,7 @@ function doBuild(side, id, count) {
   S.gold[side] -= n * ARMY_COST;
   t.armies += n; t.immobile += n; // newly built can't move this turn
   logLine("build", SIDE_NAME[side] + " builds " + n + (n === 1 ? " army" : " armies") + " at " + label(id) + " (−" + (n * ARMY_COST) + " gold).");
+  recordIntent(side, "B " + id + " " + n);
   return n;
 }
 
@@ -4266,6 +4326,7 @@ function doMove(side, fromId, toId, count, supportId) {
     to.immobile = Math.min(to.immobile || 0, to.armies - to.spent);
     if (took) to.acquiredPly = S.ply;
     logLine("move", SIDE_NAME[side] + " moves " + count + " from " + fromId + " to " + label(toId) + (took ? " — claimed!" : "."));
+    recordIntent(side, "M " + fromId + " " + toId + " " + count + (support ? " + " + supportId + " " + supportCount : ""));
     if (took) claimTreasure(side, toId);
     revealFor(side);
     if (to.terrain === "capital" && to.capitalSide !== side) {
@@ -4280,7 +4341,13 @@ function doMove(side, fromId, toId, count, supportId) {
   /* --- Combat: an assault fought in rounds --- */
   // finishAssault() marks every stack that fought as spent (attacker, any
   // support that joined, and on a capture the tile the survivors took).
+  // PC-02: the order is recorded for the server and its dice stream is seeded
+  // from the board BEFORE this order -- the same inputs the engine replays.
+  var order = "M " + fromId + " " + toId + " " + count + (support ? " + " + supportId + " " + supportCount : "");
+  recordIntent(side, order);
+  pcDiceBegin(order);
   var won = runFullAssault(side, fromId, toId, count, support ? [supportId] : []);
+  pcDiceEnd();
   revealFor(side);
   return won;
 }
@@ -4292,7 +4359,11 @@ function endPly() {
   S.gold[side] += inc;
   logLine("income", SIDE_NAME[side] + " collects <span class='gold'>+" + inc + " gold</span> income (now " + S.gold[side] + ").");
   // Barbarians move after the player's turn ends, before the next side acts.
+  // PC-02: their assault dice come from the shared stream seeded on the board
+  // they move across, exactly as the engine's END does.
+  pcDiceBegin("BARBARIANS");
   barbarianPhase();
+  pcDiceEnd();
   S.turn = other(side);
   S.ply += 1;
   growTownsIfDue();
@@ -5695,7 +5766,10 @@ function undoSnapshot(selRestore) {
     moveCount: ui.moveCount | 0 || 1,
     // 0378: only a MERGE snapshot carries a selection to restore; every other
     // undo keeps the pre-0378 behaviour (nothing selected after taking back).
-    sel: selRestore || null
+    sel: selRestore || null,
+    // PC-02: the recorded order list is rewound with the board, or an undone
+    // order would still be replayed by the server and the turn would look forged.
+    moves: TURN_MOVES.length
   });
   if (ui.undoStack.length > UNDO_MAX) ui.undoStack.shift();
   ui.researchConfirm = null;
@@ -5716,6 +5790,7 @@ function doUndo() {
     if (st.tiles[id]) st.tiles[id].immobile = snap.imm[id];
   }
   if (snap.log && snap.log.length) st.log = snap.log;
+  if (typeof snap.moves === "number") TURN_MOVES.length = snap.moves;
   S = st;
   // 0378: restore the pre-move selection (the source stack of a merge) when it is
   // still a tile this side can hold; otherwise nothing is selected.
@@ -9110,7 +9185,7 @@ async function onlineSendTurn() {
   try {
     var res = await fetchWithTimeout(s.base + "/friends/" + encodeURIComponent(s.id) + "/move", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ game: "pocket-conquest", token: s.token, ply: next, state: statePayload(s.side) })
+      body: JSON.stringify({ game: "pocket-conquest", token: s.token, ply: next, state: statePayload(s.side), moves: (ui.turnMoves || []).slice() })
     }, 30000);
     var data = null;
     try { data = await res.json(); } catch (parseErr) { data = null; }
@@ -9670,6 +9745,9 @@ async function onEndTurn() {
   ui.pendingAttack = null;
   undoReset(); // 0354: the stack never crosses a turn boundary
   var mode = ui.mode;
+  recordIntent(S.turn, "END");
+  if (ui.online) ui.turnMoves = TURN_MOVES.slice();
+  TURN_MOVES = [];
   endPly(); // income for the side that just played; turn flips
   if (S.winner) { render(); return; }
   if (mode === "friend") {

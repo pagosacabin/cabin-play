@@ -1045,6 +1045,28 @@ class Handler(BaseHTTPRequestHandler):
                 # 0392 review fix: the seat echoes the fogged board it was sent,
                 # so only tiles it has revealed may change the stored game.
                 position_new = gs.merge_unseen_tiles(side, position, position_new)
+                # PC-02: the turn's own orders, replayed on the server with the
+                # shared dice stream. A board the dice cannot produce (a forged
+                # tile, a lucky-dice edit, a board from another game) is refused
+                # and the stored game is left exactly as it was.
+                orders = body.get("moves")
+                if orders is not None:
+                    if not isinstance(orders, list) or not all(isinstance(m, str) for m in orders):
+                        raise BadRequest("moves must be a list of move strings")
+                    replay = position
+                    try:
+                        for order in orders:
+                            replay = pc.apply_move(replay, order)
+                    except ValueError as err:
+                        raise gs.FriendError(422, "illegal order in submitted turn: %s" % err)
+                    replay_merged = gs.merge_unseen_tiles(side, position, replay)
+                    diff = gs.board_diff(position_new, replay_merged)
+                    if diff:
+                        raise gs.FriendError(
+                            422,
+                            "submitted board does not match the server replay: " + "; ".join(diff),
+                        )
+                    position_new = replay_merged
                 next_side = GAMES.friend_move(gid, body.get("token"), ply, position_new)
                 self._send(200, {"id": gid, "game": "pocket-conquest", "kind": "friend",
                                  "ply": ply, "side_to_move": next_side,

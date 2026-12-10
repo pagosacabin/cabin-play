@@ -407,6 +407,39 @@ def merge_unseen_tiles(posting_seat, stored, posted):
     return posted
 
 
+def tile_signature(tile):
+    """The board-relevant contents of one tile, for the PC-02 replay check.
+
+    Deliberately excludes fog bookkeeping, `moved`/`spent`/`built` flags and
+    `acquiredPly`: those are per-turn markers that the posted page board does
+    not round-trip, and none of them can change a combat result.
+    """
+    town = tile.get("town")
+    return (
+        tile.get("terrain"),
+        tile.get("owner"),
+        int(tile.get("armies") or 0),
+        int(tile.get("barbarians") or 0),
+        int(tile.get("militia") or 0) if not isinstance(town, dict) else int(town.get("militia") or 0),
+        bool(tile.get("camp")),
+    )
+
+
+def board_diff(posted, replayed, limit=6):
+    """Return a short list of "tile: posted != replayed" strings, empty if equal."""
+    posted_grid = posted.get("grid") or {}
+    replay_grid = replayed.get("grid") or {}
+    out = []
+    for name in sorted(set(posted_grid) | set(replay_grid)):
+        a = tile_signature(posted_grid.get(name) or {})
+        b = tile_signature(replay_grid.get(name) or {})
+        if a != b:
+            out.append("%s: posted %r != replayed %r" % (name, a, b))
+            if len(out) >= limit:
+                break
+    return out
+
+
 def page_state_from_engine(position, seat=None):
     """Convert an engine position into the shape the page's `adoptState()` reads.
 

@@ -6702,7 +6702,14 @@ function renderLog() {
     // engine-identity check in proof_0354_undo.py stays clean). data-kind is left as
     // the engine wrote it.
     var barbCap = e.kind === "barbarians" && /^Barbarians take /.test(e.text);
-    var cap = barbCap || (e.kind === "battle" && /^[A-Za-z]+ takes [A-H]\d (with|—)/.test(e.text) && /!$/.test(e.text));
+    // Nova (PR #10): key the side prefix on SIDE_NAME itself. A bare [A-Za-z]+ token
+    // matched "Nordhold" but not "Ember Court", so every Ember capture fell through
+    // to the plain battle styling. Using the same names the line is attributed with
+    // keeps the mark correct for any future multi-word court.
+    var capSide = e.kind === "battle" && [SIDE_NAME.nord, SIDE_NAME.ember, SIDE_NAME.neutral].some(function (n) {
+      return e.text.indexOf(n + " takes ") === 0;
+    });
+    var cap = barbCap || (capSide && /^.+ takes [A-H]\d (with|—)/.test(e.text) && /!$/.test(e.text));
     var cls = barbCap ? "barbcap" : cap ? "capture" :
       e.kind === "battle" || e.kind === "win" ? "battle" :
       e.kind === "flavor" ? "flavor" :

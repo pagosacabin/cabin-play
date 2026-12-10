@@ -277,6 +277,19 @@ def run():
               str(march[:1]))
         check("6c a player capture line is marked as a capture",
               bool(play) and play[0]["cls"] == "capture", str(play[:1]))
+        # 6d (Nova, PR #10): Ember's side name is two words. The capture mark must key
+        # on SIDE_NAME, not on a one-word faction token, or half the captures lose it.
+        ember = pg.evaluate("""() => {
+          S.log.unshift({ ply: S.ply, side: 'ember', kind: 'battle',
+                          text: 'Ember Court takes B4 with 4 armies!' });
+          renderLog();
+          var el = document.querySelector('#log .capture');
+          var out = el ? {cls: el.className, text: el.textContent.trim()} : null;
+          S.log.shift(); renderLog();
+          return out;
+        }""")
+        check("6d an Ember Court capture line is marked as a capture",
+              bool(ember) and "capture" in ember["cls"], str(ember))
 
         # ---------------------------------------------------------------- case 7
         p7 = pg.evaluate(SEED, {"fog": "seen", "drama": True})

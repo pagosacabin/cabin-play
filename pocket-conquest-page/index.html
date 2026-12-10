@@ -8883,7 +8883,10 @@ function bridgeBaseDefault() {
   if (path.indexOf("pocket-conquest-preview") > -1) {
     return location.origin + "/pocket-conquest-preview/bridge";
   }
-  return "https://home.tail2bff3f.ts.net/pocket-conquest";
+  // 0392: no tailnet host anywhere. The live mount gets its own same-origin path
+  // at 0.9 promotion; until that mount exists a stored or typed base still wins,
+  // and live 0.8 keeps serving its own older file untouched.
+  return location.origin + "/pocket-conquest/bridge";
 }
 function onlineBase() {
   var el = $("onlineUrl");
@@ -8896,6 +8899,14 @@ function onlineBase() {
     return v;
   }
   var stored = (storageGet(ONLINE_BASE_KEY) || "").trim().replace(/\/+$/, "");
+  // 0392: a base saved before the move off the laptop pins a host that no longer
+  // serves the bridge, so drop it instead of leaving a tester stuck on a dead
+  // address. Only the pre-0392 bridge host label is tested; any other stored or
+  // typed base still wins, as before.
+  if (stored && stored.indexOf("home.tail2bff3f") > -1) {
+    storageRemove(ONLINE_BASE_KEY);
+    stored = "";
+  }
   return stored || def;
 }
 function onlineStatus(msg, cls) {
@@ -10108,9 +10119,11 @@ render();
 /* ============ The bridge URL is derived from the page path (0345) ============
    No deployed copy of this file is edited per install any more. The page is
    mounted at /pocket-conquest/ on live and /pocket-conquest-preview/ on the
-   preview host, and bridgeBaseDefault() maps each path to its own bridge:
-       https://home.tail2bff3f.ts.net/pocket-conquest           (live)
-       https://home.tail2bff3f.ts.net/pocket-conquest-preview   (preview)
+   preview host, and bridgeBaseDefault() maps each path to its OWN ORIGIN path
+   (0392: nginx proxies both to a service, so there is no Tailscale and no
+   laptop in the request path):
+       /pocket-conquest/bridge            (live, at 0.9 promotion)
+       /pocket-conquest-preview/bridge    (preview, live today)
    Both address fields (the friend-mode Bridge address and the Juno base URL)
    and the two help lines are filled from that one derivation at boot. A stored
    pc-online-base or a value the player typed still wins over it. */

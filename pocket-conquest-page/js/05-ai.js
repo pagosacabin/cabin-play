@@ -1,3 +1,4 @@
+"use strict";
 /* ============ Built-in computer opponent (Ember) ============ */
 function sleep(ms) { return new Promise(function (res) { setTimeout(res, ms); }); }
 

@@ -1,3 +1,4 @@
+"use strict";
 /* ============ Juno async opponent ============ */
 function setJunoStatus(msg, cls) {
   var el = $("junoStatus");

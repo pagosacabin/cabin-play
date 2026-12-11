@@ -1,3 +1,4 @@
+"use strict";
 /* ============ End turn dispatch ============ */
 async function onEndTurn() {
   if (!isHumanTurn()) return;

@@ -1,3 +1,4 @@
+"use strict";
 /* ============ Engine: tech tree ============ */
 function hasTech(side, tech) { return !!(S.techs && S.techs[side] && S.techs[side].indexOf(tech) >= 0); }
 function techsOf(side) {

@@ -1,3 +1,4 @@
+"use strict";
 /* ============ Interaction ============ */
 function afterAssault(a, captured) {
   if (S.tiles[a.from].owner === a.side && S.tiles[a.from].armies > 0) ui.sel = a.from;

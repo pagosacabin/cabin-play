@@ -1,3 +1,4 @@
+"use strict";
 /* ============ Agent endpoint opponent ============ */
 function legalSummary(side, view) {
   var builds = buildSites(side).map(function (id) {

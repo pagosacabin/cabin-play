@@ -86,14 +86,20 @@ def main():
             ref = fh.read()
         rd = hashlib.sha256(ref.encode("utf-8")).hexdigest()
         seams = out.count("</script><script>")
-        norm = re.sub(r"</script>\s*<script>", "", out)
-        rnorm = re.sub(r"</script>\s*<script>", "", ref)
+        # Normalise the two consequences of splitting one script into modules:
+        # each module must re-declare "use strict" (it does not carry across script
+        # tags), and each seam is a new </script><script> pair. Nothing else may differ.
+        def norm(x):
+            x = re.sub(r"</script>\s*<script>", "", x)
+            x = x.replace('"use strict";', "")
+            return x
+        directives = out.count('"use strict";')
         same = out == ref
         print("reference %s  bytes=%d  sha256=%s  %s" % (
             a.check, len(ref.encode()), rd, "BYTE-IDENTICAL" if same else "DIFFERS"))
-        if not same and norm == rnorm:
-            print("EQUAL MODULO %d internal script seams: %s" % (
-                seams, hashlib.sha256(norm.encode()).hexdigest()))
+        if not same and norm(out) == norm(ref):
+            print("EQUAL MODULO %d script seams + %d use-strict directives (was 2): %s" % (
+                seams, directives, hashlib.sha256(norm(out).encode()).hexdigest()))
             return 0
         if not same:
             import difflib

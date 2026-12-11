@@ -1,3 +1,4 @@
+"use strict";
 /* ============ Friend mode: share codes ============ */
 function encodeState() {
   var shape = boardShape();

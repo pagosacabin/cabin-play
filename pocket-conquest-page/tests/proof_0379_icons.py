@@ -94,7 +94,7 @@ MEASURE = """(o) => {
       cls: tile.className,
       icon: !!ic, iconBox: ic ? box(ic) : null, tileBox: box(tile),
       iconVisible: !!ic && getComputedStyle(ic).display !== 'none' && box(ic).w > 0,
-      iconSrc: ic ? ic.getAttribute('src').slice(0, 24) : null,
+      iconSrc: ic ? ic.getAttribute('src') : null,
       glyph: !!g, stack: !!st, barb: !!tile.querySelector('.barb'),
       militia: !!tile.querySelector('.militia'),
       aria: tile.getAttribute('aria-label'),
@@ -130,9 +130,9 @@ with sync_playwright() as pw:
               "icon=%s glyph=%s src=%s" % (t["icon"], t["glyph"], t["iconSrc"]))
         approved = pg.evaluate("TERRAIN_ICON[%r]" % kind) or ""
         check("1b %s icon is the approved webp asset" % kind,
-              bool(t["iconSrc"]) and approved.startswith(t["iconSrc"]) and
+              bool(t["iconSrc"]) and t["iconSrc"] == approved and
               (approved.startswith("data:image/webp;base64,") or
-               approved.endswith(".webp")), "%s <- %s" % (t["iconSrc"], approved[:48]))
+               approved.endswith(".webp")), "%s" % (t["iconSrc"] or "")[:60])
     fog = m["tiles"][ids["fog"]]
     check("2a fog tile draws no icon", fog["icon"] is False, "icon=%s" % fog["icon"])
     check("5a no .fogmark overlay exists anywhere in the DOM", m["fogmarks"] == 0,

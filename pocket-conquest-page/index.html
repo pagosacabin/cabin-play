@@ -3957,6 +3957,24 @@ function defenseOf(t) {
   if (t && t.terrain === "town" && t.militia > 0) return t.militia;
   return t ? t.armies : 0;
 }
+// 0392 PC-02: the defenders of ONE assault, as the ordered list the engine
+// fights (pocket_conquest.py, "the defenders are fought as an ordered list"):
+// a town's militia first, then any occupying barbarians -- and the stack
+// standing on a town is NOT a second defender, because taking the town leaves it
+// with 0 militia. The list is taken once, when the assault begins. Re-reading
+// defenseOf() every round made the page fall back to the town's stack the moment
+// its militia fell, so a militia-1 town "held" at 11 armies on the page while
+// the server's replay of the same order captured it -- the phase-G refusal
+// ("F4: posted ('town','R',11,...) != replayed ('town','S',7,...)").
+function defenseGroups(t) {
+  var groups = [];
+  if (!t) return groups;
+  var barbs = t.barbarians | 0;
+  if (t.terrain === "town" && (t.militia | 0) > 0) groups.push({ kind: "militia", n: t.militia | 0 });
+  else if (!barbs) groups.push({ kind: "armies", n: t.armies | 0 });
+  if (barbs > 0) groups.push({ kind: "barbs", n: barbs });
+  return groups;
+}
 // 0336: Siege. +2 to the attacker's round total when the TARGET is a town or a
 // capital -- fixed places, not armies in the open and not a camp. It stacks with
 // Smithing (+1) and with an attack relic (+2): the arithmetic stays one line.
@@ -4159,7 +4177,8 @@ function makeAssault(side, fromId, toId, count, supportIds) {
       if (c > 0) parts.push({ id: sid, sent: c, left: c });
     }
   });
-  return { side: side, from: fromId, to: toId, parts: parts, round: 0 };
+  return { side: side, from: fromId, to: toId, parts: parts, round: 0,
+           defs: defenseGroups(S.tiles[toId]), defIdx: 0 };
 }
 function assaultAtk(a) {
   var n = 0;
@@ -4169,7 +4188,10 @@ function assaultAtk(a) {
 function assaultRound(a) {
   var to = S.tiles[a.to];
   var atkArmies = assaultAtk(a);
-  var defArmies = defenseOf(to);
+  // PC-02: fight the group this assault began against, not whatever defenseOf()
+  // reads now -- a town's militia is its whole garrison for this fight.
+  var group = a.defs[a.defIdx];
+  var defArmies = group ? group.n : 0;
   var aRoll = d6(), dRoll = d6();
   var hillBonus = to.terrain === "hills" ? 1 : 0;
   // Relic bonuses: +2 to the attacker if any stack in the assault fights
@@ -4199,13 +4221,31 @@ function assaultRound(a) {
   if (atkTotal > defTotal) {
     var margin = atkTotal - defTotal;
     var defLoss = Math.min(defArmies, assaultLoss(margin));
-    applyDefenseLoss(to, defLoss);
-    var defLeft = defenseOf(to);
-    if (defLeft <= 0) {
-      logLine("battle", head + " Won by " + margin + " — " + defName + " loses " + defLoss + " and is wiped out!");
-      return "captured";
+    // PC-02: losses come off the group being fought (militia / barbarians /
+    // stack), exactly as the engine's ordered-list fight does. applyDefenseLoss()
+    // cannot be used here: it tests barbarians first, so a militia group in a
+    // town that also carries barbarians would be charged against the barbs.
+    if (group && group.kind === "militia") {
+      to.militia = Math.max(0, (to.militia | 0) - defLoss);
+      if (to.owner === "neutral") to.armies = to.militia;
+    } else if (group && group.kind === "barbs") {
+      to.barbarians = Math.max(0, (to.barbarians | 0) - defLoss);
+    } else {
+      to.armies = Math.max(0, (to.armies | 0) - defLoss);
     }
-    logLine("battle", head + " Won by " + margin + " — " + defName + " loses " + defLoss + " but holds " + a.to + " with " + defLeft + " left.");
+    clampStack(to);
+    if (group) group.n = Math.max(0, group.n - defLoss);
+    if (!group || group.n <= 0) {
+      a.defIdx += 1;
+      var next = a.defs[a.defIdx];
+      if (!next) {
+        logLine("battle", head + " Won by " + margin + " — " + defName + " loses " + defLoss + " and is wiped out!");
+        return "captured";
+      }
+      logLine("battle", head + " Won by " + margin + " — " + defName + " loses " + defLoss + " and is broken; " + next.n + " still hold " + a.to + ".");
+      return "ongoing";
+    }
+    logLine("battle", head + " Won by " + margin + " — " + defName + " loses " + defLoss + " but holds " + a.to + " with " + group.n + " left.");
     return "ongoing";
   }
   // Defender holds (ties included). Losses come off the main stack
@@ -4293,8 +4333,9 @@ function runFullAssault(side, fromId, toId, count, supportIds) {
   while (true) {
     var res = assaultRound(a);
     if (res !== "ongoing") { finishAssault(a, res === "captured"); return true; }
-    if (assaultAtk(a) <= defenseOf(S.tiles[toId])) {
-      logLine("battle", SIDE_NAME[side] + " breaks off the assault on " + label(toId) + " — " + defenseOf(S.tiles[toId]) + " defenders still hold it.");
+    var holding = a.defs[a.defIdx] ? a.defs[a.defIdx].n : 0;
+    if (assaultAtk(a) <= holding) {
+      logLine("battle", SIDE_NAME[side] + " breaks off the assault on " + label(toId) + " — " + holding + " defenders still hold it.");
       finishAssault(a, false);
       return true;
     }

@@ -4388,9 +4388,13 @@ function endPly() {
 }
 
 /* ============ Barbarians (v1.1) ============ */
-// After each player's turn every REVEALED barbarian stack steps one tile
-// toward the nearest player stack or town (ties to the lower tile name) and
-// assaults whatever it lands on. Camps stay put in the fog until revealed.
+// After each player's turn every barbarian stack steps one tile toward the
+// nearest player stack or town (ties to the lower tile name) and assaults
+// whatever it lands on. 0392 iteration 8 (Stephen): the march is no longer
+// limited to revealed stacks -- that rule made the phase depend on which fog
+// each side had drawn, and the page and server refused each other's boards
+// whenever they disagreed. Fog still hides the result: the board only shows a
+// stack on a tile this seat has revealed.
 function barbarianTargets() {
   var out = [];
   Object.keys(S.tiles).forEach(function (id) {
@@ -4436,7 +4440,6 @@ function barbarianPhase() {
   Object.keys(S.tiles).sort().forEach(function (id) {
     var t = S.tiles[id];
     if (!t || t.barbarians <= 0) return;
-    if (!isRevealed("nord", id) && !isRevealed("ember", id)) return; // still hidden
     var targets = barbarianTargets();
     if (!targets.length) return;
     var goal = nearestBarbarianTarget(id, targets);
@@ -8692,7 +8695,7 @@ function statePayload(side, opts) {
     fogOn: S.fogOn !== false,
     board: tiles,
     legal: legalSummary(side, mask),
-    rules: "Nordhold moves first; in the 7x7 game Emberhold starts with 4 armies to Nordhold's 3 as the second player's compensation. Army costs 5 gold, built at your capital or a town you own. Stacks move 1 tile orthogonally per turn (2 with the Logistics tech; a stack that moves 2 tiles cannot attack). Combat is an assault fought in rounds: attacker rolls combined armies + 1d6 (+1 Smithing; +2 Siege when the target is a town or a capital) vs defender armies + 1d6 (+1 defender on hills, +1 with the Fortification tech); higher total wins the round, ties to the defender; the loser loses 1 army plus 1 more per 3 points of margin, the winner loses none; rounds repeat until the defenders hit 0 or the attacker breaks off (an assault from a plan presses on while it outnumbers the defenders, then breaks off); a support stack joins the assault and is spent for the turn; a tile falls only at 0 defenders. Tech tree (flat, no prerequisites, at most one research per turn at any point in your turn before you end it — after moving or building is fine — cost paid at once): smithing 10g (+1 your assault rounds), fortification 10g (+1 your defense rounds), logistics 15g (move 2 tiles), banking 15g (each town you own pays 5 instead of 4), siege 10g (+2 attacking a town or capital only), cartography 10g (fog-on games only: reveal the foe capital and all fixed terrain). Tech bonuses add to relic bonuses. Treasures: 3-4 plain tiles carry a treasure (2-3 in the 6x5 game), at least 2 spaces from any capital or town, as a field {kind: gold|armies|relic, bonus: attack|defense|null}; moving onto one claims it — gold pays +10 gold, armies adds 3 armies to the claiming stack, and both then clear the field; a relic keeps its field, its owner is the holder, and it gives +2 — an attack relic to assault rolls launched from that tile, a defense relic to rolls defending that tile. Income at end of your turn: capital 5, town 4, other tile 2; with Banking each town you own pays 5 instead of 4. Fog of war (v1.1): towns, treasures and barbarian camps start face-down and capitals, hills and plains are visible; a tile flips and stays revealed when a stack of yours stands on it or moves adjacent to it, and both capitals' neighbours start revealed. The board you are given shows '?' on tiles you have not revealed, and you must not plan on their contents. If the game was created with the fog switch off, the whole field is face-up for both sides and the fog rules above do not apply. Barbarians (v1.1): three hidden camps hold 2 barbarian armies each; after each player's turn every revealed barbarian stack steps 1 tile toward the nearest player stack or town (ties to the lower tile name) and attacks it as the attacker under the assault rules if it lands there; barbarians never enter a capital; a camp whose stack is destroyed becomes an ordinary plain; barbarians that beat a town's militia occupy it and it pays no income until a stack destroys them. An occupied town has 0 militia and does not regrow until the barbarians are destroyed; if militia and barbarians are ever both present, an attacker must clear both groups to take the town. Win by occupying the enemy capital (" + capitalOf(other(side)) + "). Reply with JSON: {research:[tech], builds:[{tile,count}], moves:[{from,to,count,support?}]}."  };
+    rules: "Nordhold moves first; in the 7x7 game Emberhold starts with 4 armies to Nordhold's 3 as the second player's compensation. Army costs 5 gold, built at your capital or a town you own. Stacks move 1 tile orthogonally per turn (2 with the Logistics tech; a stack that moves 2 tiles cannot attack). Combat is an assault fought in rounds: attacker rolls combined armies + 1d6 (+1 Smithing; +2 Siege when the target is a town or a capital) vs defender armies + 1d6 (+1 defender on hills, +1 with the Fortification tech); higher total wins the round, ties to the defender; the loser loses 1 army plus 1 more per 3 points of margin, the winner loses none; rounds repeat until the defenders hit 0 or the attacker breaks off (an assault from a plan presses on while it outnumbers the defenders, then breaks off); a support stack joins the assault and is spent for the turn; a tile falls only at 0 defenders. Tech tree (flat, no prerequisites, at most one research per turn at any point in your turn before you end it — after moving or building is fine — cost paid at once): smithing 10g (+1 your assault rounds), fortification 10g (+1 your defense rounds), logistics 15g (move 2 tiles), banking 15g (each town you own pays 5 instead of 4), siege 10g (+2 attacking a town or capital only), cartography 10g (fog-on games only: reveal the foe capital and all fixed terrain). Tech bonuses add to relic bonuses. Treasures: 3-4 plain tiles carry a treasure (2-3 in the 6x5 game), at least 2 spaces from any capital or town, as a field {kind: gold|armies|relic, bonus: attack|defense|null}; moving onto one claims it — gold pays +10 gold, armies adds 3 armies to the claiming stack, and both then clear the field; a relic keeps its field, its owner is the holder, and it gives +2 — an attack relic to assault rolls launched from that tile, a defense relic to rolls defending that tile. Income at end of your turn: capital 5, town 4, other tile 2; with Banking each town you own pays 5 instead of 4. Fog of war (v1.1): towns, treasures and barbarian camps start face-down and capitals, hills and plains are visible; a tile flips and stays revealed when a stack of yours stands on it or moves adjacent to it, and both capitals' neighbours start revealed. The board you are given shows '?' on tiles you have not revealed, and you must not plan on their contents. If the game was created with the fog switch off, the whole field is face-up for both sides and the fog rules above do not apply. Barbarians (v1.1): three hidden camps hold 2 barbarian armies each; after each player's turn every barbarian stack steps 1 tile toward the nearest player stack or town (ties to the lower tile name) and attacks it as the attacker under the assault rules if it lands there; barbarians never enter a capital; a camp whose stack is destroyed becomes an ordinary plain; barbarians that beat a town's militia occupy it and it pays no income until a stack destroys them. An occupied town has 0 militia and does not regrow until the barbarians are destroyed; if militia and barbarians are ever both present, an attacker must clear both groups to take the town. Win by occupying the enemy capital (" + capitalOf(other(side)) + "). Reply with JSON: {research:[tech], builds:[{tile,count}], moves:[{from,to,count,support?}]}."  };
 }
 function applyPlan(side, plan) {
   var applied = 0;
@@ -9214,7 +9217,7 @@ async function onlinePollOnce() {
     render();
   } catch (e) { /* transient poll errors are ignored; the next tick retries */ }
 }
-async function onlineSendTurn() {
+async function onlineSendTurn(preEndState) {
   var s = ui.online;
   if (!s) {
     aiTakeTurn();
@@ -9227,12 +9230,34 @@ async function onlineSendTurn() {
   try {
     var res = await fetchWithTimeout(s.base + "/friends/" + encodeURIComponent(s.id) + "/move", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ game: "pocket-conquest", token: s.token, ply: next, state: statePayload(s.side), moves: (ui.turnMoves || []).slice() })
+      body: JSON.stringify({ game: "pocket-conquest", token: s.token, ply: next, state: preEndState || statePayload(s.side), moves: (ui.turnMoves || []).slice() })
     }, 30000);
     var data = null;
     try { data = await res.json(); } catch (parseErr) { data = null; }
     if (!res.ok) throw new Error((data && data.error) || ("HTTP " + res.status));
-    s.ply = (data && data.ply) || next;
+    // 0392 iteration 8 (Stephen): the reply carries the bridge's own post-END
+    // board (income, militia regrowth, town growth, the barbarian march, all on
+    // the full board and fog-filtered for this seat). Adopt it -- this page no
+    // longer runs its own end-of-turn phase in a online game, so the two can
+    // never disagree about a stack the fog hides.
+    var adopted = false;
+    try { adopted = !!(data && data.state && adoptOnline(data.state)); } catch (e) { adopted = false; }
+    if (!adopted) {
+      // No usable board in the reply. Do NOT let the next turn be planned from
+      // this page's stale board: s.ply is still the pre-send value here, so the
+      // poll below is allowed to fetch the stored state and adopt it.
+      ui.online.lastAdopt = "failed";
+      try { await onlinePollOnce(); } catch (e) { /* the next tick retries */ }
+    } else {
+      ui.online.lastAdopt = "ok";
+    }
+    s.ply = (data && data.ply) || s.ply || next;
+    if (adopted) {
+      ui.sel = null; ui.pendingAttack = null; ui.assault = null; ui.supportPicked = [];
+      ui.locked = S.turn !== s.side;
+      TURN_MOVES = []; ui.turnMoves = [];
+      saveGame();
+    }
     saveOnlineSession();
     onlineStatus("Turn sent. Waiting for " + SIDE_NAME[s.side === "nord" ? "ember" : "nord"] + "…", "ok");
     startOnlinePolling();
@@ -9787,6 +9812,18 @@ async function onEndTurn() {
   ui.pendingAttack = null;
   undoReset(); // 0354: the stack never crosses a turn boundary
   var mode = ui.mode;
+  if (mode === "friend" && ui.online) {
+    // 0392 iteration 8 (Stephen): the bridge computes the END phase — income,
+    // militia regrowth, town growth and the barbarian march — on the full board
+    // with the shared dice stream. This page posts the board as it stands BEFORE
+    // any of that and adopts the reply, so a fogged client never has to guess a
+    // hidden stack's move (that guess is what refused legitimate turns).
+    // TURN_MOVES is left intact until the bridge accepts the turn, so a failed
+    // send can be retried with the same orders (one END each time, never two).
+    ui.turnMoves = TURN_MOVES.slice().concat(["END"]);
+    await onlineSendTurn(statePayload(ui.online.side));
+    return;
+  }
   recordIntent(S.turn, "END");
   if (ui.online) ui.turnMoves = TURN_MOVES.slice();
   TURN_MOVES = [];

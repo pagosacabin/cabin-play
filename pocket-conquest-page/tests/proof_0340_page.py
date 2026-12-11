@@ -100,8 +100,16 @@ def page_state(p):
 def start_bridge():
     # The harness drives turns faster than a human ever can; the production
     # limiter (60/min) is left alone and raised only for this run.
-    env = {"PC_BRIDGE_PORT": "8770", "PC_BRIDGE_STATE_FILE": STATE, "DEEPSEEK_API_KEY": "dummy",
-           "PC_BRIDGE_RATE_PER_MIN": "600", "PATH": "/usr/bin:/bin:/usr/local/bin"}
+    # 0392 iteration 8: phase G polls two seats every 5 s while scripting turns,
+    # which is well past the production GET bucket (120/min per IP). Raise the
+    # per-IP and per-game buckets for this run too -- a 429 mid-game was the
+    # harness failing, not the bridge.
+    env = {"PC_BRIDGE_PORT": os.environ.get("PROOF_BRIDGE_PORT", "8770"),
+           "PC_BRIDGE_STATE_FILE": STATE, "DEEPSEEK_API_KEY": "dummy",
+           "PC_BRIDGE_RATE_PER_MIN": "600", "PC_BRIDGE_GET_PER_MIN": "6000",
+           "PC_BRIDGE_GET_BURST": "2000", "PC_BRIDGE_GAME_PER_MIN": "6000",
+           "PC_BRIDGE_GAME_BURST": "2000", "PC_BRIDGE_CREATE_PER_MIN": "600",
+           "PATH": "/usr/bin:/bin:/usr/local/bin"}
     return subprocess.Popen([sys.executable, "server.py"], cwd=BRIDGE_CWD, env=env,
                             stdout=open("/tmp/bridge8770.log", "ab"), stderr=subprocess.STDOUT)
 
@@ -355,6 +363,7 @@ def main():
                 if (S.winner) { await new Promise(function (r) { setTimeout(r, 900); }); return {winner: S.winner}; }
                 await onEndTurn();
                 return {winner: null, ply: S.ply, onlinePly: ui.online.ply, locked: ui.locked,
+                        lastAdopt: ui.online.lastAdopt || '',
                         status: (document.getElementById('onlineStatus') || {}).textContent || ''};
             }""", turn)
             plies += 1
@@ -365,6 +374,11 @@ def main():
             if landed["ply"] != info["ply"] + 1:
                 check("G finish: %s's turn at ply %s was stored" % (turn, info["ply"]), False,
                       "bridge ply=%s page=%s status=%s" % (landed["ply"], r, r.get("status")))
+                # 0392 iteration 8: dump both boards so a divergence can be read
+                # tile by tile instead of guessed at from the diff sentence.
+                dump = p.evaluate("() => ({tiles: S.tiles, fog: S.fog, ply: S.ply, turn: S.turn})")
+                open("/tmp/g-fail-page-%s.json" % turn, "w").write(json.dumps(dump, indent=1, sort_keys=True))
+                open("/tmp/g-fail-server.json", "w").write(json.dumps(landed, indent=1, sort_keys=True))
                 break
             # pull the new state on the other client straight away instead of
             # waiting out the 5 s poll tick -- the poll path itself is proved in C/D

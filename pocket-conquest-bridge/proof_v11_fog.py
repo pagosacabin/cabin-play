@@ -97,8 +97,9 @@ def test_camp_reveals_adjacent():
 
 def test_barbarian_march_and_tiebreak():
     pos = pc.initial_position("v1.1")
-    # One revealed camp at A4, a player stack two tiles away at D4. The only
-    # revealed stack marches; the other two camps stay hidden and do not move.
+    # One camp at A4, a player stack two tiles away at D4. 0392 iteration 8:
+    # every camp marches, revealed or not (the phase must not depend on fog
+    # bookkeeping); the unused reveal set below is kept to prove that.
     pos["fog"]["S"] = ["A4", "C4"]
     pos["grid"]["D4"]["owner"] = "S"
     pos["grid"]["D4"]["armies"] = 2
@@ -108,8 +109,10 @@ def test_barbarian_march_and_tiebreak():
     # name); A5 and B4 are both one step nearer it, so the tie goes to A5.
     assert pos["grid"]["A5"]["barbarians"] == pc.BARBARIAN_ARMIES, events
     assert pos["grid"]["A4"]["camp"] is False
-    assert pos["grid"]["G1"]["camp"] is True, "a hidden camp stays put in the fog"
-    assert len(events) == 1, events
+    # The stack that started on G1 was hidden to both seats and still marched.
+    assert pos["grid"]["G1"]["camp"] is False, "a hidden camp marches too"
+    assert pos["grid"]["G1"]["barbarians"] == 0, events
+    assert len(events) == 3, events
     # Tie-break: from B2 a stack is equally far from C3 via B3 or C2 -> B3.
     pos2 = pc.initial_position("v1.1")
     pos2["fog"]["S"] = ["B2"]

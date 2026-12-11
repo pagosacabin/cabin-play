@@ -1050,12 +1050,22 @@ class Handler(BaseHTTPRequestHandler):
                 # tile, a lucky-dice edit, a board from another game) is refused
                 # and the stored game is left exactly as it was.
                 orders = body.get("moves")
+                end_requested = False
                 if orders is not None:
                     if not isinstance(orders, list) or not all(isinstance(m, str) for m in orders):
                         raise BadRequest("moves must be a list of move strings")
+                    # 0392 iteration 8 (Stephen): the END phase is the server's.
+                    # The page posts the board as it stood BEFORE end-of-turn and
+                    # still lists END as the last order; reading it means "end my
+                    # turn", not a claim about the phase's outcome. Reproduced
+                    # here from the engine + shared dice, then applied below.
+                    player_orders = list(orders)
+                    if player_orders and player_orders[-1].strip().upper() == "END":
+                        player_orders.pop()
+                        end_requested = True
                     replay = position
                     try:
-                        for order in orders:
+                        for order in player_orders:
                             replay = pc.apply_move(replay, order)
                     except ValueError as err:
                         raise gs.FriendError(422, "illegal order in submitted turn: %s" % err)
@@ -1075,12 +1085,34 @@ class Handler(BaseHTTPRequestHandler):
                     replay_merged = gs.merge_unseen_tiles(side, position, replay, unknown)
                     gs.settle_unknown_tiles(replay_merged, replay, unknown)
                     diff = gs.board_diff(position_new, replay_merged, ignore=unknown)
-                    if diff:
+                    accepted = not diff
+                    if diff and end_requested and pc.winner(replay) is None:
+                        # Transitional: a page older than this revision applied the
+                        # END phase itself and posted the post-END board. Accept it
+                        # only when the server's own END replay reproduces it
+                        # exactly -- the result is still the engine's, never the
+                        # caller's claim, so the legacy path cannot launder a
+                        # tampered phase. Anything else is refused below.
+                        legacy = pc.apply_move(replay, "END")
+                        legacy_merged = gs.merge_unseen_tiles(side, position, legacy, unknown)
+                        gs.settle_unknown_tiles(legacy_merged, legacy, unknown)
+                        if not gs.board_diff(position_new, legacy_merged, ignore=unknown):
+                            accepted = True
+                            end_requested = False
+                            position_new = legacy_merged
+                    if not accepted:
                         raise gs.FriendError(
                             422,
                             "submitted board does not match the server replay: " + "; ".join(diff),
                         )
-                    position_new = replay_merged
+                    if end_requested:
+                        # The posted board is the pre-END one: the engine's replay
+                        # of the turn's orders stands, and the END phase is
+                        # computed here (income, militia regrowth, town growth,
+                        # barbarians) -- no part of it is the caller's claim.
+                        position_new = replay_merged
+                        if pc.winner(position_new) is None:
+                            position_new = pc.apply_move(position_new, "END")
                 next_side = GAMES.friend_move(gid, body.get("token"), ply, position_new)
                 self._send(200, {"id": gid, "game": "pocket-conquest", "kind": "friend",
                                  "ply": ply, "side_to_move": next_side,

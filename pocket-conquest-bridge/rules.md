@@ -138,10 +138,12 @@ keep a token per tech beside your gold.
   armies**.
 - A camp is revealed exactly like any other hidden tile: when a player stack
   moves adjacent to it.
-- **After each player's turn ends**, every *revealed* barbarian stack moves one
+- **After each player's turn ends**, every barbarian stack moves one
   tile toward the nearest player stack or town. Orthogonal only. If two targets
   are equally near, it moves toward the one with the lowest tile name (A1 before
-  A2). Ties between two equally good steps go to the lower tile name too.
+  A2). Ties between two equally good steps go to the lower tile name too. The
+  march is not limited to revealed stacks: fog hides where a hidden stack went,
+  it does not freeze it (0392 iteration 8).
 - If the stack enters a tile holding a player stack, it attacks it as the
   attacker under the assault rules. If it enters a town, it attacks the town's
   militia the same way.
@@ -182,5 +184,5 @@ other ending.
 1. Do your turn's actions in any order: research (optional, at most one, any
    time before you end the turn), build at your capital or an owned town, and
    move stacks and fight assaults.
-2. End your turn: collect income, then revealed barbarian stacks move (fog and
+2. End your turn: collect income, then barbarian stacks move (fog and
    barbarians rules above), then the other side begins.

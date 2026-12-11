@@ -1451,24 +1451,28 @@ def _barbarians_attack(position: dict, src: str, dst: str, roller) -> None:
 
 
 def barbarian_turn(position: dict, roller=None) -> list[dict]:
-    """Move every REVEALED barbarian stack one tile toward its nearest target.
+    """Move every barbarian stack one tile toward its nearest target.
 
-    Runs after each player's turn. Hidden camps do not move (the player cannot
-    see them yet); each revealed stack steps toward the nearest player stack or
-    town and assaults if it lands on one. Returns one record per movement for
-    logging; the engine's own state is what matters.
+    Runs after each player's turn. Every stack moves, whether or not either
+    seat has revealed it (0392 iteration 8, Stephen's server-computed-END
+    decision): the phase must not depend on two clients' fog bookkeeping, and a
+    seat's filtered view already hides what it may not see. Each stack steps
+    toward the nearest player stack or town and assaults if it lands on one.
+    Returns one record per movement for logging; the engine's own state is what
+    matters.
+
+    0392: the "revealed only" rule this replaced moved different stacks on the
+    page and on the server whenever the two disagreed about a reveal set, which
+    refused legitimate end-of-turn boards. The rule is now fog-independent.
     """
     grid = position["grid"]
     # PC-02: the same board-before-the-phase + "BARBARIANS" seed the page uses.
     roller = roller if roller is not None else shared_rng.dice_rng("BARBARIANS", position)
     events: list[dict] = []
-    revealed: set[str] = set()
-    for side in SIDES:
-        revealed |= revealed_tiles(position, side)
     arrived: set[str] = set()  # a stack moves at most once per phase
     for src in board_names(grid):
         tile = grid[src]
-        if tile.get("barbarians", 0) <= 0 or src not in revealed or src in arrived:
+        if tile.get("barbarians", 0) <= 0 or src in arrived:
             continue
         targets = _town_barbs_targets(position)
         target = _nearest_target(position, src, targets)

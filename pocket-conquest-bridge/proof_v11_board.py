@@ -115,6 +115,12 @@ def test_ragged_board_refused():
 
 def test_growth_on_turn_three():
     pos = pc.initial_position()
+    # 0392 iteration 8: every barbarian stack marches now, so a camp that takes a
+    # town would change the militia this test is about. Clear them to isolate the
+    # growth cadence (barbarian behaviour has its own proof).
+    for tile in pos["grid"].values():
+        tile["barbarians"] = 0
+        tile["camp"] = False
     start = {n: t["town"]["militia"] for n, t in pos["grid"].items() if t["town"]}
     pos = full_round(full_round(pos))
     assert pos["turn"] == 3, pos["turn"]
@@ -126,6 +132,9 @@ def test_growth_on_turn_three():
 
 def test_growth_caps_and_repeats():
     pos = pc.initial_position()
+    for tile in pos["grid"].values():  # see test_growth_on_turn_three
+        tile["barbarians"] = 0
+        tile["camp"] = False
     militias = []
     for _ in range(9):  # growth on turns 3, 6 and 9
         pos = full_round(pos)

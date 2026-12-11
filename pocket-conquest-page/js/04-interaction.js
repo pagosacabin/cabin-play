@@ -45,9 +45,13 @@ function onTileTap(id) {
   if (!isHumanTurn()) return;
   ui.newGameArmed = false; $("newGameHint").textContent = "";
   var t = S.tiles[id];
-  // A tile this side has not revealed cannot be inspected or selected; it can
-  // still be a destination (moving onto a face-down tile flips it).
-  if (!ui.sel && !isRevealed(humanSide(), id)) return;
+  // 0401: a tile this side has not revealed can never be inspected or selected --
+  // not as a first tap, and not while another stack/town is selected ("order mode").
+  // It can still be a destination (moving onto a face-down tile flips it), so the
+  // gate that matters here is on SELECTION, below; this early return only saves the
+  // work when nothing is selected.
+  var revealed = isRevealed(humanSide(), id);
+  if (!ui.sel && !revealed) return;
   // Destination tap? The reachable set comes from moveDestinations(), the same
   // function renderBoard() highlights from, so the gate and the highlights can
   // never disagree: range 1, or range 2 with Logistics (it already excludes a
@@ -57,7 +61,11 @@ function onTileTap(id) {
     ? moveDestinations(ui.sel, S.turn) : null;
   if (dests && ui.sel !== id && dests[id]) {
     var count = Math.min(ui.moveCount, movable(S.tiles[ui.sel]));
-    if (dests[id] === 1 && t.armies > 0 && t.owner !== S.turn) {
+    // 0401: an assault prompt names the defender's garrison, so it may only open on
+    // a tile this side has actually revealed. Against a face-down neighbour the tap
+    // stays a plain MOVE -- the engine resolves whatever is hiding there, exactly as
+    // the rules intend, and nothing about the hidden garrison reaches the screen.
+    if (dests[id] === 1 && t.armies > 0 && t.owner !== S.turn && revealed) {
       var supports = neighbors(id).filter(function (n) {
         return n !== ui.sel && S.tiles[n].owner === S.turn && movable(S.tiles[n]) > 0;
       });
@@ -104,6 +112,11 @@ function onTileTap(id) {
     return;
   }
   ui.pendingAttack = null;
+  // 0401: the fog gate. Selecting a tile opens the inspector (terrain, owner,
+  // garrison, treasure) and is how a stack is picked to give orders, so a face-down
+  // tile must never reach it -- in any selection mode. Tapping it with something
+  // already selected therefore leaves the current selection untouched.
+  if (!revealed) return;
   ui.sel = ui.sel === id ? null : id;
   var st = S.tiles[ui.sel];
   ui.moveCount = st && st.owner === S.turn ? Math.max(1, movable(st)) : 1;

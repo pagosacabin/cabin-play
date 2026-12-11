@@ -1,0 +1,238 @@
+#!/usr/bin/env python3
+"""0401 proof -- fog honesty in the selection / inspector / order-preview paths.
+
+Stephen's repro (Dec 10, 2026, 07:07 MST): select your own town to give it orders,
+then select a tile under fog -- the tile's contents are revealed.
+
+Cases:
+  a  town selected (order mode) -> tap a FOGGED, non-adjacent tile -> no selection,
+     no contents in the inspector.  Stephen's exact repro.  Negative control: this
+     case FAILS on the pre-fix page (it selects the tile and renders its contents).
+  b  army selected -> tap a fogged tile -> the same gate holds.
+  c  attack staging against a fogged neighbour -> no assault prompt, and the
+     defender's true army count is never rendered.  The tap stays a legal MOVE
+     onto the face-down tile (moving onto fog is how a tile gets flipped), which
+     case e checks so the fix cannot "close" the leak by forbidding play.
+  d  fog-off control: the same tap DOES inspect the tile, so the gate is a fog
+     gate and not a blanket ban on selecting tiles.
+  e  movement is not weakened: a stack can still move onto an unrevealed
+     neighbour, and doing so reveals it.
+  f  the inspector is defended in depth: even if ui.sel is forced onto a fogged
+     tile (a stale selection, a save resumed mid-order), renderSel prints the
+     fogged placeholder, never terrain/owner/garrison.
+
+Usage: /usr/bin/python3 tests/proof_0401_fog_select.py [page_url]
+       PC_BASE_PAGE=<pre-fix url> runs cases a-c/e/f against the old page too, so
+       the negative control is printed from the same file.
+"""
+import os
+import sys
+
+from playwright.sync_api import sync_playwright
+
+PAGE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8996/index.html"
+BASE_PAGE = os.environ.get("PC_BASE_PAGE")
+
+fails = []
+runs = []
+
+
+def check(name, cond, detail=""):
+    runs.append(name)
+    print(("PASS  " if cond else "FAIL  ") + name + ("  [%s]" % detail if detail else ""), flush=True)
+    if not cond:
+        fails.append(name)
+
+
+# --------------------------------------------------------------- page helpers
+# A deterministic board: nord holds its capital with a big stack. Three tiles are
+# set up beside/beyond it:
+#   near   -- adjacent, ember, 7 armies       (attack staging path, case c)
+#   far    -- two tiles from the capital      (selection path, cases a/b/d)
+#   farTown-- a neutral town with militia+treasure two tiles away (a fat payload
+#             to leak: terrain, owner, militia, treasure)
+# Nord's fog knows only the capital until a case says otherwise.
+SETUP = r"""
+() => {
+  S = newState();
+  S.fogOn = true;
+  var cap = null, id;
+  for (id in S.tiles) if (S.tiles[id].terrain === 'capital' && S.tiles[id].capitalSide === 'nord') { cap = id; break; }
+  if (!cap) return { error: 'no nord capital' };
+  var ct = S.tiles[cap];
+  ct.owner = 'nord'; ct.armies = 30; ct.immobile = 0; ct.spent = 0;
+  var nbrs = neighbors(cap);
+  var near = nbrs[0];
+  var nt = S.tiles[near];
+  nt.owner = 'ember'; nt.armies = 7; nt.militia = 0; nt.immobile = 0; nt.spent = 0;
+  nt.treasure = null; nt.camp = false; nt.barbarians = 0; nt.terrain = 'plains';
+  // the far tile: any tile that is NOT the capital and NOT adjacent to it
+  var far = null, farTown = null;
+  for (id in S.tiles) {
+    if (id === cap || nbrs.indexOf(id) >= 0) continue;
+    if (!far) { far = id; continue; }
+    if (!farTown && S.tiles[id].terrain !== 'capital') farTown = id;
+  }
+  if (!far || !farTown) return { error: 'board too small' };
+  var ft = S.tiles[farTown];
+  ft.owner = null; ft.terrain = 'town'; ft.armies = 0; ft.militia = 3;
+  ft.treasure = { kind: 'relic', bonus: 'defense' }; ft.camp = false; ft.barbarians = 0;
+  // an EMPTY hidden neighbour: the legal move destination for case e
+  var empty = null;
+  for (var i = 0; i < nbrs.length; i++) {
+    if (nbrs[i] === near) continue;
+    var et = S.tiles[nbrs[i]];
+    if (et.terrain === 'capital') continue;
+    et.owner = null; et.armies = 0; et.militia = 0; et.terrain = 'plains';
+    et.treasure = null; et.camp = false; et.barbarians = 0; et.immobile = 0; et.spent = 0;
+    empty = nbrs[i]; break;
+  }
+  var fa = S.tiles[far];
+  fa.owner = 'ember'; fa.armies = 4; fa.militia = 0; fa.terrain = 'hills';
+  fa.treasure = null; fa.camp = false; fa.barbarians = 0;
+  S.turn = 'nord'; S.ply = 4; S.winner = null;
+  S.gold = { nord: 40, ember: 40 };
+  S.fog = { nord: [cap], ember: [cap] };
+  S.barbSeen = {};
+  ui.started = true; ui.mode = 'friend'; ui.localSide = 'nord'; ui.assault = null;
+  ui.sel = null; ui.pendingAttack = null; ui.online = null; ui.busy = false; ui.locked = false;
+  render();
+  // "far" must really be fogged, or every case below is vacuous
+  var hiddenFar = !isRevealed('nord', far);
+  var hiddenTown = !isRevealed('nord', farTown);
+  var hiddenNear = !isRevealed('nord', near);
+  return { cap: cap, near: near, far: far, farTown: farTown, empty: empty,
+           hiddenFar: hiddenFar, hiddenTown: hiddenTown, hiddenNear: hiddenNear,
+           hiddenEmpty: empty ? !isRevealed('nord', empty) : false };
+}
+"""
+
+# the visible text of the field-orders inspector, and the assault panel
+SEL_TEXT = "() => { var p = document.getElementById('selPanel'); return p ? p.textContent : ''; }"
+ATT_TEXT = "() => { var p = document.getElementById('attackPanel'); return (p && !p.classList.contains('hidden')) ? p.textContent : ''; }"
+
+
+def leak_markers(detail):
+    """Words that can only come from the hidden tile's true contents."""
+    return [w for w in ("Hills", "Town", "Ember", "3", "7") if w in detail]
+
+
+def run(page, label):
+    print("\n=== %s ===" % label, flush=True)
+    url = PAGE if label == "fixed page" else BASE_PAGE
+    page.goto(url)
+    page.wait_for_timeout(300)
+
+    def fresh():
+        st = page.evaluate(SETUP)
+        if st.get("error"):
+            check("setup", False, st["error"])
+            return None
+        return st
+
+    # ---- setup assertions (one board is enough to state the preconditions)
+    st = fresh()
+    if not st:
+        return
+    check("setup: far tile is fogged for nord", st["hiddenFar"], st["far"])
+    check("setup: far town is fogged for nord", st["hiddenTown"], st["farTown"])
+    check("setup: adjacent ember tile is fogged", st["hiddenNear"], st["near"])
+    check("setup: empty neighbour is fogged", st["hiddenEmpty"], st.get("empty"))
+
+    # ---- case a: own town selected (order mode), tap a fogged tile far away
+    st = fresh(); cap, far = st["cap"], st["far"]
+    page.evaluate("(id) => { ui.sel = id; ui.moveCount = 30; render(); }", cap)
+    page.evaluate("(id) => onTileTap(id)", far)
+    page.wait_for_timeout(120)
+    sel_after = page.evaluate("() => ui.sel")
+    txt = page.evaluate(SEL_TEXT)
+    check("a1 Stephen's repro: a fogged tile is not selected in order mode",
+          sel_after != far and sel_after == cap, "sel=%s far=%s" % (sel_after, far))
+    check("a2 the inspector renders no hidden contents",
+          not any(w in txt for w in ("Hills", "Ember")), txt.strip()[:90])
+
+    # ---- case b: army selected, tap the fogged far town
+    st = fresh(); cap, farTown = st["cap"], st["farTown"]
+    page.evaluate("(id) => { ui.sel = id; ui.moveCount = 30; render(); }", cap)
+    page.evaluate("(id) => onTileTap(id)", farTown)
+    page.wait_for_timeout(120)
+    sel_after = page.evaluate("() => ui.sel")
+    txt = page.evaluate(SEL_TEXT)
+    check("b1 army selected: fogged town not selected", sel_after == cap, "sel=%s" % sel_after)
+    check("b2 inspector shows no town/militia/treasure", not any(w in txt for w in ("Southmere", "Town", "militia", "relic")),
+          txt.strip()[:90])
+
+    # ---- case c: attack staging against a fogged neighbour
+    st = fresh(); cap, near = st["cap"], st["near"]
+    page.evaluate("(id) => { ui.sel = id; ui.moveCount = 30; render(); }", cap)
+    page.evaluate("(id) => onTileTap(id)", near)
+    page.wait_for_timeout(120)
+    pending = page.evaluate("() => !!ui.pendingAttack")
+    att = page.evaluate(ATT_TEXT)
+    check("c1 no assault prompt for a fogged neighbour", not pending, "pending=%s" % pending)
+    check("c2 the defender's true count is never rendered", att.strip() == "", att.strip()[:90])
+
+    # ---- case e: moving onto a face-down EMPTY neighbour still works and reveals it
+    st = fresh(); cap, empty = st["cap"], st["empty"]
+    page.evaluate("(id) => { ui.sel = id; ui.moveCount = 5; render(); }", cap)
+    page.evaluate("(id) => onTileTap(id)", empty)
+    page.wait_for_timeout(150)
+    after = page.evaluate("(id) => ({owner: S.tiles[id].owner, revealed: isRevealed('nord', id)})", empty)
+    check("e1 a stack can still move onto a fogged tile",
+          after["owner"] == "nord" and after["revealed"], str(after))
+
+    # ---- case d: fog off -- the same tap DOES inspect the tile
+    st = fresh(); cap, farTown = st["cap"], st["farTown"]
+    page.evaluate("() => { S.fogOn = false; S.fog = null; render(); }")
+    page.evaluate("(id) => { ui.sel = id; ui.moveCount = 30; render(); }", cap)
+    page.evaluate("(id) => onTileTap(id)", farTown)
+    page.wait_for_timeout(120)
+    sel_off = page.evaluate("() => ui.sel")
+    txt_off = page.evaluate(SEL_TEXT)
+    check("d1 fog off: the tile IS selected (gate is a fog gate)", sel_off == farTown, "sel=%s" % sel_off)
+    check("d2 fog off: contents render normally", "Town" in txt_off, txt_off.strip()[:90])
+
+    # ---- case g: RECORDED OPEN DEFECT -- the war log still names hidden tiles.
+    # This case PASSES while the defect exists (it asserts the leak is still there),
+    # so fixing the log later must come with flipping this case. It is deliberately
+    # not a green-washed assertion: the detail string is the leak itself.
+    st = fresh(); cap, far = st["cap"], st["far"]
+    leaked = page.evaluate("""(ids) => {
+      S.turn = 'ember';
+      var t = S.tiles[ids.far]; t.owner = 'ember'; t.armies = 9; t.immobile = 0; t.spent = 0;
+      S.fog = { nord: [ids.cap], ember: [ids.cap, ids.far] };
+      aiTakeTurn('ember', 'normal', 'economist');
+      render();
+      var log = document.getElementById('log').textContent;
+      return { hidden: !isRevealed('nord', ids.far), names: log.indexOf(ids.far) >= 0 };
+    }""", st)
+    check("g1 OPEN DEFECT (log): a hidden tile's fight is still named in the war log",
+          leaked["hidden"] and leaked["names"], str(leaked))
+
+    # ---- case f: defence in depth -- a stale selection on a fogged tile renders fog
+    st = fresh(); farTown = st["farTown"]
+    page.evaluate("() => { S.fog = { nord: [], ember: [] }; ui.sel = null; render(); }")
+    page.evaluate("(id) => { ui.sel = id; render(); }", farTown)
+    page.wait_for_timeout(80)
+    txt2 = page.evaluate(SEL_TEXT)
+    check("f1 a stale selection on a fogged tile prints no contents",
+          not any(w in txt2 for w in ("Southmere", "Town", "militia", "relic")), txt2.strip()[:90])
+
+
+with sync_playwright() as pw:
+    browser = pw.chromium.launch()
+    ctx = browser.new_context(viewport={"width": 390, "height": 844})
+    page = ctx.new_page()
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    run(page, "fixed page")
+    check("no page errors", not errors, "; ".join(errors)[:160])
+    if BASE_PAGE:
+        run(page, "pre-fix page")
+    browser.close()
+
+print("\n--- tally ---")
+print("%d checks, %d failures" % (len(runs), len(fails)))
+for f in fails:
+    print("FAIL", f)
+sys.exit(1 if fails else 0)

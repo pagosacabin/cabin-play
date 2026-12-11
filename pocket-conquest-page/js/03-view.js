@@ -1986,6 +1986,17 @@ function renderSel() {
     if (setCachedHtml(p, "sel", "<h3>Field orders</h3><p>" + hint + "</p>" + strongholdChips(side))) bindChips();
     return;
   }
+  // 0401: defence in depth. Selection is gated at the tap (04-interaction.js), but a
+  // stale selection can survive a resume or a share code, so the inspector refuses to
+  // describe a tile this side has not revealed -- no terrain, owner, garrison or
+  // treasure. The sheet still names the square, exactly as the board does under fog.
+  if (!isRevealed(humanSide(), ui.sel)) {
+    var fsheet = $("sheetSel");
+    if (fsheet) fsheet.setAttribute("data-faction", "none");
+    if (setCachedHtml(p, "sel", "<h3>Field orders</h3><p><span class=\"where\">" + ui.sel +
+        "</span> is under fog — move a stack onto it to reveal what is there.</p>")) bindChips();
+    return;
+  }
   var t = S.tiles[ui.sel];
   /* 0383: the open sheet is tinted by the selected tile's faction, matching the
      HUD cards -- the "which side is this" cue the paper tag used to carry. */

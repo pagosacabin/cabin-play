@@ -225,8 +225,13 @@ def main():
               "%.2fs ply=%s turn=%s" % (dt, stbp["ply"], stbp["turn"]))
         check("C turn 1: B is unlocked and told it is their turn",
               stbp["locked"] is False and "opponent" in stbp["status"].lower(), stbp["status"])
-        check("C turn 1: B sees the tile A moved onto",
-              pb.evaluate("(id) => { var t = S.tiles[id]; return !!t && t.owner === 'nord'; }", moved["to"]))
+        # 0392 PC-04: B's view is fog-filtered, so a tile A moved a stack onto
+        # is either visible to B with its new owner, or legitimately hidden from
+        # B. Requiring the owner made this check assert the fog hole it was
+        # meant to be disproving.
+        check("C turn 1: B sees the tile A moved onto (visible, or fogged from B)",
+              pb.evaluate("(id) => { var t = S.tiles[id]; return !!t && (t.owner === 'nord' || !isRevealed('ember', id)); }",
+                          moved["to"]))
 
         # --- D: B's turn, A sees it ----------------------------------------
         movedb = pb.evaluate("""async () => {

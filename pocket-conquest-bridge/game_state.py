@@ -396,7 +396,13 @@ def merge_unseen_tiles(posting_seat, stored, posted):
     revealed = set(fog.get(engine_side, []))
     stored_grid = stored.get("grid") or {}
     for name, tile in (posted.get("grid") or {}).items():
-        if name in revealed or not isinstance(tile, dict):
+        if not isinstance(tile, dict):
+            continue
+        # PC-02: a tile the page marks `unknown` was blanked when the online
+        # board was built and never adopted (the page reveals a tile locally a
+        # poll before it holds its contents). It is not a claim about the board,
+        # so the stored value stands even if the fog says the tile is revealed.
+        if name in revealed and not tile.get("unknown"):
             continue
         keep = stored_grid.get(name)
         if not isinstance(keep, dict):
@@ -481,6 +487,11 @@ def page_state_from_engine(position, seat=None):
             "name": (tile["town"]["name"] if tile["town"] else "") or "",
             "owner": owner_page,
             "armies": armies,
+            # PC-02: a town's militia is board state the replay compares, so the
+            # seat's view must carry it. Without it the page kept the militia of
+            # its own local layout for that tile name, and a board built on a
+            # different (randomised) layout posted the wrong garrison.
+            "militia": int(tile["town"]["militia"]) if tile["town"] else 0,
             "immobile": immobile,
             "spent": spent,
             "acquiredPly": ply if name in position.get("captured_this_turn", []) else 0,
@@ -497,6 +508,7 @@ def page_state_from_engine(position, seat=None):
                 "name": "",
                 "owner": None,
                 "armies": 0,
+                "militia": 0,
                 "immobile": 0,
                 "spent": 0,
                 "acquiredPly": 0,

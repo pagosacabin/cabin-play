@@ -3994,12 +3994,25 @@ function applyDefenseLoss(t, n) {
   // turn), so a loss here can take armies below that count.
   return clampStack(t);
 }
-// v1.1 town growth: at the start of every third turn (ply 3, 6, 9 ...), every
-// town on the board adds one militia, capped at TOWN_GROWTH_MAX. A v1.0 6x5
-// game keeps its old rules, so growth applies to 7x7 boards only.
+// v1.1 town growth: at the start of every third TURN (the round counter shown
+// in the header, ceil(ply/2)), every town on the board adds one militia, capped
+// at TOWN_GROWTH_MAX. A v1.0 6x5 game keeps its old rules, so growth applies to
+// 7x7 boards only.
+//
+// 0392 PC-02: a "turn" is a round, not a half-turn. Growth therefore lands on
+// the first (nord) ply of rounds 3, 6, 9 ... -- page ply 5, 11, 17 -- which is
+// exactly where the rules engine's END step grows (turn % 3 == 0). The old
+// `S.ply % 3` test grew twice as often, at plies that are mid-round half the
+// time, so the server's replay of a recorded turn could not reproduce a grown
+// board and refused a legitimate online turn ("militia posted 2 != replayed 1").
+function growthDue(ply) {
+  var p = ply | 0;
+  if (p < 1 || (p % 2) === 0) return false;            // nord's ply = start of a round
+  return (Math.ceil(p / 2) % TOWN_GROWTH_TURNS) === 0;
+}
 function growTownsIfDue() {
   if (!rulesV11(boardShape())) return [];
-  if (S.ply % TOWN_GROWTH_TURNS) return [];
+  if (!growthDue(S.ply)) return [];
   var grown = [];
   for (var id in S.tiles) {
     var t = S.tiles[id];
@@ -7644,7 +7657,7 @@ function aiAdvancedTurnLegacy(side, foe, forcedArchetype) {
         var pb = advAssaultBonuses(side, helpId ? [id, helpId] : [id], n);
         var od = advAssaultOdds(total, def, pb.atk, pb.def);
         var mr = advFeatNum("minRatio", 1.5);
-        var grows = nt.terrain === "town" && (S.ply % TOWN_GROWTH_TURNS) === TOWN_GROWTH_TURNS - 1;
+        var grows = nt.terrain === "town" && growthDue(S.ply + 1);
         var need = grows ? Math.min(mr, 1.25) : mr;
         wins = total > 0 && od.pw >= advFeatNum("gate", 0.55) &&
                (nt.terrain === "capital" || !need || total >= need * def);
@@ -8282,7 +8295,7 @@ function aiAdvancedTurnHard(side, foe, forcedArchetype) {
         gate = advFeatNum("gate", G.gate) * advFeatNum("gateScale", 1.0);
         // a town that grows at the end of this ply is worth a thinner margin:
         // waiting strictly worsens the position by one militia.
-        if (nt.terrain === "town" && (S.ply % TOWN_GROWTH_TURNS) === TOWN_GROWTH_TURNS - 1) gate -= G.growBonus;
+        if (nt.terrain === "town" && growthDue(S.ply + 1)) gate -= G.growBonus;
       }
       if (odds.pw < gate || score <= 0) return;
       // 0362 (2): never feed a stronghold piecemeal. An assault whose force is
@@ -8290,7 +8303,7 @@ function aiAdvancedTurnHard(side, foe, forcedArchetype) {
       // unless it is a capital kill or the town grows before the next turn.
       var mr = advFeatNum("minRatio", 1.5);
       if (mr && nt.terrain !== "capital") {
-        var grows = nt.terrain === "town" && (S.ply % TOWN_GROWTH_TURNS) === TOWN_GROWTH_TURNS - 1;
+        var grows = nt.terrain === "town" && growthDue(S.ply + 1);
         // a town that grows this ply may be hit thinner -- but never at feeding
         // depth: the growth exception buys one militia, not a wasted stack.
         var need = grows ? Math.min(mr, 1.25) : mr;
@@ -8664,7 +8677,7 @@ function statePayload(side, opts) {
     // that reached a send without one -- the count is only ever reduced here,
     // to what the tile's armies can support, so a valid position is unchanged.
     clampStack(t);
-    tiles[id] = mask ? viewTile(side, id, t) : { terrain: t.terrain, name: t.name, owner: t.owner, armies: t.armies, militia: t.militia || 0, immobile: t.immobile || 0, spent: t.spent || 0, defenders: defenseOf(t), ready: movable(t), treasure: t.treasure ? { kind: t.treasure.kind, bonus: t.treasure.bonus } : null, camp: !!t.camp, barbarians: t.barbarians || 0 };
+    tiles[id] = mask ? viewTile(side, id, t) : { terrain: t.terrain, name: t.name, owner: t.owner, armies: t.armies, militia: t.militia || 0, immobile: t.immobile || 0, spent: t.spent || 0, defenders: defenseOf(t), ready: movable(t), treasure: t.treasure ? { kind: t.treasure.kind, bonus: t.treasure.bonus } : null, camp: !!t.camp, barbarians: t.barbarians || 0, unknown: !!t.unknown };
   });
   return {
     game: "pocket-conquest",
@@ -8903,6 +8916,12 @@ function adoptState(remote) {
         if (rt.hidden === true) return;
         S.tiles[id].owner = rt.owner;
         S.tiles[id].armies = rt.armies | 0;
+        // PC-02: the garrison is board state, not presentation. A page that
+        // keeps its own layout's militia posts a board the server's replay
+        // cannot reproduce, and the turn is refused.
+        if (typeof rt.militia !== "undefined") S.tiles[id].militia = rt.militia | 0;
+        if (typeof rt.name === "string" && rt.name) S.tiles[id].name = rt.name;
+        S.tiles[id].unknown = false;   // PC-02: the bridge's copy is now known
         S.tiles[id].immobile = rt.immobile | 0;
         S.tiles[id].acquiredPly = rt.acquiredPly | 0;
         // Treasure claims by Juno are resolved by the bridge; the page
@@ -9044,6 +9063,25 @@ function applyOnlineState(remote) {
   var layout = onlineLayout(remote);
   if (!layout) return false;
   S = newState(layout);
+  // PC-02: newState() invents v1.1 content (town militia, barbarian camps,
+  // treasures) from the page's own layout. On an online board that content is
+  // not the game's -- a tile this seat has not revealed carries nothing, and the
+  // bridge's stored board fills it in (merge_unseen_tiles). Inventing it made the
+  // page post a barbarian camp on a tile the server had empty, which the replay
+  // refused. adoptState() below then writes back every revealed tile.
+  Object.keys(S.tiles).forEach(function (id) {
+    var t = S.tiles[id];
+    t.militia = 0; t.barbarians = 0; t.camp = false; t.treasure = null;
+    t.armies = 0; t.spent = 0; t.immobile = 0;
+    // A capital's side is public board identity (the wire validation rejects an
+    // ownerless capital), so only its garrison is hidden, never its owner.
+    if (t.terrain !== "capital") t.owner = null;
+    // Mark it: this page does not know what is on the tile. statePayload sends
+    // `unknown` so the bridge keeps its stored value instead of accepting a
+    // blank it never read -- the page reveals a tile locally (move adjacent)
+    // before the next poll can hand it the contents.
+    t.unknown = true;
+  });
   Object.keys(remote.tiles).forEach(function (id) {
     var t = S.tiles[id], rt = remote.tiles[id];
     if (!t || !rt) return;

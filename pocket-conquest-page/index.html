@@ -3553,7 +3553,62 @@ function moveDestinationsView(id, side) {
   });
   return out;
 }
-function d6() { return 1 + Math.floor(Math.random() * 6); }
+/* ---- PC-02 shared dice stream ------------------------------------------
+   Mirror of pocket-conquest-bridge/shared_rng.py, held together by
+   tests/proof_pc02.py (golden vectors run through both). Every combat roll on
+   this page comes from here, seeded from the side to act, the round (ceil(ply/2),
+   the engine's `turn`) and the order's own engine-grammar text -- so the server,
+   replaying the same order on the same round, rolls the same dice and can reject
+   a board that the dice do not produce. The seed is deliberately fog-independent:
+   a board fingerprint cannot be computed behind fog, and coupling dice to state
+   the two sides can disagree about turns one divergence into a cascade. The seed
+   string is ASCII-only (side code, integer, tile/order text) so charCodeAt ==
+   UTF-8 and FNV-1a agrees byte for byte. */
+function pcImul(a, b) { return Math.imul(a, b) >>> 0; }
+function pcFnv1a32(str) {
+  var h = 0x811c9dc5;
+  for (var i = 0; i < str.length; i++) {
+    h = (h ^ (str.charCodeAt(i) & 0xFF)) >>> 0;
+    h = pcImul(h, 0x01000193);
+  }
+  return h >>> 0;
+}
+function pcOwnerCode(owner) {
+  // Page names and engine codes are both accepted: the page holds "nord"/"ember",
+  // the golden vectors carry the engine's "S"/"R", and a single mapping keeps the
+  // seed identical either way.
+  if (owner === "nord" || owner === "S") return "S";
+  if (owner === "ember" || owner === "R") return "R";
+  return "-";
+}
+function pcDiceSeed(move, roundNo, side) {
+  // Fog-independent: "<SIDE>|<round>|<MOVE>". A board fingerprint cannot be
+  // computed by this page behind fog, so it must never reach the dice stream.
+  return pcFnv1a32(pcOwnerCode(side) + "|" + (roundNo | 0) + "|" + move);
+}
+function pcRngNew(seed) { return { a: seed >>> 0 }; }
+function pcRngNext(s) {
+  s.a = (s.a + 0x6D2B79F5) >>> 0;
+  var t = s.a;
+  t = Math.imul(t ^ (t >>> 15), t | 1) >>> 0;
+  var u = Math.imul(t ^ (t >>> 7), t | 61) >>> 0;
+  t = (t ^ ((t + u) >>> 0)) >>> 0;
+  return (t ^ (t >>> 14)) >>> 0;
+}
+function pcRngRandom(s) { return pcRngNext(s) / 4294967296; }
+// The live stream for the order being resolved; null outside a combat phase
+// (setup/treasure placement and the bot's tie-breaking use Math.random and are
+// named in the proof -- none of them can change a combat result).
+var PC_DICE = null;
+// The orders this side has issued this turn, in engine grammar, in order. Only
+// the online side records: the server replays exactly this list (PC-02).
+var TURN_MOVES = [];
+function recordIntent(side, text) {
+  if (typeof ui !== "undefined" && ui && ui.online && side === ui.online.side) TURN_MOVES.push(text);
+}
+function pcDiceBegin(move) { PC_DICE = pcRngNew(pcDiceSeed(move, Math.ceil((S.ply | 0) / 2), S.turn)); }
+function pcDiceEnd() { PC_DICE = null; }
+function d6() { return PC_DICE ? 1 + Math.floor(pcRngRandom(PC_DICE) * 6) : 1 + Math.floor(Math.random() * 6); }
 
 /* ============ Treasures ============ */
 // 3-4 plain tiles carry a treasure (2-3 in a v1.0 6x5 game), at least 2
@@ -3902,6 +3957,24 @@ function defenseOf(t) {
   if (t && t.terrain === "town" && t.militia > 0) return t.militia;
   return t ? t.armies : 0;
 }
+// 0392 PC-02: the defenders of ONE assault, as the ordered list the engine
+// fights (pocket_conquest.py, "the defenders are fought as an ordered list"):
+// a town's militia first, then any occupying barbarians -- and the stack
+// standing on a town is NOT a second defender, because taking the town leaves it
+// with 0 militia. The list is taken once, when the assault begins. Re-reading
+// defenseOf() every round made the page fall back to the town's stack the moment
+// its militia fell, so a militia-1 town "held" at 11 armies on the page while
+// the server's replay of the same order captured it -- the phase-G refusal
+// ("F4: posted ('town','R',11,...) != replayed ('town','S',7,...)").
+function defenseGroups(t) {
+  var groups = [];
+  if (!t) return groups;
+  var barbs = t.barbarians | 0;
+  if (t.terrain === "town" && (t.militia | 0) > 0) groups.push({ kind: "militia", n: t.militia | 0 });
+  else if (!barbs) groups.push({ kind: "armies", n: t.armies | 0 });
+  if (barbs > 0) groups.push({ kind: "barbs", n: barbs });
+  return groups;
+}
 // 0336: Siege. +2 to the attacker's round total when the TARGET is a town or a
 // capital -- fixed places, not armies in the open and not a camp. It stacks with
 // Smithing (+1) and with an attack relic (+2): the arithmetic stays one line.
@@ -3936,12 +4009,25 @@ function applyDefenseLoss(t, n) {
   // turn), so a loss here can take armies below that count.
   return clampStack(t);
 }
-// v1.1 town growth: at the start of every third turn (ply 3, 6, 9 ...), every
-// town on the board adds one militia, capped at TOWN_GROWTH_MAX. A v1.0 6x5
-// game keeps its old rules, so growth applies to 7x7 boards only.
+// v1.1 town growth: at the start of every third TURN (the round counter shown
+// in the header, ceil(ply/2)), every town on the board adds one militia, capped
+// at TOWN_GROWTH_MAX. A v1.0 6x5 game keeps its old rules, so growth applies to
+// 7x7 boards only.
+//
+// 0392 PC-02: a "turn" is a round, not a half-turn. Growth therefore lands on
+// the first (nord) ply of rounds 3, 6, 9 ... -- page ply 5, 11, 17 -- which is
+// exactly where the rules engine's END step grows (turn % 3 == 0). The old
+// `S.ply % 3` test grew twice as often, at plies that are mid-round half the
+// time, so the server's replay of a recorded turn could not reproduce a grown
+// board and refused a legitimate online turn ("militia posted 2 != replayed 1").
+function growthDue(ply) {
+  var p = ply | 0;
+  if (p < 1 || (p % 2) === 0) return false;            // nord's ply = start of a round
+  return (Math.ceil(p / 2) % TOWN_GROWTH_TURNS) === 0;
+}
 function growTownsIfDue() {
   if (!rulesV11(boardShape())) return [];
-  if (S.ply % TOWN_GROWTH_TURNS) return [];
+  if (!growthDue(S.ply)) return [];
   var grown = [];
   for (var id in S.tiles) {
     var t = S.tiles[id];
@@ -4023,6 +4109,7 @@ function doResearch(side, tech) {
   if (tech === "cartography") revealFixedFor(side);
   logLine("tech", SIDE_NAME[side] + " researches " + TECHS[tech].name + " (−" + cost + " gold) — " + TECHS[tech].blurb + ".");
   flavorLine("tech", side);
+  recordIntent(side, "T " + tech);
   return true;
 }
 function canBuildAt(t, side) {
@@ -4051,6 +4138,7 @@ function doBuild(side, id, count) {
   S.gold[side] -= n * ARMY_COST;
   t.armies += n; t.immobile += n; // newly built can't move this turn
   logLine("build", SIDE_NAME[side] + " builds " + n + (n === 1 ? " army" : " armies") + " at " + label(id) + " (−" + (n * ARMY_COST) + " gold).");
+  recordIntent(side, "B " + id + " " + n);
   return n;
 }
 
@@ -4089,7 +4177,8 @@ function makeAssault(side, fromId, toId, count, supportIds) {
       if (c > 0) parts.push({ id: sid, sent: c, left: c });
     }
   });
-  return { side: side, from: fromId, to: toId, parts: parts, round: 0 };
+  return { side: side, from: fromId, to: toId, parts: parts, round: 0,
+           defs: defenseGroups(S.tiles[toId]), defIdx: 0 };
 }
 function assaultAtk(a) {
   var n = 0;
@@ -4099,7 +4188,10 @@ function assaultAtk(a) {
 function assaultRound(a) {
   var to = S.tiles[a.to];
   var atkArmies = assaultAtk(a);
-  var defArmies = defenseOf(to);
+  // PC-02: fight the group this assault began against, not whatever defenseOf()
+  // reads now -- a town's militia is its whole garrison for this fight.
+  var group = a.defs[a.defIdx];
+  var defArmies = group ? group.n : 0;
   var aRoll = d6(), dRoll = d6();
   var hillBonus = to.terrain === "hills" ? 1 : 0;
   // Relic bonuses: +2 to the attacker if any stack in the assault fights
@@ -4129,13 +4221,31 @@ function assaultRound(a) {
   if (atkTotal > defTotal) {
     var margin = atkTotal - defTotal;
     var defLoss = Math.min(defArmies, assaultLoss(margin));
-    applyDefenseLoss(to, defLoss);
-    var defLeft = defenseOf(to);
-    if (defLeft <= 0) {
-      logLine("battle", head + " Won by " + margin + " — " + defName + " loses " + defLoss + " and is wiped out!");
-      return "captured";
+    // PC-02: losses come off the group being fought (militia / barbarians /
+    // stack), exactly as the engine's ordered-list fight does. applyDefenseLoss()
+    // cannot be used here: it tests barbarians first, so a militia group in a
+    // town that also carries barbarians would be charged against the barbs.
+    if (group && group.kind === "militia") {
+      to.militia = Math.max(0, (to.militia | 0) - defLoss);
+      if (to.owner === "neutral") to.armies = to.militia;
+    } else if (group && group.kind === "barbs") {
+      to.barbarians = Math.max(0, (to.barbarians | 0) - defLoss);
+    } else {
+      to.armies = Math.max(0, (to.armies | 0) - defLoss);
     }
-    logLine("battle", head + " Won by " + margin + " — " + defName + " loses " + defLoss + " but holds " + a.to + " with " + defLeft + " left.");
+    clampStack(to);
+    if (group) group.n = Math.max(0, group.n - defLoss);
+    if (!group || group.n <= 0) {
+      a.defIdx += 1;
+      var next = a.defs[a.defIdx];
+      if (!next) {
+        logLine("battle", head + " Won by " + margin + " — " + defName + " loses " + defLoss + " and is wiped out!");
+        return "captured";
+      }
+      logLine("battle", head + " Won by " + margin + " — " + defName + " loses " + defLoss + " and is broken; " + next.n + " still hold " + a.to + ".");
+      return "ongoing";
+    }
+    logLine("battle", head + " Won by " + margin + " — " + defName + " loses " + defLoss + " but holds " + a.to + " with " + group.n + " left.");
     return "ongoing";
   }
   // Defender holds (ties included). Losses come off the main stack
@@ -4223,8 +4333,9 @@ function runFullAssault(side, fromId, toId, count, supportIds) {
   while (true) {
     var res = assaultRound(a);
     if (res !== "ongoing") { finishAssault(a, res === "captured"); return true; }
-    if (assaultAtk(a) <= defenseOf(S.tiles[toId])) {
-      logLine("battle", SIDE_NAME[side] + " breaks off the assault on " + label(toId) + " — " + defenseOf(S.tiles[toId]) + " defenders still hold it.");
+    var holding = a.defs[a.defIdx] ? a.defs[a.defIdx].n : 0;
+    if (assaultAtk(a) <= holding) {
+      logLine("battle", SIDE_NAME[side] + " breaks off the assault on " + label(toId) + " — " + holding + " defenders still hold it.");
       finishAssault(a, false);
       return true;
     }
@@ -4266,6 +4377,7 @@ function doMove(side, fromId, toId, count, supportId) {
     to.immobile = Math.min(to.immobile || 0, to.armies - to.spent);
     if (took) to.acquiredPly = S.ply;
     logLine("move", SIDE_NAME[side] + " moves " + count + " from " + fromId + " to " + label(toId) + (took ? " — claimed!" : "."));
+    recordIntent(side, "M " + fromId + " " + toId + " " + count + (support ? " + " + supportId + " " + supportCount : ""));
     if (took) claimTreasure(side, toId);
     revealFor(side);
     if (to.terrain === "capital" && to.capitalSide !== side) {
@@ -4280,7 +4392,13 @@ function doMove(side, fromId, toId, count, supportId) {
   /* --- Combat: an assault fought in rounds --- */
   // finishAssault() marks every stack that fought as spent (attacker, any
   // support that joined, and on a capture the tile the survivors took).
+  // PC-02: the order is recorded for the server and its dice stream is seeded
+  // from the board BEFORE this order -- the same inputs the engine replays.
+  var order = "M " + fromId + " " + toId + " " + count + (support ? " + " + supportId + " " + supportCount : "");
+  recordIntent(side, order);
+  pcDiceBegin(order);
   var won = runFullAssault(side, fromId, toId, count, support ? [supportId] : []);
+  pcDiceEnd();
   revealFor(side);
   return won;
 }
@@ -4292,7 +4410,11 @@ function endPly() {
   S.gold[side] += inc;
   logLine("income", SIDE_NAME[side] + " collects <span class='gold'>+" + inc + " gold</span> income (now " + S.gold[side] + ").");
   // Barbarians move after the player's turn ends, before the next side acts.
+  // PC-02: their assault dice come from the shared stream seeded on the board
+  // they move across, exactly as the engine's END does.
+  pcDiceBegin("BARBARIANS");
   barbarianPhase();
+  pcDiceEnd();
   S.turn = other(side);
   S.ply += 1;
   growTownsIfDue();
@@ -4307,9 +4429,13 @@ function endPly() {
 }
 
 /* ============ Barbarians (v1.1) ============ */
-// After each player's turn every REVEALED barbarian stack steps one tile
-// toward the nearest player stack or town (ties to the lower tile name) and
-// assaults whatever it lands on. Camps stay put in the fog until revealed.
+// After each player's turn every barbarian stack steps one tile toward the
+// nearest player stack or town (ties to the lower tile name) and assaults
+// whatever it lands on. 0392 iteration 8 (Stephen): the march is no longer
+// limited to revealed stacks -- that rule made the phase depend on which fog
+// each side had drawn, and the page and server refused each other's boards
+// whenever they disagreed. Fog still hides the result: the board only shows a
+// stack on a tile this seat has revealed.
 function barbarianTargets() {
   var out = [];
   Object.keys(S.tiles).forEach(function (id) {
@@ -4355,7 +4481,6 @@ function barbarianPhase() {
   Object.keys(S.tiles).sort().forEach(function (id) {
     var t = S.tiles[id];
     if (!t || t.barbarians <= 0) return;
-    if (!isRevealed("nord", id) && !isRevealed("ember", id)) return; // still hidden
     var targets = barbarianTargets();
     if (!targets.length) return;
     var goal = nearestBarbarianTarget(id, targets);
@@ -5695,7 +5820,10 @@ function undoSnapshot(selRestore) {
     moveCount: ui.moveCount | 0 || 1,
     // 0378: only a MERGE snapshot carries a selection to restore; every other
     // undo keeps the pre-0378 behaviour (nothing selected after taking back).
-    sel: selRestore || null
+    sel: selRestore || null,
+    // PC-02: the recorded order list is rewound with the board, or an undone
+    // order would still be replayed by the server and the turn would look forged.
+    moves: TURN_MOVES.length
   });
   if (ui.undoStack.length > UNDO_MAX) ui.undoStack.shift();
   ui.researchConfirm = null;
@@ -5716,6 +5844,7 @@ function doUndo() {
     if (st.tiles[id]) st.tiles[id].immobile = snap.imm[id];
   }
   if (snap.log && snap.log.length) st.log = snap.log;
+  if (typeof snap.moves === "number") TURN_MOVES.length = snap.moves;
   S = st;
   // 0378: restore the pre-move selection (the source stack of a merge) when it is
   // still a tile this side can hold; otherwise nothing is selected.
@@ -7569,7 +7698,7 @@ function aiAdvancedTurnLegacy(side, foe, forcedArchetype) {
         var pb = advAssaultBonuses(side, helpId ? [id, helpId] : [id], n);
         var od = advAssaultOdds(total, def, pb.atk, pb.def);
         var mr = advFeatNum("minRatio", 1.5);
-        var grows = nt.terrain === "town" && (S.ply % TOWN_GROWTH_TURNS) === TOWN_GROWTH_TURNS - 1;
+        var grows = nt.terrain === "town" && growthDue(S.ply + 1);
         var need = grows ? Math.min(mr, 1.25) : mr;
         wins = total > 0 && od.pw >= advFeatNum("gate", 0.55) &&
                (nt.terrain === "capital" || !need || total >= need * def);
@@ -8207,7 +8336,7 @@ function aiAdvancedTurnHard(side, foe, forcedArchetype) {
         gate = advFeatNum("gate", G.gate) * advFeatNum("gateScale", 1.0);
         // a town that grows at the end of this ply is worth a thinner margin:
         // waiting strictly worsens the position by one militia.
-        if (nt.terrain === "town" && (S.ply % TOWN_GROWTH_TURNS) === TOWN_GROWTH_TURNS - 1) gate -= G.growBonus;
+        if (nt.terrain === "town" && growthDue(S.ply + 1)) gate -= G.growBonus;
       }
       if (odds.pw < gate || score <= 0) return;
       // 0362 (2): never feed a stronghold piecemeal. An assault whose force is
@@ -8215,7 +8344,7 @@ function aiAdvancedTurnHard(side, foe, forcedArchetype) {
       // unless it is a capital kill or the town grows before the next turn.
       var mr = advFeatNum("minRatio", 1.5);
       if (mr && nt.terrain !== "capital") {
-        var grows = nt.terrain === "town" && (S.ply % TOWN_GROWTH_TURNS) === TOWN_GROWTH_TURNS - 1;
+        var grows = nt.terrain === "town" && growthDue(S.ply + 1);
         // a town that grows this ply may be hit thinner -- but never at feeding
         // depth: the growth exception buys one militia, not a wasted stack.
         var need = grows ? Math.min(mr, 1.25) : mr;
@@ -8589,7 +8718,7 @@ function statePayload(side, opts) {
     // that reached a send without one -- the count is only ever reduced here,
     // to what the tile's armies can support, so a valid position is unchanged.
     clampStack(t);
-    tiles[id] = mask ? viewTile(side, id, t) : { terrain: t.terrain, name: t.name, owner: t.owner, armies: t.armies, militia: t.militia || 0, immobile: t.immobile || 0, spent: t.spent || 0, defenders: defenseOf(t), ready: movable(t), treasure: t.treasure ? { kind: t.treasure.kind, bonus: t.treasure.bonus } : null, camp: !!t.camp, barbarians: t.barbarians || 0 };
+    tiles[id] = mask ? viewTile(side, id, t) : { terrain: t.terrain, name: t.name, owner: t.owner, armies: t.armies, militia: t.militia || 0, immobile: t.immobile || 0, spent: t.spent || 0, defenders: defenseOf(t), ready: movable(t), treasure: t.treasure ? { kind: t.treasure.kind, bonus: t.treasure.bonus } : null, camp: !!t.camp, barbarians: t.barbarians || 0, unknown: !!t.unknown };
   });
   return {
     game: "pocket-conquest",
@@ -8607,7 +8736,7 @@ function statePayload(side, opts) {
     fogOn: S.fogOn !== false,
     board: tiles,
     legal: legalSummary(side, mask),
-    rules: "Nordhold moves first; in the 7x7 game Emberhold starts with 4 armies to Nordhold's 3 as the second player's compensation. Army costs 5 gold, built at your capital or a town you own. Stacks move 1 tile orthogonally per turn (2 with the Logistics tech; a stack that moves 2 tiles cannot attack). Combat is an assault fought in rounds: attacker rolls combined armies + 1d6 (+1 Smithing; +2 Siege when the target is a town or a capital) vs defender armies + 1d6 (+1 defender on hills, +1 with the Fortification tech); higher total wins the round, ties to the defender; the loser loses 1 army plus 1 more per 3 points of margin, the winner loses none; rounds repeat until the defenders hit 0 or the attacker breaks off (an assault from a plan presses on while it outnumbers the defenders, then breaks off); a support stack joins the assault and is spent for the turn; a tile falls only at 0 defenders. Tech tree (flat, no prerequisites, at most one research per turn at any point in your turn before you end it — after moving or building is fine — cost paid at once): smithing 10g (+1 your assault rounds), fortification 10g (+1 your defense rounds), logistics 15g (move 2 tiles), banking 15g (each town you own pays 5 instead of 4), siege 10g (+2 attacking a town or capital only), cartography 10g (fog-on games only: reveal the foe capital and all fixed terrain). Tech bonuses add to relic bonuses. Treasures: 3-4 plain tiles carry a treasure (2-3 in the 6x5 game), at least 2 spaces from any capital or town, as a field {kind: gold|armies|relic, bonus: attack|defense|null}; moving onto one claims it — gold pays +10 gold, armies adds 3 armies to the claiming stack, and both then clear the field; a relic keeps its field, its owner is the holder, and it gives +2 — an attack relic to assault rolls launched from that tile, a defense relic to rolls defending that tile. Income at end of your turn: capital 5, town 4, other tile 2; with Banking each town you own pays 5 instead of 4. Fog of war (v1.1): towns, treasures and barbarian camps start face-down and capitals, hills and plains are visible; a tile flips and stays revealed when a stack of yours stands on it or moves adjacent to it, and both capitals' neighbours start revealed. The board you are given shows '?' on tiles you have not revealed, and you must not plan on their contents. If the game was created with the fog switch off, the whole field is face-up for both sides and the fog rules above do not apply. Barbarians (v1.1): three hidden camps hold 2 barbarian armies each; after each player's turn every revealed barbarian stack steps 1 tile toward the nearest player stack or town (ties to the lower tile name) and attacks it as the attacker under the assault rules if it lands there; barbarians never enter a capital; a camp whose stack is destroyed becomes an ordinary plain; barbarians that beat a town's militia occupy it and it pays no income until a stack destroys them. An occupied town has 0 militia and does not regrow until the barbarians are destroyed; if militia and barbarians are ever both present, an attacker must clear both groups to take the town. Win by occupying the enemy capital (" + capitalOf(other(side)) + "). Reply with JSON: {research:[tech], builds:[{tile,count}], moves:[{from,to,count,support?}]}."  };
+    rules: "Nordhold moves first; in the 7x7 game Emberhold starts with 4 armies to Nordhold's 3 as the second player's compensation. Army costs 5 gold, built at your capital or a town you own. Stacks move 1 tile orthogonally per turn (2 with the Logistics tech; a stack that moves 2 tiles cannot attack). Combat is an assault fought in rounds: attacker rolls combined armies + 1d6 (+1 Smithing; +2 Siege when the target is a town or a capital) vs defender armies + 1d6 (+1 defender on hills, +1 with the Fortification tech); higher total wins the round, ties to the defender; the loser loses 1 army plus 1 more per 3 points of margin, the winner loses none; rounds repeat until the defenders hit 0 or the attacker breaks off (an assault from a plan presses on while it outnumbers the defenders, then breaks off); a support stack joins the assault and is spent for the turn; a tile falls only at 0 defenders. Tech tree (flat, no prerequisites, at most one research per turn at any point in your turn before you end it — after moving or building is fine — cost paid at once): smithing 10g (+1 your assault rounds), fortification 10g (+1 your defense rounds), logistics 15g (move 2 tiles), banking 15g (each town you own pays 5 instead of 4), siege 10g (+2 attacking a town or capital only), cartography 10g (fog-on games only: reveal the foe capital and all fixed terrain). Tech bonuses add to relic bonuses. Treasures: 3-4 plain tiles carry a treasure (2-3 in the 6x5 game), at least 2 spaces from any capital or town, as a field {kind: gold|armies|relic, bonus: attack|defense|null}; moving onto one claims it — gold pays +10 gold, armies adds 3 armies to the claiming stack, and both then clear the field; a relic keeps its field, its owner is the holder, and it gives +2 — an attack relic to assault rolls launched from that tile, a defense relic to rolls defending that tile. Income at end of your turn: capital 5, town 4, other tile 2; with Banking each town you own pays 5 instead of 4. Fog of war (v1.1): towns, treasures and barbarian camps start face-down and capitals, hills and plains are visible; a tile flips and stays revealed when a stack of yours stands on it or moves adjacent to it, and both capitals' neighbours start revealed. The board you are given shows '?' on tiles you have not revealed, and you must not plan on their contents. If the game was created with the fog switch off, the whole field is face-up for both sides and the fog rules above do not apply. Barbarians (v1.1): three hidden camps hold 2 barbarian armies each; after each player's turn every barbarian stack steps 1 tile toward the nearest player stack or town (ties to the lower tile name) and attacks it as the attacker under the assault rules if it lands there; barbarians never enter a capital; a camp whose stack is destroyed becomes an ordinary plain; barbarians that beat a town's militia occupy it and it pays no income until a stack destroys them. An occupied town has 0 militia and does not regrow until the barbarians are destroyed; if militia and barbarians are ever both present, an attacker must clear both groups to take the town. Win by occupying the enemy capital (" + capitalOf(other(side)) + "). Reply with JSON: {research:[tech], builds:[{tile,count}], moves:[{from,to,count,support?}]}."  };
 }
 function applyPlan(side, plan) {
   var applied = 0;
@@ -8825,9 +8954,22 @@ function adoptState(remote) {
         // 0392: an online reply is that seat's fogged view. A hidden tile
         // carries no contents, so keep the local copy rather than overwrite
         // it with zeros (the bridge keeps the stored value for unseen tiles).
-        if (rt.hidden === true) return;
+        if (rt.hidden === true) {
+          // PC-02: the reply carries no contents for this tile, so whatever
+          // this page holds for it came from its own layout and is not a claim
+          // about the game. Mark it so statePayload tells the bridge to keep
+          // its stored value instead of accepting the invention.
+          S.tiles[id].unknown = true;
+          return;
+        }
         S.tiles[id].owner = rt.owner;
         S.tiles[id].armies = rt.armies | 0;
+        // PC-02: the garrison is board state, not presentation. A page that
+        // keeps its own layout's militia posts a board the server's replay
+        // cannot reproduce, and the turn is refused.
+        if (typeof rt.militia !== "undefined") S.tiles[id].militia = rt.militia | 0;
+        if (typeof rt.name === "string" && rt.name) S.tiles[id].name = rt.name;
+        S.tiles[id].unknown = false;   // PC-02: the bridge's copy is now known
         S.tiles[id].immobile = rt.immobile | 0;
         S.tiles[id].acquiredPly = rt.acquiredPly | 0;
         // Treasure claims by Juno are resolved by the bridge; the page
@@ -8969,6 +9111,25 @@ function applyOnlineState(remote) {
   var layout = onlineLayout(remote);
   if (!layout) return false;
   S = newState(layout);
+  // PC-02: newState() invents v1.1 content (town militia, barbarian camps,
+  // treasures) from the page's own layout. On an online board that content is
+  // not the game's -- a tile this seat has not revealed carries nothing, and the
+  // bridge's stored board fills it in (merge_unseen_tiles). Inventing it made the
+  // page post a barbarian camp on a tile the server had empty, which the replay
+  // refused. adoptState() below then writes back every revealed tile.
+  Object.keys(S.tiles).forEach(function (id) {
+    var t = S.tiles[id];
+    t.militia = 0; t.barbarians = 0; t.camp = false; t.treasure = null;
+    t.armies = 0; t.spent = 0; t.immobile = 0;
+    // A capital's side is public board identity (the wire validation rejects an
+    // ownerless capital), so only its garrison is hidden, never its owner.
+    if (t.terrain !== "capital") t.owner = null;
+    // Mark it: this page does not know what is on the tile. statePayload sends
+    // `unknown` so the bridge keeps its stored value instead of accepting a
+    // blank it never read -- the page reveals a tile locally (move adjacent)
+    // before the next poll can hand it the contents.
+    t.unknown = true;
+  });
   Object.keys(remote.tiles).forEach(function (id) {
     var t = S.tiles[id], rt = remote.tiles[id];
     if (!t || !rt) return;
@@ -9097,7 +9258,7 @@ async function onlinePollOnce() {
     render();
   } catch (e) { /* transient poll errors are ignored; the next tick retries */ }
 }
-async function onlineSendTurn() {
+async function onlineSendTurn(preEndState) {
   var s = ui.online;
   if (!s) {
     aiTakeTurn();
@@ -9110,12 +9271,34 @@ async function onlineSendTurn() {
   try {
     var res = await fetchWithTimeout(s.base + "/friends/" + encodeURIComponent(s.id) + "/move", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ game: "pocket-conquest", token: s.token, ply: next, state: statePayload(s.side) })
+      body: JSON.stringify({ game: "pocket-conquest", token: s.token, ply: next, state: preEndState || statePayload(s.side), moves: (ui.turnMoves || []).slice() })
     }, 30000);
     var data = null;
     try { data = await res.json(); } catch (parseErr) { data = null; }
     if (!res.ok) throw new Error((data && data.error) || ("HTTP " + res.status));
-    s.ply = (data && data.ply) || next;
+    // 0392 iteration 8 (Stephen): the reply carries the bridge's own post-END
+    // board (income, militia regrowth, town growth, the barbarian march, all on
+    // the full board and fog-filtered for this seat). Adopt it -- this page no
+    // longer runs its own end-of-turn phase in a online game, so the two can
+    // never disagree about a stack the fog hides.
+    var adopted = false;
+    try { adopted = !!(data && data.state && adoptOnline(data.state)); } catch (e) { adopted = false; }
+    if (!adopted) {
+      // No usable board in the reply. Do NOT let the next turn be planned from
+      // this page's stale board: s.ply is still the pre-send value here, so the
+      // poll below is allowed to fetch the stored state and adopt it.
+      ui.online.lastAdopt = "failed";
+      try { await onlinePollOnce(); } catch (e) { /* the next tick retries */ }
+    } else {
+      ui.online.lastAdopt = "ok";
+    }
+    s.ply = (data && data.ply) || s.ply || next;
+    if (adopted) {
+      ui.sel = null; ui.pendingAttack = null; ui.assault = null; ui.supportPicked = [];
+      ui.locked = S.turn !== s.side;
+      TURN_MOVES = []; ui.turnMoves = [];
+      saveGame();
+    }
     saveOnlineSession();
     onlineStatus("Turn sent. Waiting for " + SIDE_NAME[s.side === "nord" ? "ember" : "nord"] + "…", "ok");
     startOnlinePolling();
@@ -9670,6 +9853,21 @@ async function onEndTurn() {
   ui.pendingAttack = null;
   undoReset(); // 0354: the stack never crosses a turn boundary
   var mode = ui.mode;
+  if (mode === "friend" && ui.online) {
+    // 0392 iteration 8 (Stephen): the bridge computes the END phase — income,
+    // militia regrowth, town growth and the barbarian march — on the full board
+    // with the shared dice stream. This page posts the board as it stands BEFORE
+    // any of that and adopts the reply, so a fogged client never has to guess a
+    // hidden stack's move (that guess is what refused legitimate turns).
+    // TURN_MOVES is left intact until the bridge accepts the turn, so a failed
+    // send can be retried with the same orders (one END each time, never two).
+    ui.turnMoves = TURN_MOVES.slice().concat(["END"]);
+    await onlineSendTurn(statePayload(ui.online.side));
+    return;
+  }
+  recordIntent(S.turn, "END");
+  if (ui.online) ui.turnMoves = TURN_MOVES.slice();
+  TURN_MOVES = [];
   endPly(); // income for the side that just played; turn flips
   if (S.winner) { render(); return; }
   if (mode === "friend") {

@@ -30,6 +30,7 @@ tiles are rejected, and the whole board must be present. A rejected state is a
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import hmac
 import json
@@ -289,6 +290,12 @@ def engine_position_from_page(raw, side, capitals=None):
                 militia = armies
                 armies = 0
                 owner = None
+            else:
+                # PC-02: a player-held town keeps a militia garrison too, and the
+                # engine grows it every third turn (rules.md). The page tracks it
+                # in `militia`; dropping the field left the posted board at 0
+                # against the replay's grown value and refused a legitimate turn.
+                militia = _int(cell.get("militia", 0), "tile %s militia" % name, 0, MAX_ARMIES)
             town = {"name": town_name, "militia": militia}
         elif terrain == "capital":
             capital = capital_sides.get(name)
@@ -371,7 +378,7 @@ def engine_position_from_page(raw, side, capitals=None):
         raise GameStateError(str(exc))
 
 
-def merge_unseen_tiles(posting_seat, stored, posted):
+def merge_unseen_tiles(posting_seat, stored, posted, unknown=()):
     """Restore the contents of tiles `posting_seat` cannot see from `stored`.
 
     0392 review fix (PC-04 follow-on). The friend protocol is still
@@ -396,7 +403,13 @@ def merge_unseen_tiles(posting_seat, stored, posted):
     revealed = set(fog.get(engine_side, []))
     stored_grid = stored.get("grid") or {}
     for name, tile in (posted.get("grid") or {}).items():
-        if name in revealed or not isinstance(tile, dict):
+        if not isinstance(tile, dict):
+            continue
+        # PC-02: a tile the page marks `unknown` was blanked when the online
+        # board was built and never adopted (the page reveals a tile locally a
+        # poll before it holds its contents). It is not a claim about the board,
+        # so the stored value stands even if the fog says the tile is revealed.
+        if name in revealed and name not in unknown:
             continue
         keep = stored_grid.get(name)
         if not isinstance(keep, dict):
@@ -405,6 +418,82 @@ def merge_unseen_tiles(posting_seat, stored, posted):
             if key in keep:
                 tile[key] = keep[key]
     return posted
+
+
+def tile_signature(tile):
+    """The board-relevant contents of one tile, for the PC-02 replay check.
+
+    Deliberately excludes fog bookkeeping, `moved`/`spent`/`built` flags and
+    `acquiredPly`: those are per-turn markers that the posted page board does
+    not round-trip, and none of them can change a combat result.
+    """
+    town = tile.get("town")
+    return (
+        tile.get("terrain"),
+        tile.get("owner"),
+        int(tile.get("armies") or 0),
+        int(tile.get("barbarians") or 0),
+        int(tile.get("militia") or 0) if not isinstance(town, dict) else int(town.get("militia") or 0),
+        bool(tile.get("camp")),
+    )
+
+
+def unknown_tiles(raw_state):
+    """Names of page-board tiles the posting page marks `unknown`.
+
+    Such a tile was blanked when the page built its online board and never
+    adopted (the page reveals a tile locally a poll before it holds the
+    contents). It carries no claim, so the replay's value stands and it is
+    excluded from the comparison.
+
+    Read from the *page* payload, not the converted position: the engine's
+    shape has no `unknown` field, and `pc.normalise_position` rebuilds every
+    tile from its own key list, so the marker cannot survive conversion.
+    """
+    board = (raw_state or {}).get("board") if isinstance(raw_state, dict) else None
+    if not isinstance(board, dict):
+        return set()
+    return {
+        str(name).upper()
+        for name, tile in board.items()
+        if isinstance(tile, dict) and tile.get("unknown")
+    }
+
+
+def settle_unknown_tiles(merged, replay, names):
+    """Give every `unknown` tile the replay's contents instead of the blank.
+
+    `merged` is mutated. A page cannot widen what it may write by blanking a
+    tile: the blank is discarded, not accepted, and the engine's value is kept.
+    """
+    grid = merged.setdefault("grid", {})
+    replay_grid = replay.get("grid") or {}
+    for name in names:
+        truth = replay_grid.get(name)
+        if isinstance(truth, dict):
+            grid[name] = copy.deepcopy(truth)
+    return merged
+
+
+def board_diff(posted, replayed, limit=6, ignore=None):
+    """Return a short list of "tile: posted != replayed" strings, empty if equal.
+
+    `ignore` names tiles that carry no claim (see ``unknown_tiles``).
+    """
+    posted_grid = posted.get("grid") or {}
+    ignore = set(ignore or ())
+    replay_grid = replayed.get("grid") or {}
+    out = []
+    for name in sorted(set(posted_grid) | set(replay_grid)):
+        if name in ignore:
+            continue
+        a = tile_signature(posted_grid.get(name) or {})
+        b = tile_signature(replay_grid.get(name) or {})
+        if a != b:
+            out.append("%s: posted %r != replayed %r" % (name, a, b))
+            if len(out) >= limit:
+                break
+    return out
 
 
 def page_state_from_engine(position, seat=None):
@@ -448,6 +537,11 @@ def page_state_from_engine(position, seat=None):
             "name": (tile["town"]["name"] if tile["town"] else "") or "",
             "owner": owner_page,
             "armies": armies,
+            # PC-02: a town's militia is board state the replay compares, so the
+            # seat's view must carry it. Without it the page kept the militia of
+            # its own local layout for that tile name, and a board built on a
+            # different (randomised) layout posted the wrong garrison.
+            "militia": int(tile["town"]["militia"]) if tile["town"] else 0,
             "immobile": immobile,
             "spent": spent,
             "acquiredPly": ply if name in position.get("captured_this_turn", []) else 0,
@@ -464,6 +558,7 @@ def page_state_from_engine(position, seat=None):
                 "name": "",
                 "owner": None,
                 "armies": 0,
+                "militia": 0,
                 "immobile": 0,
                 "spent": 0,
                 "acquiredPly": 0,

@@ -1045,6 +1045,74 @@ class Handler(BaseHTTPRequestHandler):
                 # 0392 review fix: the seat echoes the fogged board it was sent,
                 # so only tiles it has revealed may change the stored game.
                 position_new = gs.merge_unseen_tiles(side, position, position_new)
+                # PC-02: the turn's own orders, replayed on the server with the
+                # shared dice stream. A board the dice cannot produce (a forged
+                # tile, a lucky-dice edit, a board from another game) is refused
+                # and the stored game is left exactly as it was.
+                orders = body.get("moves")
+                end_requested = False
+                if orders is not None:
+                    if not isinstance(orders, list) or not all(isinstance(m, str) for m in orders):
+                        raise BadRequest("moves must be a list of move strings")
+                    # 0392 iteration 8 (Stephen): the END phase is the server's.
+                    # The page posts the board as it stood BEFORE end-of-turn and
+                    # still lists END as the last order; reading it means "end my
+                    # turn", not a claim about the phase's outcome. Reproduced
+                    # here from the engine + shared dice, then applied below.
+                    player_orders = list(orders)
+                    if player_orders and player_orders[-1].strip().upper() == "END":
+                        player_orders.pop()
+                        end_requested = True
+                    replay = position
+                    try:
+                        for order in player_orders:
+                            replay = pc.apply_move(replay, order)
+                    except ValueError as err:
+                        raise gs.FriendError(422, "illegal order in submitted turn: %s" % err)
+                    # PC-02: a tile the page marks `unknown` carries no claim --
+                    # it was blanked when the online board was built and never
+                    # adopted. The replay's value stands for it, and it is
+                    # excluded from the comparison; treating the blank as a
+                    # posted value refused legitimate turns (a hidden town's
+                    # militia came back 0 against the replay's grown value).
+                    unknown = gs.unknown_tiles(body.get("state"))
+                    # The posted board is a seat's fogged view, so the tiles it
+                    # has not revealed are not claims either: restore the stored
+                    # contents before comparing, or a tile the page still holds
+                    # from its own layout fails against the real board (seen as
+                    # an invented neutral town against the opponent's garrison).
+                    position_new = gs.merge_unseen_tiles(side, position, position_new, unknown)
+                    replay_merged = gs.merge_unseen_tiles(side, position, replay, unknown)
+                    gs.settle_unknown_tiles(replay_merged, replay, unknown)
+                    diff = gs.board_diff(position_new, replay_merged, ignore=unknown)
+                    accepted = not diff
+                    if diff and end_requested and pc.winner(replay) is None:
+                        # Transitional: a page older than this revision applied the
+                        # END phase itself and posted the post-END board. Accept it
+                        # only when the server's own END replay reproduces it
+                        # exactly -- the result is still the engine's, never the
+                        # caller's claim, so the legacy path cannot launder a
+                        # tampered phase. Anything else is refused below.
+                        legacy = pc.apply_move(replay, "END")
+                        legacy_merged = gs.merge_unseen_tiles(side, position, legacy, unknown)
+                        gs.settle_unknown_tiles(legacy_merged, legacy, unknown)
+                        if not gs.board_diff(position_new, legacy_merged, ignore=unknown):
+                            accepted = True
+                            end_requested = False
+                            position_new = legacy_merged
+                    if not accepted:
+                        raise gs.FriendError(
+                            422,
+                            "submitted board does not match the server replay: " + "; ".join(diff),
+                        )
+                    if end_requested:
+                        # The posted board is the pre-END one: the engine's replay
+                        # of the turn's orders stands, and the END phase is
+                        # computed here (income, militia regrowth, town growth,
+                        # barbarians) -- no part of it is the caller's claim.
+                        position_new = replay_merged
+                        if pc.winner(position_new) is None:
+                            position_new = pc.apply_move(position_new, "END")
                 next_side = GAMES.friend_move(gid, body.get("token"), ply, position_new)
                 self._send(200, {"id": gid, "game": "pocket-conquest", "kind": "friend",
                                  "ply": ply, "side_to_move": next_side,

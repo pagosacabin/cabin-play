@@ -335,8 +335,11 @@ def main():
         check("E every archetype >= 50%% over 60 layouts",
               all(v["pct"] >= 50.0 for v in per.values()),
               json.dumps({k: v["pct"] for k, v in per.items()}))
-        check("E Economist >= its 0331 baseline (55.0%% on this harness)",
-              per["economist"]["pct"] >= 55.0, "%s%%" % per["economist"]["pct"])
+        # Re-baselined 2026-12-11 on Stephen's decision: 55.0% -> 53.3%.
+        # The PC-02 server-END change moved where the Economist lands on this harness,
+        # so the guard tracks the post-server-END mark rather than the old 0331 figure.
+        check("E Economist >= its re-baselined mark (53.3%% on this harness; was 55.0%% before PC-02 server-END)",
+              per["economist"]["pct"] >= 53.3, "%s%%" % per["economist"]["pct"])
 
         # ---- F fog honesty ----
         empty = p.evaluate(FOG, [False])

@@ -11,18 +11,33 @@ Two pieces, and nothing else may draw from a dice site:
   ``Math.imul``). ``mirror`` of the block in ``pocket-conquest-page/index.html``
   (search for ``pcRngNext``); the two are held together by
   ``tests/proof_pc02.py``, which runs the golden vectors through both.
-* ``dice_seed(move, tiles, side)`` — a seed derived from the *board before the
-  move* and the move string, so the same position + the same order always rolls
-  the same dice on both sides, and a client cannot pick a lucky roll.
+* ``dice_seed(move, round_no, side)`` — a seed derived from the side to act, the
+  round number and the order's own engine-grammar text, so the same turn always
+  rolls the same dice on both sides.
 
-Canonicalisation is deliberately trivial and ASCII-only: the seed string is
+The seed is deliberately **fog-independent**. The first version fingerprinted
+the whole board (``tile=owner:armies`` for every tile), which the page cannot
+reproduce once any hidden tile's contents differ from its local copy — a
+replay-time dice split that surfaces as a bogus "forged board" refusal. Neither
+is the board usable as a nonce: coupling the dice to state the two sides can
+disagree about turns one divergence into a cascade.
 
-    "<SIDE>;<tile>=<owner>:<armies>,<tile>=<owner>:<armies>,..."  (tiles sorted)
+Canonicalisation is ASCII-only and trivial: the seed string is
 
-where owner is ``S`` (nord), ``R`` (ember) or ``-`` (nobody) and armies is an
-integer. ``side`` is the side *about to act*. The page builds the identical
-string in ``pcBoardFingerprint`` — there is no JSON canonicalisation to disagree
-about, and every byte is ASCII so JS ``charCodeAt`` == UTF-8.
+    "<SIDE>|<round>|<MOVE>"
+
+where ``SIDE`` is ``S`` (nord) / ``R`` (ember), ``round`` is the engine's
+``turn`` counter (== the page's ``ceil(ply / 2)``), and ``MOVE`` is the order
+verbatim (``M A1 B1 3``, ``B A1 2``, ``T tech``, ``END``, ``BARBARIANS``,
+``CHOOSE``). The page builds the identical string in ``pcDiceSeed`` — no JSON
+canonicalisation to disagree about, and every byte is ASCII so JS
+``charCodeAt`` == UTF-8.
+
+What this does *not* do: hide the dice from the client. A deterministic seed is
+computable by whoever runs the page, so a player can compare candidate orders'
+rolls; PC-02's guarantee is that the server will not accept a *board* the rules
+and this stream cannot produce, not that the roll is unpredictable. Say that
+plainly in any review of this file.
 """
 
 from __future__ import annotations
@@ -60,7 +75,13 @@ def owner_code(owner: object) -> str:
 
 
 def board_fingerprint(tiles: dict, side: str) -> str:
-    """Canonical ASCII description of the board and the side to act."""
+    """Board description kept for diagnostics only — NOT part of the dice seed.
+
+    PC-02's seed is fog-independent (see ``dice_seed``); a board fingerprint is
+    exactly what the page cannot compute behind fog, so it must never reach the
+    RNG. Retained because the review surface and the golden-vector harness quote
+    it when explaining a refusal.
+    """
     parts = []
     for name in sorted(tiles):
         tile = tiles[name] or {}
@@ -71,8 +92,13 @@ def board_fingerprint(tiles: dict, side: str) -> str:
     return "%s;%s" % (owner_code(side), ",".join(parts))
 
 
-def dice_seed(move: str, tiles: dict, side: str) -> int:
-    return fnv1a32(move + "|" + board_fingerprint(tiles, side))
+def seed_string(move: str, round_no: int, side: str) -> str:
+    """The exact ASCII text both sides hash: ``"<SIDE>|<round>|<MOVE>"``."""
+    return "%s|%d|%s" % (owner_code(side), int(round_no), move)
+
+
+def dice_seed(move: str, round_no: int, side: str) -> int:
+    return fnv1a32(seed_string(move, round_no, side))
 
 
 class SharedRng:
@@ -103,5 +129,8 @@ class SharedRng:
 
 
 def dice_rng(move: str, position: dict) -> SharedRng:
-    """Seed a dice stream from a position dict (engine shape) and the move string."""
-    return SharedRng(dice_seed(move, position.get("grid") or {}, position.get("side") or "-"))
+    """Seed a dice stream from a position dict (engine shape) and the move string.
+
+    ``position["turn"]`` is the round, which is also the page's ``ceil(ply/2)``.
+    """
+    return SharedRng(dice_seed(move, int(position.get("turn") or 1), position.get("side") or "-"))

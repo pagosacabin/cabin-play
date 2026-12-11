@@ -3556,11 +3556,14 @@ function moveDestinationsView(id, side) {
 /* ---- PC-02 shared dice stream ------------------------------------------
    Mirror of pocket-conquest-bridge/shared_rng.py, held together by
    tests/proof_pc02.py (golden vectors run through both). Every combat roll on
-   this page comes from here, seeded from the board *before* the order and the
-   order's own engine-grammar text -- so the server, replaying the same order
-   against the same board, rolls the same dice and can reject a board that the
-   dice do not produce. The seed string is ASCII-only (tile names, owner codes,
-   integers) so charCodeAt == UTF-8 and FNV-1a agrees byte for byte. */
+   this page comes from here, seeded from the side to act, the round (ceil(ply/2),
+   the engine's `turn`) and the order's own engine-grammar text -- so the server,
+   replaying the same order on the same round, rolls the same dice and can reject
+   a board that the dice do not produce. The seed is deliberately fog-independent:
+   a board fingerprint cannot be computed behind fog, and coupling dice to state
+   the two sides can disagree about turns one divergence into a cascade. The seed
+   string is ASCII-only (side code, integer, tile/order text) so charCodeAt ==
+   UTF-8 and FNV-1a agrees byte for byte. */
 function pcImul(a, b) { return Math.imul(a, b) >>> 0; }
 function pcFnv1a32(str) {
   var h = 0x811c9dc5;
@@ -3578,16 +3581,10 @@ function pcOwnerCode(owner) {
   if (owner === "ember" || owner === "R") return "R";
   return "-";
 }
-function pcBoardFingerprint(tiles, side) {
-  var names = Object.keys(tiles).sort(), parts = [];
-  for (var i = 0; i < names.length; i++) {
-    var t = tiles[names[i]] || {};
-    parts.push(names[i] + "=" + pcOwnerCode(t.owner) + ":" + ((t.armies | 0) || 0));
-  }
-  return pcOwnerCode(side) + ";" + parts.join(",");
-}
-function pcDiceSeed(move, tiles, side) {
-  return pcFnv1a32(move + "|" + pcBoardFingerprint(tiles, side));
+function pcDiceSeed(move, roundNo, side) {
+  // Fog-independent: "<SIDE>|<round>|<MOVE>". A board fingerprint cannot be
+  // computed by this page behind fog, so it must never reach the dice stream.
+  return pcFnv1a32(pcOwnerCode(side) + "|" + (roundNo | 0) + "|" + move);
 }
 function pcRngNew(seed) { return { a: seed >>> 0 }; }
 function pcRngNext(s) {
@@ -3609,7 +3606,7 @@ var TURN_MOVES = [];
 function recordIntent(side, text) {
   if (typeof ui !== "undefined" && ui && ui.online && side === ui.online.side) TURN_MOVES.push(text);
 }
-function pcDiceBegin(move) { PC_DICE = pcRngNew(pcDiceSeed(move, S.tiles, S.turn)); }
+function pcDiceBegin(move) { PC_DICE = pcRngNew(pcDiceSeed(move, Math.ceil((S.ply | 0) / 2), S.turn)); }
 function pcDiceEnd() { PC_DICE = null; }
 function d6() { return PC_DICE ? 1 + Math.floor(pcRngRandom(PC_DICE) * 6) : 1 + Math.floor(Math.random() * 6); }
 
@@ -8913,7 +8910,14 @@ function adoptState(remote) {
         // 0392: an online reply is that seat's fogged view. A hidden tile
         // carries no contents, so keep the local copy rather than overwrite
         // it with zeros (the bridge keeps the stored value for unseen tiles).
-        if (rt.hidden === true) return;
+        if (rt.hidden === true) {
+          // PC-02: the reply carries no contents for this tile, so whatever
+          // this page holds for it came from its own layout and is not a claim
+          // about the game. Mark it so statePayload tells the bridge to keep
+          // its stored value instead of accepting the invention.
+          S.tiles[id].unknown = true;
+          return;
+        }
         S.tiles[id].owner = rt.owner;
         S.tiles[id].armies = rt.armies | 0;
         // PC-02: the garrison is board state, not presentation. A page that

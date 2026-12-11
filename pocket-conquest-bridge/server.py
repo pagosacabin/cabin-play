@@ -1059,8 +1059,22 @@ class Handler(BaseHTTPRequestHandler):
                             replay = pc.apply_move(replay, order)
                     except ValueError as err:
                         raise gs.FriendError(422, "illegal order in submitted turn: %s" % err)
-                    replay_merged = gs.merge_unseen_tiles(side, position, replay)
-                    diff = gs.board_diff(position_new, replay_merged)
+                    # PC-02: a tile the page marks `unknown` carries no claim --
+                    # it was blanked when the online board was built and never
+                    # adopted. The replay's value stands for it, and it is
+                    # excluded from the comparison; treating the blank as a
+                    # posted value refused legitimate turns (a hidden town's
+                    # militia came back 0 against the replay's grown value).
+                    unknown = gs.unknown_tiles(body.get("state"))
+                    # The posted board is a seat's fogged view, so the tiles it
+                    # has not revealed are not claims either: restore the stored
+                    # contents before comparing, or a tile the page still holds
+                    # from its own layout fails against the real board (seen as
+                    # an invented neutral town against the opponent's garrison).
+                    position_new = gs.merge_unseen_tiles(side, position, position_new, unknown)
+                    replay_merged = gs.merge_unseen_tiles(side, position, replay, unknown)
+                    gs.settle_unknown_tiles(replay_merged, replay, unknown)
+                    diff = gs.board_diff(position_new, replay_merged, ignore=unknown)
                     if diff:
                         raise gs.FriendError(
                             422,

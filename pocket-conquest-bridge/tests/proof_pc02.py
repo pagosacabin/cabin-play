@@ -124,15 +124,14 @@ def main():
     vectors = json.load(open(os.path.join(HERE, "pc02_vectors.json")))["cases"]
     bad = []
     for case in vectors:
-        tiles = case["tiles"]
-        fp = sr.board_fingerprint(tiles, case["side"])
-        seed = sr.dice_seed(case["move"], tiles, case["side"])
+        s = sr.seed_string(case["move"], case["round"], case["side"])
+        seed = sr.dice_seed(case["move"], case["round"], case["side"])
         rng = sr.SharedRng(seed)
         draws = [rng.next_u32() for _ in range(12)]
         rng2 = sr.SharedRng(seed)
         d6 = [rng2.randint(1, 6) for _ in range(12)]
-        if (fp, seed, draws, d6) != (case["fingerprint"], case["seed"], case["draws_u32"], case["d6"]):
-            bad.append(case["move"] + "/" + case["side"])
+        if (s, seed, draws, d6) != (case["seed_string"], case["seed"], case["draws_u32"], case["d6"]):
+            bad.append(case["move"] + "/" + case["side"] + "/" + str(case["round"]))
     check("python reproduces every golden vector", not bad, ",".join(bad))
 
     node = subprocess.run([os.environ.get("NODE_BIN", "node"), os.path.join(HERE, "pc02_rng_check.mjs")],
@@ -215,6 +214,58 @@ def main():
                           "state": page_shape(replay2, "ember")})
         check("a turn with no moves list keeps the pre-PC-02 behaviour", code == 200,
               "status %s" % code)
+
+        # ---- 4. an `unknown` tile is a blank, not a claim -------------------
+        # The page blanks every tile it has no contents for when it builds the
+        # online board, and marks them `unknown`. A blank must not be compared
+        # as if the poster had asserted it (a hidden town's militia came back 0
+        # against the replay's grown value and refused a legitimate turn), and
+        # it must not widen what the poster may write: the replay's value stands.
+        # Both halves are checked, with the tamper as the negative control.
+        code, created2 = req("POST", "/friends", {"game": "pocket-conquest", "state": blank_state()})
+        gid2, nord2, invite2 = created2["id"], created2["tokens"]["nord"], created2["invite"]
+        code, joined2 = req("POST", "/friends/%s/join" % gid2, {"invite": invite2})
+        ember2 = joined2["token"]
+        engine2 = gs.engine_position_from_page(blank_state(), "S")
+        orders2 = turn_orders(engine2)
+        replay2nd = engine2
+        for order in orders2:
+            replay2nd = pc.apply_move(replay2nd, order)
+        # A tile with contents the poster can blank: the opponent's capital, which
+        # the east seat always holds armies on (a blank plains tile would make
+        # the control vacuous -- 0 == 0 is not a tamper).
+        hidden_name = sorted(n for n, t in page_shape(engine2, "nord")["board"].items()
+                             if t.get("owner") == "ember")[0]
+
+        def play(board, moves, ply=2):
+            return req("POST", "/friends/%s/move" % gid2,
+                       {"game": "pocket-conquest", "token": nord2, "ply": ply,
+                        "state": {"board": board, "gold": page_shape(engine2, "nord")["gold"],
+                                  "techs": page_shape(engine2, "nord")["techs"], "turn": 1},
+                        "moves": moves})
+
+        tampered = {k: dict(v) for k, v in page_shape(replay2nd, "nord")["board"].items()}
+        tampered[hidden_name]["armies"] = 0
+        tampered[hidden_name]["militia"] = 0
+        code, body = play(tampered, orders2)
+        check("a blank tile posted as a claim is refused (control)", code == 422,
+              "status %s %s" % (code, body))
+        tampered[hidden_name]["unknown"] = True
+        code, body = play(tampered, orders2)
+        check("the same tile marked `unknown` is accepted (a blank is not a claim)",
+              code == 200, "status %s %s" % (code, body))
+        # Read the bridge's stored position from its state file: a GET reply is
+        # a fogged seat view, so it cannot evidence what the server kept.
+        stored_tile = json.load(open(STATE))["games"][gid2]["position"]["grid"].get(hidden_name) or {}
+        truth = replay2nd["grid"].get(hidden_name) or {}
+        truth_militia = int((truth.get("town") or {}).get("militia") or 0)
+        truth_armies = int(truth.get("armies") or 0)
+        stored_militia = int((stored_tile.get("town") or {}).get("militia") or 0)
+        check("an unknown tile keeps the replay's value, not the blank",
+              stored_militia == truth_militia and int(stored_tile.get("armies") or 0) == truth_armies,
+              "stored owner=%r armies=%r militia=%r vs replay armies=%d militia=%d"
+              % (stored_tile.get("owner"), stored_tile.get("armies"), stored_militia,
+                 truth_armies, truth_militia))
     finally:
         proc.terminate()
         try:

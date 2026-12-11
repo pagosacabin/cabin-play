@@ -24,7 +24,7 @@ const block = page.slice(start, end);
 
 const factory = new Function(
   block +
-    "\nreturn { pcBoardFingerprint: pcBoardFingerprint, pcDiceSeed: pcDiceSeed," +
+    "\nreturn { pcOwnerCode: pcOwnerCode, pcDiceSeed: pcDiceSeed," +
     " pcRngNew: pcRngNew, pcRngNext: pcRngNext, pcRngRandom: pcRngRandom };\n"
 );
 const pc = factory();
@@ -33,10 +33,8 @@ const { cases } = JSON.parse(readFileSync(vectorsPath, "utf8"));
 let failed = 0;
 
 for (const c of cases) {
-  const tiles = {};
-  for (const [name, t] of Object.entries(c.tiles)) tiles[name] = { owner: t.owner, armies: t.armies };
-  const fingerprint = pc.pcBoardFingerprint(tiles, c.side);
-  const seed = pc.pcDiceSeed(c.move, tiles, c.side);
+  const seedString = pc.pcOwnerCode(c.side) + "|" + (c.round | 0) + "|" + c.move;
+  const seed = pc.pcDiceSeed(c.move, c.round, c.side);
   const rng = pc.pcRngNew(seed);
   const draws = [];
   const d6 = [];
@@ -45,15 +43,15 @@ for (const c of cases) {
   for (let i = 0; i < 12; i++) d6.push(1 + Math.floor(pc.pcRngRandom(rng2) * 6));
 
   const problems = [];
-  if (fingerprint !== c.fingerprint) problems.push(`fingerprint ${fingerprint} != ${c.fingerprint}`);
+  if (seedString !== c.seed_string) problems.push(`seed_string ${seedString} != ${c.seed_string}`);
   if (seed !== c.seed) problems.push(`seed ${seed} != ${c.seed}`);
   if (JSON.stringify(draws) !== JSON.stringify(c.draws_u32)) problems.push(`draws ${JSON.stringify(draws)}`);
   if (JSON.stringify(d6) !== JSON.stringify(c.d6)) problems.push(`d6 ${JSON.stringify(d6)}`);
   if (problems.length) {
     failed += 1;
-    console.error(`FAIL ${c.move} side=${c.side}: ${problems.join("; ")}`);
+    console.error(`FAIL ${c.move} side=${c.side} round=${c.round}: ${problems.join("; ")}`);
   } else {
-    console.log(`ok   ${c.move.padEnd(20)} side=${c.side} seed=${seed}`);
+    console.log(`ok   ${c.move.padEnd(20)} side=${c.side} round=${c.round} seed=${seed}`);
   }
 }
 

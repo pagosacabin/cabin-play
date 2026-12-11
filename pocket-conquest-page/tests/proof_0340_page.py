@@ -137,6 +137,22 @@ def main():
         pa.on("pageerror", lambda e: errors["a"].append(str(e)))
         pb.on("pageerror", lambda e: errors["b"].append(str(e)))
 
+        # 0392 iteration 8 (diagnostic): keep the last /move body each page sent,
+        # so a 422 can be read against the exact board that was posted instead of
+        # inferred from the resulting message.
+        last_post = {"nord": None, "ember": None}
+
+        def capture(name, page):
+            def on_req(req):
+                if "/move" in req.url and req.method == "POST":
+                    try:
+                        last_post[name] = json.loads(req.post_data or "{}")
+                    except Exception:
+                        last_post[name] = {"raw": (req.post_data or "")[:200]}
+            page.on("request", on_req)
+        capture("nord", pa)
+        capture("ember", pb)
+
         # A scripted (not AI) turn for the first two plies and after the restart:
         # build at the capital, then move the biggest ready stack into an
         # undefended neighbour. Falls back to any owned stack, so an emptied
@@ -377,6 +393,9 @@ def main():
                 # 0392 iteration 8: dump both boards so a divergence can be read
                 # tile by tile instead of guessed at from the diff sentence.
                 dump = p.evaluate("() => ({tiles: S.tiles, fog: S.fog, ply: S.ply, turn: S.turn})")
+                dump["turnMoves"] = p.evaluate("() => (ui.turnMoves || []).slice()")
+                dump["turnMovesLocal"] = p.evaluate("() => TURN_MOVES.slice()")
+                dump["posted"] = last_post.get(turn)
                 open("/tmp/g-fail-page-%s.json" % turn, "w").write(json.dumps(dump, indent=1, sort_keys=True))
                 open("/tmp/g-fail-server.json", "w").write(json.dumps(landed, indent=1, sort_keys=True))
                 break

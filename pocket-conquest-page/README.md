@@ -6,16 +6,21 @@ A two-player strategy board game that plays on paper or in the browser: build yo
 
 - **Live:** https://nordtronics.io/pocket-conquest/ (v0.8)
 - **Preview:** https://nordtronics.io/pocket-conquest-preview/ (current development build)
-- **Offline:** open `pocket-conquest-page/index.html` in any browser. Solo vs computer and pass-and-play work standalone; the art is embedded in the file on purpose, so the single file is the whole game.
+- **Offline:** build the single file (`python3 pocket-conquest-page/tools/build_standalone.py`, output `dist/pocket-conquest-standalone.html`) and open it in any browser. Solo vs computer and pass-and-play work from `file://`; the standalone embeds every script, style and art file, so one file is the whole game.
 
 Friend play online runs through the bridge (below): start an online game, send your friend the join link, and turns sync automatically. Parked games resume exactly where you left them from the games shelf.
 
 ## Repository layout
 
 ```
-pocket-conquest-page/    The game page — one self-contained index.html
-  index.html             Engine, AI, UI, styles, and embedded art (single file by design)
-  art/                   Source art (.webp) that gets embedded into index.html
+pocket-conquest-page/    The game page — split runtime sources + a standalone build
+  index.html             HTML shell: markup + css/app.css + the js/ modules, in order
+  css/app.css            styles; art referenced as ../art/<name>.<hash>.webp
+  js/01..10-*.js         code modules, loaded in document order (shared global scope)
+  art/                   art sources, content-hashed filenames (immutable cache keys)
+  tools/build_runtime.py     builds dist/runtime/ for deploy: hashed css/js URLs + manifest
+  tools/build_standalone.py  assembles dist/pocket-conquest-standalone.html (single file)
+  tools/deploy_preview.sh    assets-first deploy; the shell flips with one atomic rename
   tests/                 Playwright regression proofs and proofs (see Testing)
     proof_*.py, verify_*.py, screens_0351.py
   proof-logs/            Proof run output (generated, gitignored)
@@ -59,7 +64,16 @@ python3 tests/proof_0351_engine.py http://127.0.0.1:8995/index.html
 
 ## Deploy
 
-The page deploys as a single static file. Preview builds land at `/pocket-conquest-preview/` first and are playtested there; promotion to live is one file copy on the maintainer's word, never automatic. Verify the deployed file's md5 against the repo build after every deploy.
+The preview deploys as a runtime tree: `index.html` shell, `css/app.<hash>.css`, `js/<name>.<hash>.js` and `art/<name>.<hash>.webp`. Every URL is content-addressed, so a deploy only adds files and then swaps the shell with one atomic rename — a reader can never get a shell and assets from different builds.
+
+```sh
+python3 pocket-conquest-page/tools/build_runtime.py     # dist/runtime/ + manifest.json
+pocket-conquest-page/tools/deploy_preview.sh            # uploads assets, checks the manifest, flips the shell
+```
+
+nginx serves the hashed asset directories with `Cache-Control: public, max-age=31536000, immutable` and the shell and manifest with `no-cache` (revalidate). A code-only update re-downloads the shell plus the modules that changed; art stays in the browser cache.
+
+The live 0.8 page is still a single static file and is untouched by this. Promotion to live is one file copy on the maintainer's word, never automatic.
 
 ## Rules
 

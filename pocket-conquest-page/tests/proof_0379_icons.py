@@ -128,8 +128,11 @@ with sync_playwright() as pw:
         t = m["tiles"][ids[kind]]
         check("1a %s tile renders the embedded terrain icon" % kind, t["icon"] and not t["glyph"],
               "icon=%s glyph=%s src=%s" % (t["icon"], t["glyph"], t["iconSrc"]))
+        approved = pg.evaluate("TERRAIN_ICON[%r]" % kind) or ""
         check("1b %s icon is the approved webp asset" % kind,
-              (t["iconSrc"] or "").startswith("data:image/webp;base64,"), t["iconSrc"])
+              bool(t["iconSrc"]) and approved.startswith(t["iconSrc"]) and
+              (approved.startswith("data:image/webp;base64,") or
+               approved.endswith(".webp")), "%s <- %s" % (t["iconSrc"], approved[:48]))
     fog = m["tiles"][ids["fog"]]
     check("2a fog tile draws no icon", fog["icon"] is False, "icon=%s" % fog["icon"])
     check("5a no .fogmark overlay exists anywhere in the DOM", m["fogmarks"] == 0,

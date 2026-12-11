@@ -1,0 +1,2527 @@
+
+      /* 0299 board-game flavour: parchment paper, ink, and a wooden
+         table. Everything is drawn in CSS and inline SVG — the page stays a
+         single static file with no images and no new dependencies. */
+      :root {
+        --bg: #e6d5b2;
+        --bg-deep: #d5bd93;
+        --panel: #f8eed7;
+        --panel-2: #ecdbb6;
+        --ink: #33261a;
+        --ink-soft: #6b5436;
+        --tile-ink: #46351c;
+        --line: #c9ae84;
+        --rule: #a9855a;
+        --nord: #2b5ea7;
+        --nord-dark: #1d4479;
+        --ember: #b23a26;
+        --ember-dark: #8c2b1b;
+        --neutral: #6d6a5e;
+        --gold: #a97b12;
+        /* Text-safe variants: --gold/--danger are drawn as rules, borders and
+           chips; as small text on the paper panels they fall under 3:1, so the
+           ink used for text is darker (0313 dark-scheme contrast pass). */
+        --gold-ink: #7d5a0c;
+        --danger-ink: #962c1c;
+        --tile-plains: #d9d6a2;
+        --tile-hills: #c0c28b;
+        --tile-town: #e9ca8e;
+        --tile-cap-nord: #b7c9e1;
+        --tile-cap-ember: #e6b4a2;
+        --tile-empty: #d9d6a2;
+        --wood-1: #7d4f27;
+        --wood-2: #5b3818;
+        --wood-3: #3f2510;
+        --sel: #a97b12;
+        --reach: #4f7a34;
+        --danger: #b23a26;
+        --btn: #3f4b35;
+        --btn-ink: #faf4e2;
+        --shadow: 0 1px 2px rgba(60, 40, 18, .22);
+        --card-shadow: 0 2px 0 rgba(255, 253, 244, .7) inset, 0 3px 8px rgba(70, 48, 20, .22);
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #17120c;
+          --bg-deep: #100c08;
+          --panel: #241c13;
+          --panel-2: #2f2518;
+          --ink: #f0e6d2;
+          --ink-soft: #c0ab89;
+          --tile-ink: #efe1c2;
+          --line: #4c3c26;
+          --rule: #6a5233;
+          --nord: #6ea3e0;
+          --nord-dark: #9dbde8;
+          --ember: #e07a5f;
+          --ember-dark: #eba28c;
+          --neutral: #a39f8f;
+          --gold: #e0b64f;
+          --gold-ink: #e6c168;
+          --danger-ink: #f0a08c;
+          --tile-plains: #3a3a22;
+          --tile-hills: #42452a;
+          --tile-town: #4d3d1e;
+          --tile-cap-nord: #274a75;
+          --tile-cap-ember: #6e3222;
+          --tile-empty: #3a3a22;
+          --wood-1: #4a2e16;
+          --wood-2: #33200f;
+          --wood-3: #1f1308;
+          --sel: #e0b64f;
+          --reach: #9dc06e;
+          --btn: #d8cba6;
+          --btn-ink: #1c170f;
+          --shadow: 0 1px 3px rgba(0, 0, 0, .5);
+          --card-shadow: 0 2px 0 rgba(255, 240, 210, .06) inset, 0 3px 8px rgba(0, 0, 0, .55);
+        }
+      }
+      * { box-sizing: border-box; }
+      html, body { margin: 0; padding: 0; }
+      body {
+        background:
+          radial-gradient(ellipse at 50% -10%, rgba(255, 249, 232, .55), transparent 60%),
+          repeating-linear-gradient(90deg, rgba(120, 90, 50, .05) 0 2px, transparent 2px 5px),
+          repeating-linear-gradient(0deg, rgba(120, 90, 50, .04) 0 2px, transparent 2px 6px),
+          linear-gradient(var(--bg), var(--bg-deep));
+        color: var(--ink);
+        font-family: "Source Sans 3", -apple-system, "Segoe UI", sans-serif;
+        -webkit-tap-highlight-color: transparent;
+      }
+      button, select, input, textarea { font: inherit; }
+      button, [role="button"], select, summary, input:not([type="checkbox"], [type="radio"]) { min-height: 2.25rem; }
+      .wrap { max-width: 600px; margin: 0 auto; padding: 10px 12px 40px; }
+      h1 {
+        font-family: "Marcellus", Georgia, serif;
+        font-size: 1.7rem; letter-spacing: .05em; margin: 6px 0 2px; font-weight: 400;
+        text-shadow: 0 1px 0 rgba(255, 252, 240, .8);
+      }
+      h1 .crest { color: var(--gold); font-size: 1.05rem; vertical-align: 2px; margin-left: 6px; }
+      .sub { color: var(--ink-soft); font-size: .92rem; margin: 0 0 10px; max-width: 46ch; }
+
+      /* Scoreboard */
+      .score { display: grid; grid-template-columns: 1fr auto 1fr; gap: 8px; align-items: stretch; margin-bottom: 10px; }
+      .side {
+        position: relative;
+        background: linear-gradient(var(--panel), var(--panel-2));
+        border: 1px solid var(--rule); border-radius: 8px;
+        padding: 8px 10px; box-shadow: var(--card-shadow);
+      }
+      .side::after {
+        content: ""; position: absolute; inset: 3px; border: 1px solid rgba(150, 120, 70, .28);
+        border-radius: 5px; pointer-events: none;
+      }
+      .side.nord { border-top: 3px solid var(--nord); }
+      .side.ember { border-top: 3px solid var(--ember); }
+      .side h2 { font-family: "Marcellus", Georgia, serif; font-weight: 400; font-size: 1rem; margin: 0 0 4px; letter-spacing: .03em; }
+      .side.nord h2 { color: var(--nord-dark); }
+      .side.ember h2 { color: var(--ember-dark); }
+      .side .nums { display: flex; gap: 12px; font-size: .92rem; color: var(--ink-soft); flex-wrap: wrap; }
+      .side .nums b { color: var(--ink); font-size: 1.02rem; }
+      .side.active { outline: 2px solid var(--sel); outline-offset: -1px; }
+      .turnbox { display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; padding: 4px 2px; min-width: 74px; }
+      .turnbox .tlabel { font-size: .72rem; text-transform: uppercase; letter-spacing: .09em; color: var(--ink-soft); }
+      .turnbox .tnum { font-family: "Marcellus", Georgia, serif; font-size: 1.5rem; line-height: 1.1; }
+      .turnbox .twho { font-size: .82rem; font-weight: 700; }
+
+      /* Board — a wooden table with inlaid tiles. The frame is the board
+         game's edge; the board itself is the felt it sits on. */
+      .board-frame {
+        position: relative;
+        background:
+          repeating-linear-gradient(93deg, rgba(0, 0, 0, .10) 0 2px, transparent 2px 13px),
+          repeating-linear-gradient(87deg, rgba(255, 240, 200, .05) 0 1px, transparent 1px 9px),
+          linear-gradient(100deg, var(--wood-1), var(--wood-2) 55%, var(--wood-1));
+        border: 2px solid var(--wood-3); border-radius: 12px; padding: 9px;
+        box-shadow: inset 0 0 0 1px rgba(255, 232, 190, .22), 0 4px 10px rgba(45, 28, 10, .35);
+      }
+      /* 0346: minmax(0, 1fr) rather than 1fr — a tile's min-content width was
+         forcing the 7-column grid ~8 px wider than its plate at 360 px, which
+         clipped the last column. Zero minimum lets the track take the width the
+         plate actually has. */
+      .colheads, .board { display: grid; grid-template-columns: repeat(var(--cols, 7), minmax(0, 1fr)); gap: 5px; }
+      .colheads { margin: 0 2px 5px; }
+      .colheads span { text-align: center; font-size: .75rem; font-weight: 700; color: #f4e3c0; letter-spacing: .1em; text-shadow: 0 1px 0 rgba(0, 0, 0, .45); }
+      .board {
+        background: rgba(35, 22, 8, .22);
+        border-radius: 7px; padding: 4px;
+        box-shadow: inset 0 0 6px rgba(0, 0, 0, .35);
+      }
+      .tile {
+        position: relative; aspect-ratio: 1 / 1.02; border-radius: 6px;
+        border: 1px solid rgba(96, 72, 38, .55);
+        background-color: var(--tile-plains);
+        color: var(--ink); padding: 3px; cursor: pointer;
+        display: flex; flex-direction: column; align-items: center; justify-content: space-between;
+        /* 0346: min-height 52 plus aspect-ratio gave the tile an automatic
+           min-width of ~51 px, so on a 360 px phone the 7 columns overlapped each
+           other. Allowing the tile to shrink to its track keeps the whole board
+           inside the plate; the height keeps its 52 px tap floor. */
+        min-width: 0; width: 100%; min-height: 52px; overflow: hidden; text-align: center;
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, .55), inset 0 -2px 3px rgba(90, 65, 30, .14), 0 1px 2px rgba(0, 0, 0, .25);
+        transition: transform .08s ease-out;
+      }
+      .tile:active:not(:disabled) { transform: translateY(1px); }
+      /* Tile art: layered CSS texture per terrain, so each reads at a glance. */
+      .tile.plains {
+        background-image:
+          repeating-linear-gradient(112deg, rgba(86, 104, 48, .13) 0 1px, transparent 1px 6px),
+          repeating-linear-gradient(68deg, rgba(86, 104, 48, .09) 0 1px, transparent 1px 9px),
+          radial-gradient(ellipse at 30% 15%, rgba(255, 255, 230, .45), transparent 60%);
+      }
+      .tile.hills {
+        background-image:
+          repeating-radial-gradient(ellipse 90% 60% at 50% 118%, rgba(64, 78, 34, .30) 0 2px, transparent 3px 9px),
+          linear-gradient(160deg, rgba(255, 255, 235, .35), rgba(70, 84, 40, .10));
+      }
+      .tile.town {
+        background-image:
+          repeating-linear-gradient(45deg, rgba(150, 105, 45, .14) 0 3px, transparent 3px 7px),
+          radial-gradient(circle at 50% 105%, rgba(255, 244, 210, .55), transparent 62%);
+      }
+      .tile.cap-nord, .tile.cap-ember {
+        background-image:
+          repeating-conic-gradient(from 0deg at 50% 45%, rgba(255, 255, 255, .22) 0 11deg, transparent 11deg 22deg),
+          linear-gradient(180deg, rgba(255, 255, 255, .28), rgba(60, 50, 30, .06));
+      }
+      .tile.treasure {
+        background-image:
+          radial-gradient(circle at 68% 26%, rgba(255, 216, 120, .65), transparent 58%),
+          repeating-linear-gradient(45deg, rgba(169, 123, 18, .12) 0 2px, transparent 2px 7px);
+      }
+      .tile.treasure { border: 2px dashed var(--gold); }
+      .tile .coord { position: absolute; top: 2px; left: 5px; font-size: .6rem; font-weight: 700; color: var(--tile-ink); letter-spacing: .03em; text-shadow: 0 1px 0 rgba(255, 255, 240, .5); }
+      .tile .glyph { position: relative; z-index: 1; margin-top: 24px; line-height: 0; opacity: .95; filter: drop-shadow(0 1px 0 rgba(255, 255, 235, .45)); }
+      .tile .glyph svg { width: 22px; height: 22px; }
+      .tile .tname:empty { display: none; }
+      .tile .tname { position: relative; z-index: 1; margin-top: auto; margin-bottom: 1px; font-size: .52rem; font-weight: 700; letter-spacing: 0; line-height: 1.05; color: var(--tile-ink); max-width: 100%; }
+      .tile .glyph.treasure-glyph { color: var(--gold); opacity: 1; }
+      .tile.hills { background-color: var(--tile-hills); }
+      .tile.town { background-color: var(--tile-town); }
+      .tile.cap-nord { background-color: var(--tile-cap-nord); }
+      .tile.cap-ember { background-color: var(--tile-cap-ember); }
+      .tile.owned-nord { box-shadow: inset 0 0 0 2px var(--nord), 0 1px 2px rgba(0, 0, 0, .25); }
+      .tile.owned-ember { box-shadow: inset 0 0 0 2px var(--ember), 0 1px 2px rgba(0, 0, 0, .25); }
+      .tile.owned-neutral { box-shadow: inset 0 0 0 2px var(--neutral), 0 1px 2px rgba(0, 0, 0, .25); }
+      .tile.selected { outline: 3px solid var(--sel); outline-offset: -1px; z-index: 2; }
+      /* 0373 Part C: a legal move has to read at a glance on painted terrain. The green
+         dash alone sat at 2.1:1 against hills and vanished on the diamond's shaded
+         lower bevel, so the ring is now a dark cut-line with a light inner band --
+         two tones, so it reads on pale plains and dark hills alike, in both
+         presentations. Fog gating is untouched: the class is only ever applied by
+         the same pass that applies it today. */
+      /* 0374 Part B: the move highlight is painted by a pseudo-element, not by the
+         tile's own box-shadow. The old ring was an inset box-shadow, and the
+         ownership rules (.tile.owned-nord/.owned-ember, and their .drama-on twins)
+         are later in the cascade with the same specificity, so on every tile you
+         owned the bright band was replaced by the court ring and only the near-black
+         cut-line was left -- which is exactly what Stephen saw on the dark board
+         ("they highlight in black"). A ::before cannot be overridden that way.
+         Every pixel stays inside the tile, so nothing is painted on a neighbour. */
+      .tile.reachable {
+        outline: 2px solid #ffdc86; outline-offset: -2px;
+      }
+      .tile.reachable::before {
+        content: ""; position: absolute; inset: 0; pointer-events: none;
+        border-radius: inherit;
+        box-shadow: inset 0 0 0 3px #ffd75e, inset 0 0 10px rgba(255, 205, 90, .55);
+        background: radial-gradient(ellipse at 50% 50%, rgba(255, 214, 120, .18), rgba(255, 214, 120, 0) 74%);
+      }
+      .tile.reachable::after {
+        content: ""; position: absolute; inset: 4px; border-radius: 3px;
+        border: 1px dashed rgba(70, 44, 6, .55); pointer-events: none;
+      }
+      /* Army / militia counters read as wooden chits, not UI chips. */
+      .tile .armies {
+        position: absolute; top: 3px; right: 3px; min-width: 22px; height: 22px; padding: 0 5px;
+        border-radius: 50%; display: flex; align-items: center; justify-content: center;
+        font-weight: 700; font-size: .82rem; color: #fff; background: var(--neutral);
+        border: 1px solid rgba(0, 0, 0, .35);
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, .35), 0 1px 2px rgba(0, 0, 0, .3);
+      }
+      .tile .armies.nord { background: var(--nord); }
+      .tile .armies.ember { background: var(--ember); }
+      .tile .armies.neutral { background: var(--neutral); }
+      .tile .militia {
+        position: absolute; top: 3px; right: 3px; padding: 0 4px; border-radius: 999px;
+        font-size: .66rem; font-weight: 700; color: var(--ink);
+        background: var(--panel); border: 1px solid var(--rule);
+        box-shadow: 0 1px 1px rgba(0, 0, 0, .2);
+      }
+      .tile .armies.stacked { top: 27px; }
+      .tile.town .glyph { margin-top: 26px; }
+      .verline { margin: -4px 0 12px; font-size: .84rem; color: var(--ink-soft); letter-spacing: .02em; }
+      .verline b { color: var(--ink); font-size: .95rem; }
+      /* 0325: the mode plaque on the play screen. Painted paper stock with ink
+         text, so it reads on the shell in both schemes (measured 12.7:1 light /
+         13.6:1 dark); empty means no game is on screen, so it takes no room. */
+      .modebadge {
+        display: inline-block; margin: -6px 0 12px; padding: 3px 11px;
+        border-radius: 999px; background: var(--panel); color: var(--ink);
+        border: 1px solid var(--rule); box-shadow: var(--shadow);
+        font-size: .8rem; font-weight: 700; letter-spacing: .03em;
+      }
+      .modebadge:empty { display: none; }
+      .tile .ready { position: absolute; top: 16px; left: 5px; width: 8px; height: 8px; border-radius: 50%; background: var(--reach); border: 1.5px solid var(--panel); }
+      /* Unrevealed: an unrolled edge of the map, dark ink wash and a compass
+         rose, not a plain hatch. */
+      .tile.fog {
+        background-color: #2e2a23;
+        background-image:
+          repeating-linear-gradient(45deg, rgba(255, 240, 200, .05) 0 6px, transparent 6px 12px),
+          radial-gradient(circle at 50% 45%, rgba(150, 138, 112, .30), transparent 62%);
+        border-color: #1d1a14;
+        box-shadow: inset 0 0 0 2px #4a463f, inset 0 0 12px rgba(0, 0, 0, .6);
+      }
+      .tile.fog .glyph, .tile.fog .tname, .tile.fog .armies, .tile.fog .militia, .tile.fog .ready { display: none; }
+      /* 0335: a Cartography-mapped tile is known terrain, not scouted ground:
+         drawn muted with a dashed edge, and it carries no live counts. */
+      .tile.mapped { opacity: .82; }
+      .tile.mapped::after {
+        content: ""; position: absolute; inset: 3px; pointer-events: none;
+        border: 1px dashed rgba(232, 220, 192, .55); border-radius: 4px;
+      }
+      .tile .barb {
+        position: absolute; bottom: 3px; left: 3px; padding: 0 4px; border-radius: 4px;
+        display: inline-flex; align-items: center; gap: 3px;
+        font-size: .64rem; font-weight: 800; color: #fff; background: #8a1f1f;
+        border: 1px solid #4d0f0f; box-shadow: 0 1px 2px rgba(0, 0, 0, .35);
+      }
+      .tile .barb.camp { background: #5c1414; border-style: dashed; }
+      .tile .barb .blwrap, .tile .barb .bl { white-space: nowrap; }
+      /* The badge owns the bottom-left corner, so the name steps aside rather
+         than printing through it (it still reads in the tile panel on tap). */
+      .tile:has(.barb) .tname { display: none; }
+      /* A garrisoned town shows two counters in the same corner; the numbers
+         win there and the illustration steps out, at every width. */
+      .tile:has(.armies.stacked) .glyph { display: none; }
+      /* The legend sits on the wood, not on a panel: light ink so it reads at
+         3:1 or better against --wood-1/--wood-2. */
+      .board-frame .legend { color: #f0e0bf; }
+      .board-frame .legend b { color: #fff8e8; }
+      /* Narrow phones: a 7x7 tile is ~50 px, so the barbarian badge drops the
+         word "camp" (the dashed border and the legend still say it), the
+         illustration tightens up, and the town label keeps its 1 px of room. */
+      @media (max-width: 560px) {
+        /* A 51 px tile holds a coord, one 16 px illustration and one 18 px
+           counter — nothing else. The illustration stays (terrain and relic
+           type stay legible), counters shrink, and the name steps aside on an
+           occupied tile; it reads in the tile panel on tap. */
+        .tile .barb .bl { display: none; }
+        .tile .glyph svg { width: 16px; height: 16px; }
+        .tile .glyph, .tile.town .glyph { margin-top: 20px; }
+        /* A stacked garrison chit sits under the army counter, so the two
+           occupy the right column down to y=41: the illustration steps out
+           there rather than colliding with it. */
+        .tile:has(.armies.stacked) .glyph { display: none; }
+        .tile .armies, .tile .militia { min-width: 18px; height: 18px; font-size: .7rem; }
+        .tile .armies.stacked { top: 23px; }
+        .tile:has(.armies) .tname, .tile:has(.militia) .tname { display: none; }
+        .tile:has(.barb) .glyph { display: none; }
+        .tile .tname { font-size: .48rem; line-height: 1; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      }
+      .tile:disabled { cursor: default; opacity: 1; }
+
+      .legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: .8rem; color: var(--ink-soft); margin: 8px 2px 0; }
+      .legend b { color: var(--ink); }
+
+      /* Panels — card stock with a ruled inner keyline, like the game's
+         reference cards. */
+      .panel {
+        position: relative;
+        background:
+          repeating-linear-gradient(90deg, rgba(150, 120, 70, .04) 0 2px, transparent 2px 5px),
+          linear-gradient(var(--panel), var(--panel-2));
+        border: 1px solid var(--rule); border-radius: 8px; padding: 12px; margin-top: 10px;
+        box-shadow: var(--card-shadow);
+      }
+      .panel::after {
+        content: ""; position: absolute; inset: 4px; border: 1px solid rgba(150, 120, 70, .26);
+        border-radius: 5px; pointer-events: none;
+      }
+      .panel > * { position: relative; z-index: 1; }
+      .panel h3 {
+        font-family: "Marcellus", Georgia, serif; font-weight: 400; margin: 0 0 6px; font-size: 1.05rem;
+        letter-spacing: .03em; text-transform: none;
+        border-bottom: 1px solid rgba(150, 120, 70, .3); padding-bottom: 3px;
+      }
+      .panel p { margin: 4px 0; font-size: .92rem; color: var(--ink-soft); }
+      .panel p b, .panel p strong { color: var(--ink); }
+      .hidden { display: none !important; }
+
+      .selhead { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+      .selhead .where { font-family: "Marcellus", Georgia, serif; font-size: 1.15rem; }
+      .tag { font-size: .72rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--ink-soft); white-space: nowrap; }
+      .tag.nord { color: var(--nord-dark); border-color: var(--nord); }
+      .tag.ember { color: var(--ember-dark); border-color: var(--ember); }
+
+      .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+      .row + .row { margin-top: 8px; }
+      .btn {
+        border: 1px solid var(--line); background: var(--panel-2); color: var(--ink);
+        border-radius: 9px; padding: 8px 14px; font-weight: 600; cursor: pointer; min-height: 2.5rem;
+      }
+      .btn:active { transform: translateY(1px); }
+      .btn:disabled { opacity: .45; cursor: default; }
+      .btn.primary { background: var(--btn); color: var(--btn-ink); border-color: var(--btn); }
+      .btn.nordb { background: var(--nord); border-color: var(--nord); color: #fff; }
+      .btn.danger { background: var(--danger); border-color: var(--danger); color: #fff; }
+      .btn.big { width: 100%; font-size: 1.05rem; padding: 12px; }
+      .stepper { display: inline-flex; align-items: center; gap: 6px; }
+      .stepper button { width: 2.5rem; height: 2.5rem; border-radius: 8px; border: 1px solid var(--line); background: var(--panel-2); font-size: 1.15rem; font-weight: 700; cursor: pointer; color: var(--ink); }
+      .stepper .val { min-width: 2ch; text-align: center; font-weight: 700; font-size: 1.1rem; }
+      .chips { display: flex; gap: 6px; flex-wrap: wrap; }
+      .chip { border: 1px solid var(--line); background: var(--panel-2); border-radius: 999px; padding: 6px 12px; font-size: .86rem; font-weight: 600; cursor: pointer; color: var(--ink); min-height: 2.25rem; }
+      .chip.on { outline: 2px solid var(--sel); }
+
+      .attackbar { border-color: var(--danger); }
+      .attackbar .vs { font-size: 1rem; }
+      select, input[type="url"], input[type="text"], textarea {
+        width: 100%; border: 1px solid var(--line); border-radius: 9px; background: var(--panel);
+        color: var(--ink); padding: 9px 10px;
+      }
+      textarea { min-height: 64px; font-family: ui-monospace, Menlo, monospace; font-size: .78rem; word-break: break-all; }
+      label.flabel { display: block; font-size: .82rem; font-weight: 700; color: var(--ink-soft); margin: 10px 0 4px; }
+      .statusline { font-size: .9rem; margin-top: 8px; }
+      .statusline.err { color: var(--danger); font-weight: 600; }
+      .statusline.ok { color: var(--reach); font-weight: 600; }
+
+      /* Log — a scroll of card entries. Combat rolls show real die faces. */
+      .log { max-height: 280px; overflow-y: auto; display: flex; flex-direction: column; gap: 0; }
+      .log div { padding: 5px 2px; border-bottom: 1px solid rgba(150, 120, 70, .28); font-size: .88rem; line-height: 1.35; }
+      .log div:last-child { border-bottom: none; }
+      .log .lt { color: var(--ink-soft); font-size: .74rem; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; display: block; }
+      .log .battle { background: color-mix(in srgb, var(--danger) 8%, transparent); border-left: 3px solid var(--danger); padding-left: 6px; }
+      /* 0393: a capture reads as a board moment in the log too. Barbarian captures
+         carry their own mark (a crimson bar + the sword glyph) so the log line and
+         the clash on the tile name the same event. */
+      .log .capture { background: color-mix(in srgb, var(--gold) 10%, transparent); border-left: 3px solid var(--gold); padding-left: 6px; }
+      .log .barbcap { background: color-mix(in srgb, #c42e1e 12%, transparent); border-left: 3px solid #c42e1e; padding-left: 6px; }
+      .log .barbcap .capmark { color: #ff7a5c; font-size: .8rem; margin-right: 4px; }
+      .log .gold { color: var(--gold); font-weight: 700; }
+      .log .flavor {
+        font-family: "Marcellus", Georgia, serif; font-style: italic; font-size: .9rem;
+        color: var(--ink-soft); border-left: 3px solid rgba(169, 123, 18, .45);
+        padding-left: 8px; background: color-mix(in srgb, var(--gold) 5%, transparent);
+      }
+      .log .comment {
+        font-style: italic; border-left: 3px solid var(--nord); padding-left: 8px;
+        background: color-mix(in srgb, var(--nord) 7%, transparent);
+      }
+      .log .comment .lt { color: var(--nord-dark); }
+      /* Die faces: an inline SVG with pips, drawn in the page. */
+      .die {
+        display: inline-flex; width: 19px; height: 19px; vertical-align: -4px; margin: 0 1px;
+        border-radius: 4px; background: #fdf8ec; border: 1px solid #8a6a3a;
+        box-shadow: inset 0 -1px 0 rgba(0, 0, 0, .18), 0 1px 1px rgba(0, 0, 0, .28);
+      }
+      .die svg { width: 100%; height: 100%; display: block; }
+      .log > div:first-child .die { animation: die-tumble .5s ease-out both; }
+      @keyframes die-tumble {
+        0% { transform: rotate(-16deg) scale(.82); }
+        55% { transform: rotate(9deg) scale(1.06); }
+        100% { transform: none; }
+      }
+      @media (prefers-reduced-motion: reduce) { .log > div:first-child .die { animation: none; } }
+      /* Dark mode: the light-mode "letterpress" shadows become halos, and the
+         treasure glow is too hot, so both are toned down here. */
+      @media (prefers-color-scheme: dark) {
+        h1 { text-shadow: none; }
+        .tile .coord, .tile .glyph { text-shadow: none; filter: none; }
+        .tile.treasure {
+          background-image:
+            radial-gradient(circle at 68% 26%, rgba(255, 216, 120, .20), transparent 58%),
+            repeating-linear-gradient(45deg, rgba(169, 123, 18, .10) 0 2px, transparent 2px 7px);
+        }
+        .board-frame .legend { color: #ddcdad; }
+        .board-frame .legend b { color: #f7eedb; }
+      }
+      /* 0313: the techs line used to sit straight on the ground, which is the
+         painted field on the game screen and is covered by the fall painting on
+         the capital-fall screens — dark ink on dark art. It now carries its own
+         paper strip (the same panel ground the HUD uses) and is lifted above the
+         fall overlay, so the line stays readable while the announcement plays. */
+      .techbar {
+        display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center;
+        margin-top: 10px; padding: 8px 10px;
+        position: relative; z-index: 61;
+        background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
+        box-shadow: var(--shadow);
+      }
+      /* 0346: a side owning 4-5 techs made this row wider than the phone, which
+         widened the whole page (the board sat half off-screen). The row wraps
+         now, and it may shrink below its content width, so a late-game tech
+         list stays inside the bar at 360-412 px. */
+      .techbar .tside { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: .82rem; min-width: 0; max-width: 100%; }
+      .techbar .tside .tname { flex: none; }
+      .techbar .tname { font-weight: 700; color: var(--ink-soft); }
+      /* Owned techs are a display list, deliberately NOT pills or buttons: a
+         squared, dashed, flat marker with a tick and no pointer/gesture states.
+         0296: they used to be round pills in the same shape as the research
+         buttons, and players tapped them expecting a research to fire. */
+      .techbar .techown {
+        display: inline-flex; align-items: center; gap: 4px;
+        border: 1px dashed var(--line); border-radius: 3px; padding: 0 6px;
+        background: transparent; color: var(--ink-soft);
+        font-size: .74rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase;
+        cursor: default; -webkit-tap-highlight-color: transparent; -webkit-touch-callout: none;
+        user-select: none; pointer-events: none;
+      }
+      .techbar .techown .tick { color: var(--reach); font-size: .8rem; text-transform: none; }
+      .techbar .techown.none { border-style: none; padding: 0; opacity: .8; font-weight: 600; letter-spacing: 0; text-transform: none; }
+      .techbar .tresearch {
+        display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+        font-size: .8rem; color: var(--ink-soft);
+        border-left: 3px solid var(--gold); padding-left: 10px;
+      }
+      .techbar .tresearch .tlabel { font-weight: 700; color: var(--ink); }
+      .techbar .tresearch .tlabel .tmark { color: var(--gold-ink); margin-right: 3px; }
+      .techbar .techbtn {
+        font: inherit; font-size: .82rem; font-weight: 700; color: var(--ink);
+        background: var(--panel-2); border: 1px solid var(--gold); border-bottom-width: 3px;
+        border-radius: 9px; padding: 3px 10px; cursor: pointer;
+        box-shadow: 0 1px 2px rgba(0, 0, 0, .12);
+        -webkit-tap-highlight-color: transparent;
+      }
+      .techbar .techbtn:hover:not(:disabled) { background: var(--panel); }
+      .techbar .techbtn:active:not(:disabled) { transform: translateY(1px); border-bottom-width: 1px; }
+      .techbar .techbtn:disabled { opacity: .5; cursor: not-allowed; border-bottom-width: 1px; box-shadow: none; }
+      .techbar .techbtn .cost { margin-left: 6px; color: var(--gold-ink); font-weight: 700; }
+      .techbar .techbtn .short { color: var(--danger-ink); font-weight: 600; font-size: .72rem; }
+      .techbar .tresearch .why { font-style: italic; }
+      /* 0354: the armed research confirmation -- question + Research + Cancel. */
+      .techbar .tresearch .tconfirm {
+        display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap;
+        border: 1px solid var(--gold); border-radius: 9px; padding: 4px 8px;
+        background: var(--panel-2);
+      }
+      .techbar .tresearch .tconfirm .btn { padding: 3px 10px; font-size: .8rem; }
+
+      details.rules { margin-top: 10px; }
+      details.rules summary { cursor: pointer; font-family: "Marcellus", Georgia, serif; font-size: 1.05rem; padding: 6px 0; }
+      details.rules li { font-size: .9rem; margin: 3px 0; color: var(--ink-soft); }
+      details.rules li b { color: var(--ink); }
+      code { font-family: ui-monospace, Menlo, monospace; font-size: .8em; background: var(--panel-2); padding: 1px 5px; border-radius: 5px; }
+      pre { background: var(--panel-2); border-radius: 8px; padding: 8px; overflow-x: auto; font-size: .72rem; }
+      .banner {
+        border-radius: 10px; padding: 10px 12px; margin-top: 10px; font-weight: 600; font-size: .95rem;
+        background: color-mix(in srgb, var(--gold) 16%, var(--panel)); border: 1px solid var(--gold); color: var(--ink);
+      }
+      .banner.win { background: color-mix(in srgb, var(--reach) 18%, var(--panel)); border-color: var(--reach); }
+      .banner.lose { background: color-mix(in srgb, var(--danger) 14%, var(--panel)); border-color: var(--danger); }
+      .waiting { display: flex; align-items: center; gap: 10px; }
+      .spin { width: 18px; height: 18px; border-radius: 50%; border: 3px solid var(--line); border-top-color: var(--sel); animation: sp 0.9s linear infinite; flex: none; }
+      @keyframes sp { to { transform: rotate(360deg); } }
+      @media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
+
+      /* 0303: screens. One .screen is visible at a time and the hash is the
+         router (#/intro, #/menu, #/play, #/settings, #/docs, #/game), so the
+         browser back button walks the box: lid -> menu -> play -> game. */
+      .visuallyhidden {
+        position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0;
+        overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+      }
+      .screenhead h1 { margin-top: 4px; }
+      .lid {
+        position: relative; margin: 10px 0 0; padding: 24px 20px 20px;
+        background: linear-gradient(var(--panel), var(--panel-2));
+        border: 1px solid var(--rule); border-radius: 14px;
+        box-shadow: var(--card-shadow), 0 10px 26px rgba(60, 40, 18, .18);
+        text-align: center;
+      }
+      .lid::after {
+        content: ""; position: absolute; inset: 6px; pointer-events: none;
+        border: 1px solid rgba(150, 120, 70, .32); border-radius: 10px;
+      }
+      .lid-kicker {
+        margin: 0 0 2px; font-size: .72rem; text-transform: uppercase;
+        letter-spacing: .16em; color: var(--ink-soft); font-weight: 700;
+      }
+      .lid h1 { font-size: 2.15rem; margin: 4px 0 6px; }
+      .lid .sub { margin: 0 auto 10px; max-width: 34ch; }
+      .lid-pitch { font-size: .95rem; line-height: 1.55; color: var(--ink-soft); margin: 10px auto 0; max-width: 40ch; }
+      .lid-actions { display: grid; gap: 8px; margin: 18px auto 0; max-width: 320px; }
+      .lid-foot { font-size: .78rem; color: var(--ink-soft); margin: 14px 0 0; letter-spacing: .02em; }
+      .menu-grid, .oppgrid { display: grid; gap: 10px; margin: 12px 0; }
+      .menu-card, .opp-card {
+        display: block; width: 100%; text-align: left; cursor: pointer; font: inherit;
+        background: linear-gradient(var(--panel), var(--panel-2));
+        border: 1px solid var(--rule); border-radius: 10px; padding: 14px 16px;
+        color: var(--ink); box-shadow: var(--card-shadow); min-height: 0;
+      }
+      .menu-card b, .opp-card b {
+        display: block; font-family: "Marcellus", Georgia, serif; font-weight: 400;
+        font-size: 1.15rem; letter-spacing: .03em; margin-bottom: 3px;
+      }
+      .menu-card span, .opp-card span { display: block; font-size: .9rem; color: var(--ink-soft); }
+      .menu-card:active, .opp-card:active { transform: translateY(1px); }
+      .opp-card[aria-pressed="true"] {
+        border-color: var(--sel); box-shadow: 0 0 0 2px var(--sel) inset, var(--card-shadow);
+      }
+      /* 0350: the rulebook is tiered — each tier is a details block so the page
+         opens on the 60-second version and the reference text stays one tap away.
+         The Complete tier keeps the pre-existing documentation verbatim. */
+      .docs .tier { border-top: 1px solid var(--rule); padding: 2px 0 10px; }
+      .docs .tier:first-of-type { border-top: 0; }
+      .docs .tier > summary {
+        cursor: pointer; list-style: none; padding: 10px 2px 8px; display: flex;
+        align-items: baseline; gap: 8px; font-family: "Marcellus", Georgia, serif;
+        font-size: 1.2rem; letter-spacing: .03em;
+      }
+      .docs .tier > summary::-webkit-details-marker { display: none; }
+      .docs .tier > summary::after {
+        content: "\25BE"; margin-left: auto; font-size: .8rem; color: var(--ink-soft);
+        transition: transform .12s ease;
+      }
+      .docs .tier[open] > summary::after { transform: rotate(180deg); }
+      .docs .tier > summary .tier-kicker {
+        font-size: .66rem; letter-spacing: .14em; text-transform: uppercase;
+        color: var(--ink-soft); font-weight: 700;
+      }
+      .docs .quickstart p { font-size: 1rem; }
+      .docs .quickstart ol { padding-left: 20px; margin: 6px 0; }
+      .docs .quickstart li { margin: 5px 0; font-size: 1rem; }
+      /* 0350: the four modes are not equally approachable — Computer leads,
+         Agent is the quietest. */
+      .opp-card[data-mode="computer"] { padding: 18px; border-color: rgba(200, 164, 90, .78); }
+      .opp-card[data-mode="computer"] b { font-size: 1.32rem; }
+      .opp-card[data-mode="friend"] b { font-size: 1.14rem; }
+      .opp-card[data-mode="juno"] b { font-size: 1.05rem; }
+      .opp-card[data-mode="agent"] { background: var(--panel); opacity: .84; }
+      .opp-card[data-mode="agent"] b { font-size: .98rem; color: var(--ink-soft); }
+      .menu-tagline {
+        margin: 10px auto 0; max-width: 32ch; font-size: .82rem; line-height: 1.5;
+        color: rgba(236, 222, 198, .72); letter-spacing: .02em; text-align: center;
+      }
+      .backrow { margin-top: 14px; }
+      .docs h2 {
+        font-family: "Marcellus", Georgia, serif; font-weight: 400; font-size: 1.2rem;
+        margin: 18px 0 6px; letter-spacing: .03em;
+      }
+      .docs h2:first-of-type { margin-top: 4px; }
+      .docs h3 {
+        font-size: .82rem; text-transform: uppercase; letter-spacing: .08em;
+        color: var(--ink-soft); margin: 14px 0 4px;
+      }
+      .docs p, .docs li { font-size: .95rem; line-height: 1.5; }
+      .docs p { margin: 6px 0; }
+      .docs ul { padding-left: 18px; margin: 6px 0; }
+      .docs li { margin: 4px 0; }
+      .docs table { width: 100%; border-collapse: collapse; margin: 8px 0; font-size: .9rem; }
+      .docs th, .docs td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+      .docs th { font-size: .72rem; text-transform: uppercase; letter-spacing: .06em; color: var(--ink-soft); }
+      .docs code, .lid code { background: var(--panel-2); padding: 0 3px; border-radius: 3px; }
+      .docs .paper { font-style: italic; color: var(--ink-soft); }
+      @media (max-width: 430px) {
+        .lid { padding: 18px 14px 16px; }
+        .lid h1 { font-size: 1.8rem; }
+        .wrap { padding: 8px 10px 32px; }
+      }
+
+      /* ==================================================================
+         0308 — the personality pass. Faction identity (steel-and-ice
+         Nordhold vs fire-and-black Ember Court, weathered brown
+         barbarians), a modern printed-board frame, the title screen, and
+         the capital-fall moment. Still one self-contained file: CSS,
+         inline SVG and WebAudio only.
+         ================================================================== */
+      :root {
+        --steel: #8fa6bf;
+        --steel-hi: #eaf2fb;
+        --ice: #cfe3f5;
+        --nord-deep: #16314f;
+        --ember-glow: #ff8a45;
+        --ember-deep: #140b09;
+        --ember-ink: #f7e3d4;
+        --barb-brown: #7d5f3f;
+        --barb-deep: #3d2b19;
+        --frame-gilt: #c8a45a;
+        --frame-dark: #1b1913;
+        --sigil-ink: #f6ecd8;
+        --gold-hi: #e8c37a;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --steel: #9db4cd;
+          --steel-hi: #24313f;
+          --ice: #2a3d52;
+          --nord-deep: #0e1c2b;
+          --barb-brown: #8a6a48;
+          --barb-deep: #2a1d10;
+          --frame-gilt: #b8913f;
+          --frame-dark: #0d0c09;
+        }
+      }
+
+      /* ---- Faction panels: two courts, not two tints of one panel ---- */
+      .side { border-radius: 10px; padding: 9px 11px 10px; }
+      .side::after { border-radius: 7px; }
+      /* min-width:0 everywhere the panel's content could force the scoreboard
+         grid wider than a 320 px phone (review pass 3 pre-check: the sigil and
+         the capital name pushed .side.ember to 326 px). */
+      .side { min-width: 0; }
+      .side .fhead { display: flex; align-items: center; gap: 7px; min-width: 0; }
+      .side .fhead h2 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      @media (max-width: 360px) {
+        .side .fhead .crest svg { width: 18px; height: 18px; }
+        .side h2 { font-size: .88rem; }
+        .side .capname { font-size: .6rem; letter-spacing: .08em; }
+      }
+      .side .fhead .crest { flex: none; line-height: 0; }
+      .side .fhead .crest svg { width: 24px; height: 24px; display: block; }
+      .side .capname {
+        font-size: .68rem; letter-spacing: .12em; text-transform: uppercase;
+        font-weight: 700; opacity: .78; margin: 1px 0 5px;
+      }
+      .side.nord {
+        background:
+          linear-gradient(168deg, rgba(255, 255, 255, .55), transparent 46%),
+          linear-gradient(160deg, var(--steel-hi), var(--ice) 55%, #b6c9da);
+        border-color: #7e93aa; border-top: 3px solid var(--nord);
+        box-shadow: inset 0 1px 0 #fff, inset 0 0 0 1px rgba(120, 148, 178, .45), 0 3px 9px rgba(28, 44, 64, .22);
+      }
+      .side.nord .fhead h2, .side.nord .capname { color: var(--nord-deep); }
+      .side.nord .nums { color: #3c556f; }
+      .side.nord .nums b { color: #12283d; }
+      .side.ember {
+        background:
+          radial-gradient(ellipse at 50% 118%, rgba(255, 122, 51, .45), transparent 62%),
+          linear-gradient(165deg, #3d1512, #25100d 58%, var(--ember-deep));
+        border-color: #6d2a1c; border-top: 3px solid var(--ember-glow);
+        box-shadow: inset 0 1px 0 rgba(255, 190, 150, .25), inset 0 0 0 1px rgba(201, 122, 60, .45), 0 3px 9px rgba(20, 8, 4, .45);
+        color: var(--ember-ink);
+      }
+      .side.ember::after { border-color: rgba(224, 160, 90, .4); }
+      .side.ember .fhead h2 { color: #ffc79a; }
+      .side.ember .capname { color: #e0a878; }
+      .side.ember .nums { color: #e8c8b4; }
+      .side.ember .nums b { color: #fff3e8; }
+      .side.ember .crest { color: var(--ember-glow); }
+      .side.nord .crest { color: var(--nord-deep); }
+      .side.active { outline: 2px solid var(--gold); outline-offset: 1px; }
+      .side.ember.active { outline-color: var(--ember-glow); }
+      .side.nord.active { outline-color: var(--nord); }
+      .banner-emblem { display: inline-block; vertical-align: -5px; margin-right: 6px; line-height: 0; }
+      .banner-emblem svg { width: 20px; height: 20px; }
+
+      /* ---- The board: a printed board-game table ---- */
+      .board-frame {
+        position: relative;
+        background:
+          radial-gradient(ellipse at 50% 0%, rgba(255, 226, 174, .10), transparent 62%),
+          repeating-linear-gradient(93deg, rgba(0, 0, 0, .13) 0 2px, transparent 2px 15px),
+          repeating-linear-gradient(87deg, rgba(255, 240, 200, .04) 0 1px, transparent 1px 11px),
+          linear-gradient(150deg, #3b3226, var(--frame-dark) 46%, #2e271e);
+        border: 2px solid var(--frame-gilt);
+        border-radius: 6px; padding: 15px 13px;
+        box-shadow:
+          inset 0 0 0 1px rgba(255, 236, 196, .30),
+          inset 0 0 0 7px rgba(10, 9, 7, .55),
+          0 12px 26px rgba(24, 14, 4, .42);
+      }
+      /* Clipped to the frame: the compass rose is drawn larger than the board
+         and must never push the page wider than the phone (review pass 2,
+         finding 2 — at 390 px it produced a 437 px scrollWidth). */
+      .board-ornament { position: absolute; inset: 0; pointer-events: none; z-index: 0; overflow: hidden; }
+      .board-ornament svg { position: absolute; display: block; }
+      .board-ornament .rose { left: 50%; top: 50%; width: 132%; height: 132%; transform: translate(-50%, -50%); opacity: .16; }
+      .board-ornament .corner { width: 34px; height: 34px; color: var(--frame-gilt); opacity: .9; }
+      .board-ornament .c1 { left: 3px; top: 3px; }
+      .board-ornament .c2 { right: 3px; top: 3px; transform: scaleX(-1); }
+      .board-ornament .c3 { left: 3px; bottom: 3px; transform: scaleY(-1); }
+      .board-ornament .c4 { right: 3px; bottom: 3px; transform: scale(-1, -1); }
+      .board-frame .colheads, .board-frame .board, .board-frame .legend { position: relative; z-index: 1; }
+      .colheads span { color: var(--frame-gilt); font-family: "Marcellus", Georgia, serif; letter-spacing: .16em; }
+      .board { background: rgba(8, 7, 5, .42); border-radius: 4px; padding: 5px; box-shadow: inset 0 0 10px rgba(0, 0, 0, .55); }
+
+      /* ---- Terrain: painterly, darker and richer than the paper table ---- */
+      .tile {
+        border-radius: 3px; border: 1px solid rgba(24, 18, 10, .55);
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, .30), inset 0 -3px 6px rgba(30, 20, 8, .22), 0 1px 2px rgba(0, 0, 0, .35);
+      }
+      .tile.plains {
+        background-image:
+          repeating-linear-gradient(112deg, rgba(72, 92, 38, .16) 0 1px, transparent 1px 7px),
+          repeating-linear-gradient(68deg, rgba(72, 92, 38, .10) 0 1px, transparent 1px 10px),
+          radial-gradient(ellipse at 32% 12%, rgba(255, 255, 224, .50), transparent 58%),
+          linear-gradient(160deg, rgba(255, 255, 240, .18), rgba(60, 74, 34, .20));
+      }
+      .tile.hills {
+        background-image:
+          repeating-radial-gradient(ellipse 92% 62% at 50% 116%, rgba(52, 66, 26, .36) 0 2px, transparent 3px 10px),
+          radial-gradient(ellipse at 68% 34%, rgba(255, 250, 220, .34), transparent 60%),
+          linear-gradient(160deg, rgba(255, 255, 235, .30), rgba(60, 74, 34, .18));
+      }
+      .tile.town {
+        background-image:
+          repeating-linear-gradient(45deg, rgba(140, 96, 40, .18) 0 3px, transparent 3px 8px),
+          radial-gradient(circle at 50% 104%, rgba(255, 246, 214, .62), transparent 60%),
+          linear-gradient(180deg, rgba(255, 250, 230, .22), rgba(120, 86, 40, .14));
+      }
+      .tile.cap-nord, .tile.cap-ember {
+        background-image:
+          repeating-conic-gradient(from 0deg at 50% 46%, rgba(255, 255, 255, .20) 0 11deg, transparent 11deg 22deg),
+          radial-gradient(ellipse at 50% 20%, rgba(255, 255, 255, .42), transparent 62%),
+          linear-gradient(180deg, rgba(255, 255, 255, .26), rgba(40, 34, 20, .10));
+      }
+      .tile.cap-ember {
+        background-image:
+          repeating-conic-gradient(from 0deg at 50% 46%, rgba(255, 190, 120, .22) 0 11deg, transparent 11deg 22deg),
+          radial-gradient(ellipse at 50% 26%, rgba(255, 148, 74, .40), transparent 64%),
+          linear-gradient(180deg, rgba(120, 44, 22, .30), rgba(30, 12, 8, .18));
+      }
+      .tile .sigil {
+        position: absolute; right: 3px; bottom: 2px; line-height: 0; opacity: .55;
+        color: var(--nord-deep); pointer-events: none;
+      }
+      .tile.cap-ember .sigil { color: #3a1109; opacity: .6; }
+      .tile .sigil svg { width: 15px; height: 15px; }
+      /* Ownership: a gilt-edged court colour, and a hairline of the court's
+         own material around the tile so the board reads at a glance. */
+      .tile.owned-nord { box-shadow: inset 0 0 0 2px var(--nord), inset 0 0 8px rgba(94, 150, 214, .35), 0 1px 2px rgba(0, 0, 0, .3); }
+      .tile.owned-ember { box-shadow: inset 0 0 0 2px var(--ember), inset 0 0 8px rgba(226, 108, 62, .40), 0 1px 2px rgba(0, 0, 0, .3); }
+      .tile .armies.nord {
+        background: linear-gradient(160deg, #7ea7d8, var(--nord) 62%, #1d4479);
+        border-color: #12283d; color: #f4f9ff;
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, .55), 0 1px 3px rgba(0, 0, 0, .4);
+      }
+      .tile .armies.ember {
+        background: linear-gradient(160deg, #ffb070, #d2522a 55%, #8c2b1b);
+        border-color: #3d1108; color: #fff5ea;
+        box-shadow: inset 0 1px 0 rgba(255, 226, 196, .6), 0 0 7px rgba(255, 122, 51, .55), 0 1px 3px rgba(0, 0, 0, .4);
+      }
+      .tile .armies.neutral { background: linear-gradient(160deg, #9d8467, var(--barb-brown) 60%, var(--barb-deep)); border-color: #2b1d10; }
+      .tile .barb, .tile .barb.camp {
+        background: linear-gradient(160deg, var(--barb-brown), var(--barb-deep));
+        border-color: #241708; color: #f6ead8; border-style: solid;
+      }
+      .tile .barb.camp { border-style: dashed; border-color: #d8c1a2; }
+      .tile .militia { background: linear-gradient(180deg, #fdf6e6, #e6d3ae); border-color: #a9855a; }
+
+      /* ---- Title screen (the splash) ---- */
+      .splash {
+        position: relative; overflow: hidden; border-radius: 14px;
+        min-height: min(72vh, 640px); margin: 10px 0 0;
+        border: 1px solid #2a2117;
+        box-shadow: 0 14px 34px rgba(20, 12, 4, .40), inset 0 0 0 1px rgba(255, 234, 190, .14);
+        background: #0b0c10;
+        isolation: isolate;
+      }
+      .splash-art { position: absolute; inset: 0; z-index: 0; }
+      .splash-art svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+      .splash-art::after {
+        /* a readable foot for the menu over the art */
+        content: ""; position: absolute; inset: 0;
+        background: linear-gradient(180deg, rgba(6, 8, 14, .10) 0%, rgba(6, 8, 14, .30) 42%, rgba(6, 8, 14, .82) 78%, rgba(6, 8, 14, .94) 100%);
+      }
+      .splash-embers, .splash-frost { position: absolute; inset: 0; z-index: 1; pointer-events: none; }
+      .splash-embers {
+        background-image:
+          radial-gradient(1.6px 1.6px at 72% 58%, rgba(255, 170, 80, .95), transparent 100%),
+          radial-gradient(1.2px 1.2px at 81% 44%, rgba(255, 208, 140, .85), transparent 100%),
+          radial-gradient(1.8px 1.8px at 63% 70%, rgba(255, 140, 60, .75), transparent 100%),
+          radial-gradient(1.1px 1.1px at 88% 66%, rgba(255, 190, 120, .8), transparent 100%);
+        animation: ember-drift 7s ease-in-out infinite alternate;
+      }
+      .splash-frost {
+        background-image:
+          radial-gradient(1.4px 1.4px at 22% 40%, rgba(214, 236, 255, .85), transparent 100%),
+          radial-gradient(1px 1px at 32% 62%, rgba(190, 220, 250, .7), transparent 100%),
+          radial-gradient(1.6px 1.6px at 14% 66%, rgba(226, 240, 255, .75), transparent 100%);
+        animation: frost-drift 9s ease-in-out infinite alternate;
+      }
+      @keyframes ember-drift { from { transform: translateY(4px); opacity: .65; } to { transform: translateY(-8px); opacity: 1; } }
+      @keyframes frost-drift { from { transform: translateY(-5px); opacity: .7; } to { transform: translateY(6px); opacity: 1; } }
+      .splash-ui {
+        position: relative; z-index: 2; display: flex; flex-direction: column;
+        min-height: min(72vh, 640px); padding: 20px 18px 16px;
+        color: var(--sigil-ink); text-align: center;
+      }
+      .splash-crest { margin: 2px auto 0; line-height: 0; color: var(--gold-hi); filter: drop-shadow(0 3px 6px rgba(0, 0, 0, .55)); }
+      .splash-crest svg { width: 54px; height: 40px; }
+      .splash-studio {
+        margin: 6px 0 0; font-size: .66rem; letter-spacing: .34em; text-transform: uppercase;
+        /* 0313: .78 alpha over the splash painting measured 2.70:1; the studio
+           line is not decoration, it is the credit, so it gets real ink. */
+        color: rgba(250, 240, 220, .97); font-weight: 600;
+      }
+      .splash-title {
+        font-family: "Marcellus", Georgia, serif; font-weight: 400;
+        margin: 6px 0 0; font-size: clamp(1.9rem, 8.6vw, 2.9rem); line-height: 1.02;
+        letter-spacing: .09em; text-transform: uppercase;
+        color: #fdf6e6; text-shadow: 0 2px 0 rgba(0, 0, 0, .55), 0 0 26px rgba(255, 176, 96, .35);
+      }
+      .splash-tagline {
+        margin: 7px 0 0; font-family: "Marcellus", Georgia, serif; font-style: italic;
+        font-size: clamp(.86rem, 3.4vw, 1.02rem); letter-spacing: .06em;
+        color: rgba(246, 232, 208, .92);
+      }
+      .splash-banners { position: absolute; left: 0; right: 0; top: 44%; pointer-events: none; }
+      .splash-banner { position: absolute; top: 0; width: 46px; line-height: 0; filter: drop-shadow(0 6px 10px rgba(0, 0, 0, .55)); }
+      .splash-banner.left { left: 6px; color: #9fc4ea; }
+      .splash-banner.right { right: 6px; color: #ff9a5c; }
+      .splash-banner svg { width: 100%; height: auto; }
+      .splash-menu { margin: auto auto 0; width: 100%; max-width: 300px; display: grid; gap: 8px; }
+      .splash-btn {
+        font: inherit; font-weight: 700; letter-spacing: .12em; text-transform: uppercase;
+        font-size: .9rem; padding: 13px 14px; min-height: 3rem; cursor: pointer;
+        color: #f7edda; background: rgba(18, 20, 26, .58);
+        border: 1px solid rgba(224, 196, 140, .42); border-radius: 3px;
+        backdrop-filter: blur(2px);
+        box-shadow: inset 0 1px 0 rgba(255, 240, 210, .12), 0 2px 10px rgba(0, 0, 0, .35);
+        transition: background .12s ease, border-color .12s ease, transform .08s ease;
+      }
+      .splash-btn:active { transform: translateY(1px); }
+      .splash-btn:hover { border-color: rgba(238, 214, 162, .78); background: rgba(30, 32, 40, .72); }
+      .splash-btn.primary {
+        background: linear-gradient(180deg, rgba(196, 152, 78, .96), rgba(146, 104, 44, .96));
+        border-color: #e8cd92; color: #1c130a;
+        text-shadow: 0 1px 0 rgba(255, 246, 224, .45);
+        box-shadow: inset 0 1px 0 rgba(255, 248, 226, .65), 0 3px 12px rgba(0, 0, 0, .45);
+      }
+      .splash-btn.primary:hover { background: linear-gradient(180deg, #d8ac60, #a2752f); }
+      .splash-foot {
+        display: flex; align-items: center; justify-content: center; gap: 12px;
+        margin: 12px 0 0; font-size: .66rem; letter-spacing: .08em;
+        color: rgba(236, 222, 198, .68); flex-wrap: wrap;
+      }
+      .splash-foot .mute {
+        font: inherit; font-size: .66rem; letter-spacing: .1em; text-transform: uppercase;
+        color: inherit; background: transparent; border: 1px solid rgba(224, 196, 140, .35);
+        /* A real touch target on a phone: the footer text can be small, the
+           control may not be (review finding 1, 0308). */
+        border-radius: 999px; padding: 8px 12px; min-height: 2.75rem; cursor: pointer;
+      }
+      .splash-foot .mute[aria-pressed="true"] { color: rgba(255, 200, 150, .95); border-color: rgba(255, 176, 96, .6); }
+      /* 0330: the version mark. Absolute so it never reflows the menu; the
+         splash panel behind it is dark at every width, and the .85 alpha ink
+         measures well above 4.5:1 on it in both colour schemes. */
+      .splash-ver {
+        position: absolute; right: 12px; bottom: 3px; z-index: 3;
+        font-size: .62rem; letter-spacing: .13em; text-transform: uppercase;
+        color: rgba(240, 228, 206, .88);
+        text-shadow: 0 1px 2px rgba(0, 0, 0, .8);
+        pointer-events: none;
+      }
+
+      /* ---- The capital-fall moment ---- */
+      .fall { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; pointer-events: none; }
+      .fall.hidden { display: none; }
+      .fall-backdrop {
+        position: absolute; inset: 0;
+        background:
+          radial-gradient(circle at 50% 46%, var(--fall-glow, rgba(255, 150, 70, .35)), transparent 62%);
+        opacity: 1; transition: opacity .8s ease;
+      }
+      .fall.won { --fall-glow: rgba(126, 170, 224, .42); --fall-edge: #cfe3f5; --fall-ink: #f2f8ff; }
+      .fall.lost { --fall-glow: rgba(226, 90, 44, .45); --fall-edge: #ff9a5c; --fall-ink: #ffeee2; }
+      .fall.side-nord.won, .fall.side-nord.lost { --fall-glow: rgba(126, 170, 224, .40); }
+      .fall.side-ember { --fall-glow: rgba(255, 122, 51, .42); }
+      .fallcard {
+        position: relative; pointer-events: auto; text-align: center;
+        width: min(92vw, 420px); padding: 22px 20px 18px;
+        border-radius: 4px; border: 1px solid rgba(240, 214, 164, .55);
+        background: linear-gradient(180deg, rgba(14, 14, 18, .93), rgba(8, 8, 11, .97));
+        color: var(--fall-ink, #f7ecd8);
+        box-shadow: 0 24px 60px rgba(0, 0, 0, .65), inset 0 0 0 1px rgba(255, 236, 196, .16);
+        animation: fall-card-in .55s cubic-bezier(.16, .84, .32, 1) both;
+        transition: transform .55s ease, opacity .55s ease, padding .55s ease;
+      }
+      .fallcard::before, .fallcard::after {
+        content: ""; position: absolute; left: 8px; right: 8px; height: 1px;
+        background: linear-gradient(90deg, transparent, rgba(232, 200, 140, .7), transparent);
+      }
+      .fallcard::before { top: 6px; }
+      .fallcard::after { bottom: 6px; }
+      .fall-seal { line-height: 0; margin: 0 auto 8px; color: var(--fall-edge, #ffb27a); animation: fall-seal .9s ease-out both; }
+      .fall-seal svg { width: 46px; height: 46px; filter: drop-shadow(0 0 10px var(--fall-glow, rgba(255, 150, 70, .6))); }
+      .fall-kicker { margin: 0; font-size: .64rem; letter-spacing: .34em; text-transform: uppercase; color: rgba(238, 220, 190, .72); }
+      .fall-title {
+        font-family: "Marcellus", Georgia, serif; font-weight: 400;
+        margin: 6px 0 0; font-size: clamp(1.18rem, 5.4vw, 1.62rem); line-height: 1.14;
+        letter-spacing: .06em; color: var(--fall-ink, #fff6e6);
+        animation: fall-title .9s ease-out both;
+      }
+      .fall-victor {
+        margin: 9px 0 0; font-family: "Marcellus", Georgia, serif; font-style: italic;
+        font-size: .96rem; color: var(--fall-edge, #ffc79a);
+      }
+      .fall-dismiss {
+        margin-top: 14px; width: 100%;
+        background: transparent; color: inherit; border: 1px solid rgba(232, 200, 140, .55);
+        letter-spacing: .12em; text-transform: uppercase; font-size: .72rem;
+      }
+      .fall.settled .fall-backdrop { opacity: 0; }
+      .fall.settled { align-items: flex-end; }
+      .fall.settled .fallcard {
+        transform: translateY(6px) scale(.82); opacity: .96; padding: 10px 14px 8px;
+        width: min(92vw, 380px); margin-bottom: 12px;
+      }
+      .fall.settled .fall-seal, .fall.settled .fall-kicker, .fall.settled .fall-victor { display: none; }
+      .fall.settled .fall-title { font-size: .92rem; animation: none; }
+      .fall.settled .fall-dismiss { margin-top: 8px; font-size: .66rem; padding: 6px; min-height: 2rem; }
+      @keyframes fall-card-in { from { opacity: 0; transform: translateY(14px) scale(.94); } to { opacity: 1; transform: none; } }
+      @keyframes fall-seal { 0% { opacity: 0; transform: scale(.4); } 60% { opacity: 1; transform: scale(1.14); } 100% { transform: none; } }
+      @keyframes fall-title { 0% { opacity: 0; letter-spacing: .30em; } 100% { opacity: 1; letter-spacing: .06em; } }
+      @media (prefers-reduced-motion: reduce) {
+        .fallcard, .fall-seal, .fall-title, .splash-embers, .splash-frost { animation: none; }
+      }
+      /* The fallen capital tile flares in the victor's colours for a beat. */
+      .tile.fallflare { animation: fall-flare 2.4s ease-out both; z-index: 3; }
+      @keyframes fall-flare {
+        0% { box-shadow: inset 0 0 0 3px var(--gold-hi), 0 0 0 rgba(255, 214, 140, 0); }
+        25% { box-shadow: inset 0 0 0 3px #fff4d8, 0 0 26px 10px rgba(255, 206, 130, .85); }
+        100% { box-shadow: inset 0 0 0 2px var(--gold-hi), 0 0 0 rgba(255, 214, 140, 0); }
+      }
+      @media (prefers-reduced-motion: reduce) { .tile.fallflare { animation: none; } }
+
+      /* ============ 0367: board drama (visual only) ============
+         Part C/D. Three rules hold this layer together:
+           1. Decoration only. Every effect is driven by an engine event that has
+              ALREADY happened; nothing here writes state, changes when a legal move
+              happens, or reveals a tile early.
+           2. One gate: dramaEnabled() (the Settings switch, default On, with
+              prefers-reduced-motion as the un-chosen default). Off builds no nodes
+              at all, so the board renders exactly as the 0364 build did.
+           3. Animate transform/opacity only, never layout. */
+      .fx-layer { position: absolute; inset: 0; pointer-events: none; z-index: 6; overflow: visible; }
+      .fx { position: absolute; pointer-events: none; }
+      .fx-tile { border-radius: 3px; }
+      /* 1. assault rounds: dice clash, damage floats, tile shake */
+      .fx-dice {
+        display: flex; align-items: center; justify-content: center; gap: 5px;
+        transform: translate(-50%, -50%); animation: fx-clash-in .9s ease-out both;
+      }
+      .fx-die {
+        width: 28px; height: 28px; border-radius: 6px; background: #f7eeda; color: #241c10;
+        display: grid; place-items: center; font: 700 1rem/1 "Marcellus", Georgia, serif;
+        box-shadow: 0 2px 6px rgba(0, 0, 0, .5);
+      }
+      .fx-die.atk { border: 2px solid var(--nord); }
+      .fx-die.def { border: 2px solid var(--ember); }
+      .fx-total {
+        font: 700 .82rem/1.1 "Marcellus", Georgia, serif; padding: 3px 5px; border-radius: 4px;
+        background: rgba(10, 8, 6, .86); color: #fdf6e6; box-shadow: 0 1px 4px rgba(0, 0, 0, .5);
+      }
+      .fx-total.vs { background: none; box-shadow: none; color: #e8d3a4; font-size: .7rem; }
+      @keyframes fx-clash-in {
+        0% { opacity: 0; transform: translate(-50%, -50%) scale(.55); }
+        30% { opacity: 1; }
+        100% { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+      }
+      .fx-shake { animation: fx-shake .5s ease-in-out both; }
+      @keyframes fx-shake {
+        0%, 100% { transform: translateX(0); }
+        25% { transform: translateX(-3px); }
+        55% { transform: translateX(3px); }
+        80% { transform: translateX(-1px); }
+      }
+      .fx-float {
+        transform: translate(-50%, -50%); font: 700 .95rem/1 "Marcellus", Georgia, serif;
+        color: #ffd9cf; text-shadow: 0 2px 5px rgba(0, 0, 0, .75);
+        animation: fx-float-up 1.15s ease-out both; white-space: nowrap;
+      }
+      .fx-float.up { color: #b8e6a0; }
+      @keyframes fx-float-up {
+        0% { opacity: 0; transform: translate(-50%, -40%) scale(.82); }
+        22% { opacity: 1; }
+        100% { opacity: 0; transform: translate(-50%, -200%) scale(1.06); }
+      }
+      /* 2. capture: the winner's banner plants and their colour washes over */
+      /* 0393: the capture beat is capped at 600 ms (task 0393 criterion 2), so the
+         wash, the banner and the clash all finish inside it. The barbarian variant
+         is the same beat in crimson -- one timing, two hues, so the two captures
+         cannot drift apart. */
+      .fx-wash { border-radius: 3px; animation: fx-wash .45s ease-out both; }
+      .fx-wash.nord { background: radial-gradient(circle at 50% 50%, rgba(94, 150, 214, .85), rgba(94, 150, 214, 0) 70%); }
+      .fx-wash.ember { background: radial-gradient(circle at 50% 50%, rgba(226, 108, 62, .85), rgba(226, 108, 62, 0) 70%); }
+      .fx-wash.barb { background: radial-gradient(circle at 50% 50%, rgba(196, 46, 30, .9), rgba(150, 26, 20, 0) 72%); }
+      @keyframes fx-wash {
+        0% { opacity: 0; transform: scale(.35); }
+        40% { opacity: .95; }
+        100% { opacity: 0; transform: scale(1.3); }
+      }
+      .fx-banner {
+        transform: translate(-50%, -50%); padding: 4px 8px; border-radius: 3px;
+        font: 700 .68rem/1.1 "Marcellus", Georgia, serif; letter-spacing: .1em;
+        color: #fff8e8; white-space: nowrap; animation: fx-plant .6s ease-out both;
+      }
+      .fx-banner.nord { background: linear-gradient(160deg, #2f4f74, #16283c); box-shadow: inset 0 0 0 1px var(--nord), 0 3px 10px rgba(0, 0, 0, .5); }
+      .fx-banner.ember { background: linear-gradient(160deg, #7a3418, #3a150a); box-shadow: inset 0 0 0 1px var(--ember), 0 3px 10px rgba(0, 0, 0, .5); }
+      .fx-banner.barb { background: linear-gradient(160deg, #7d1c12, #340a06); box-shadow: inset 0 0 0 1px #e2563c, 0 3px 10px rgba(0, 0, 0, .55); }
+      @keyframes fx-plant {
+        0% { opacity: 0; transform: translate(-50%, -170%) scale(.7); }
+        35% { opacity: 1; transform: translate(-50%, -50%) scale(1.08); }
+        55% { transform: translate(-50%, -50%) scale(1); }
+        100% { opacity: 0; transform: translate(-50%, -50%) scale(1); }
+      }
+      /* 3. treasure claim */
+      .fx-burst {
+        border-radius: 50%; background: radial-gradient(circle, rgba(255, 226, 150, .95), rgba(255, 196, 92, .35) 45%, rgba(255, 196, 92, 0) 72%);
+        animation: fx-burst 1s ease-out both;
+      }
+      @keyframes fx-burst {
+        0% { opacity: 0; transform: scale(.2); }
+        35% { opacity: 1; }
+        100% { opacity: 0; transform: scale(1.5); }
+      }
+      /* 0393: the clash ring that rides the barbarian takeover -- the tile "hits". */
+      .fx-burst.barb { background: radial-gradient(circle, rgba(255, 170, 120, .95), rgba(196, 46, 30, .4) 45%, rgba(150, 26, 20, 0) 72%); animation-duration: .55s; }
+      .fx-float.gold { color: #ffe6a6; }
+      /* 4. barbarian camp revealed */
+      .fx-pulse-barb {
+        border-radius: 3px; box-shadow: inset 0 0 0 2px rgba(226, 70, 50, .9);
+        animation: fx-pulse-barb 1.1s ease-out both;
+      }
+      @keyframes fx-pulse-barb {
+        0% { opacity: 0; transform: scale(.9); }
+        30% { opacity: 1; }
+        100% { opacity: 0; transform: scale(1.08); }
+      }
+      /* 4b. 0368 Part C: the ENCOUNTER flash. Stephen asked for the red flash to
+         hold long enough to read: 1000 ms, two pulses, on the tile the assault
+         lands on. It fires for a barbarian space (the case he named) and for an
+         enemy stack (the same "we are fighting here" beat), and it is built from
+         the battle line the engine logged, so it can only describe a fight that
+         already resolved. */
+      .fx-encounter {
+        border-radius: 5px;
+        background: rgba(232, 74, 48, .26);
+        box-shadow: inset 0 0 0 3px rgba(232, 74, 48, .95), inset 0 0 26px rgba(232, 74, 48, .55);
+        animation: fx-encounter 1s ease-out both;
+      }
+      .fx-encounter.stack {
+        background: rgba(255, 132, 60, .26);
+        box-shadow: inset 0 0 0 3px rgba(255, 150, 78, .95), inset 0 0 26px rgba(255, 132, 60, .5);
+      }
+      @keyframes fx-encounter {
+        0%   { opacity: 0; }
+        12%  { opacity: 1; }
+        46%  { opacity: .25; }
+        64%  { opacity: 1; }
+        100% { opacity: 0; }
+      }
+      /* 5. fog flip: newly revealed tiles fade in with an ink wash */
+      .tile.fx-fog-in { animation: fx-fog-in .55s ease-out both; }
+      @keyframes fx-fog-in { from { opacity: .25; filter: saturate(.5); } to { opacity: 1; filter: none; } }
+      /* 6. movement: 0368 Part B -- the "who moved" dot is GONE. Stephen: "I don't
+         know that it's needed and it just seems like extra stuff." It flashed too
+         quickly to read, and an enemy stack's dot rendered through fog of war
+         (leaking the position of a stack that had just moved on an unrevealed
+         tile). No movement indicator is drawn at all now; the rule's own result --
+         the counters moving -- is the only cue. */
+      /* 7. income tick */
+      /* 0373 Part D: the income tally was a fixed pale green (#cfe0a8) on the player
+         card, which measures 1.07:1 against the pale card field -- effectively
+         invisible. It now uses the theme's own ink, which is the one colour the card
+         is guaranteed to contrast with in both themes, with a soft gold plate behind
+         it so the number still reads as gold rather than as body text. */
+      .inc {
+        font-style: normal; font-size: .74rem; font-weight: 700; color: var(--ink);
+        margin-left: 4px; padding: 0 5px; border-radius: 999px;
+        background: color-mix(in srgb, var(--gold) 26%, transparent);
+      }
+      .fx-goldfloat {
+        display: inline-block; margin-left: 4px; font: 700 .74rem/1 "Marcellus", Georgia, serif;
+        color: #ffe6a6; animation: fx-goldfloat 1.1s ease-out both;
+      }
+      @keyframes fx-goldfloat {
+        0% { opacity: 0; transform: translateY(4px); }
+        25% { opacity: 1; }
+        100% { opacity: 0; transform: translateY(-12px); }
+      }
+      /* 8. capital pressure: a soft glow on a reachable enemy capital */
+      .tile.cap-pressure { animation: fx-cap-pressure 2.4s ease-in-out infinite; }
+      @keyframes fx-cap-pressure {
+        0%, 100% { box-shadow: inset 0 0 0 2px rgba(255, 214, 140, .55), 0 0 8px rgba(255, 206, 130, .35); }
+        50% { box-shadow: inset 0 0 0 2px rgba(255, 232, 180, .95), 0 0 18px rgba(255, 206, 130, .75); }
+      }
+      /* 9. ambient: held tiles breathe (opacity only, no layout) */
+      .drama-on .tile.owned-nord { animation: fx-frost-breathe 7s ease-in-out infinite; }
+      .drama-on .tile.owned-ember { animation: fx-ember-breathe 5.5s ease-in-out infinite; }
+      @keyframes fx-frost-breathe { 0%, 100% { opacity: .94; } 50% { opacity: 1; } }
+      @keyframes fx-ember-breathe { 0%, 100% { opacity: .94; } 50% { opacity: 1; } }
+
+:root {
+        --art-board_backdrop: url("../art/board-backdrop.3b9f30b331.webp");
+        --art-tile_capital_ember: url("../art/tile-capital-ember.1a88238c47.webp");
+        --art-tile_capital_nord: url("../art/tile-capital-nord.d8700be020.webp");
+        --art-tile_fog: url("../art/tile-fog.ff8a6d9d77.webp");
+        --art-tile_hills: url("../art/tile-hills.f3288bd1b9.webp");
+        --art-tile_plains: url("../art/tile-plains.7627fa3720.webp");
+        --art-tile_town: url("../art/tile-town.8299293d08.webp");
+        --art-tile_treasure: url("../art/tile-treasure.0842226c26.webp");
+        --art-tile_camp: url("../art/tile-camp.df5df89c79.webp");
+        --art-fall_emberhold: url("../art/fall-emberhold.ebea9f697a.webp");
+        --art-fall_frosthold: url("../art/fall-frosthold.f718071072.webp");
+        --art-splash_alt: url("../art/splash-alt.016c1e4c8f.webp");
+      }
+      /* ==================================================================
+         0310 — the painted art set. The art is a ground layer only: every
+         control, label, coordinate and game number stays a real element
+         drawn above it, and readability always wins over the painting.
+         ================================================================== */
+      .splash-art-img {
+        position: absolute; inset: 0; width: 100%; height: 100%;
+        object-fit: cover; object-position: 50% 50%; display: block;
+      }
+      /* The painting is busy at the crown and the foot: a scrim at both ends
+         keeps the title block and the menu legible without hiding the art. */
+      .splash-art::after {
+        background:
+          linear-gradient(180deg, rgba(4, 6, 11, .46) 0%, rgba(4, 6, 11, .14) 24%,
+            rgba(4, 6, 11, .28) 54%, rgba(4, 6, 11, .84) 80%, rgba(4, 6, 11, .96) 100%);
+      }
+      .splash-title { text-shadow: 0 2px 0 rgba(0, 0, 0, .72), 0 0 30px rgba(0, 0, 0, .8), 0 0 12px rgba(255, 176, 96, .3); }
+      .splash-tagline, .splash-studio { text-shadow: 0 1px 3px rgba(0, 0, 0, .9); }
+
+      /* ---- Emblems: the painted shields replace the flat sigils ---- */
+      .emblem-img { display: block; width: 100%; height: 100%; object-fit: contain; }
+      [data-emblem] { line-height: 0; }
+      .splash-crest { width: 52px; height: 52px; }
+      .splash-crest .emblem-img { filter: drop-shadow(0 3px 7px rgba(0, 0, 0, .6)); }
+      .side .fhead .crest { width: 24px; height: 24px; }
+      .banner-emblem { width: 20px; height: 20px; }
+      .tile .sigil { width: 15px; height: 15px; opacity: .92; }
+      .tile.cap-nord .sigil, .tile.cap-ember .sigil { width: 21px; height: 21px; opacity: .95; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .6)); }
+      .fall-seal { width: 46px; height: 46px; margin: 0 auto 8px; }
+      .fall-seal .emblem-img { filter: drop-shadow(0 0 10px var(--fall-glow, rgba(255, 150, 70, .6))); }
+      .splash-banner { width: 46px; }
+
+      /* ---- The board: the painted battlefield map under the real grid ---- */
+      .board {
+        background-color: #14110c;
+        background-image:
+          linear-gradient(rgba(8, 7, 5, .22), rgba(8, 7, 5, .38)),
+          var(--art-board_backdrop);
+        background-size: cover, cover;
+        background-position: 50% 50%, 50% 50%;
+        background-repeat: no-repeat;
+        border: 1px solid rgba(200, 164, 90, .38);
+        box-shadow: inset 0 0 18px rgba(0, 0, 0, .72);
+      }
+      /* Plains and hills are the drawn ground itself: a light tint, so the
+         painted map reads through and the real grid lines stay the crisp
+         thing on the board. */
+      .tile { background-color: rgba(26, 30, 16, .20); }
+      /* The paper theme painted plains and hills with white washes; over a
+         painting those washes turn the ground white. Dark, sparse texture now,
+         so the painted map is the ground and the tiles are tiles on it. */
+      .tile.plains {
+        background-color: rgba(30, 38, 16, .30);
+        background-image:
+          repeating-linear-gradient(112deg, rgba(86, 104, 48, .18) 0 1px, transparent 1px 7px),
+          repeating-linear-gradient(68deg, rgba(86, 104, 48, .10) 0 1px, transparent 1px 10px),
+          radial-gradient(ellipse at 32% 12%, rgba(255, 255, 224, .10), transparent 58%);
+      }
+      .tile.hills {
+        background-color: rgba(40, 46, 24, .34);
+        background-image:
+          repeating-radial-gradient(ellipse 90% 60% at 50% 118%, rgba(64, 78, 34, .34) 0 2px, transparent 3px 9px),
+          radial-gradient(ellipse at 68% 34%, rgba(255, 250, 220, .12), transparent 60%);
+      }
+      .tile.town, .tile.treasure, .tile.camp, .tile.cap-nord, .tile.cap-ember {
+        background-size: cover; background-position: 50% 50%; background-repeat: no-repeat;
+      }
+      .tile.town {
+        background-color: #6a5228;
+        background-image: linear-gradient(rgba(20, 14, 6, .16), rgba(20, 14, 6, .28)), var(--art-tile_town);
+      }
+      .tile.treasure {
+        background-color: #5e4a20;
+        background-image: linear-gradient(rgba(24, 16, 4, .14), rgba(24, 16, 4, .26)), var(--art-tile_treasure);
+      }
+      .tile.camp {
+        background-color: #3c2a18;
+        background-image: linear-gradient(rgba(26, 12, 6, .22), rgba(26, 12, 6, .34)), var(--art-tile_camp);
+      }
+      /* Capitals: the painted town art under a court scrim, the court's painted
+         shield, and a gilt ring — painted, not a flat shape. */
+      .tile.cap-nord {
+        background-color: #24384f;
+        background-image: linear-gradient(rgba(10, 22, 40, .34), rgba(6, 12, 22, .48)), var(--art-tile_town);
+        box-shadow: inset 0 0 0 1px rgba(207, 227, 245, .55), inset 0 -3px 6px rgba(0, 0, 0, .3);
+      }
+      .tile.cap-ember {
+        background-color: #4a2418;
+        background-image: linear-gradient(rgba(52, 16, 8, .34), rgba(22, 8, 4, .5)), var(--art-tile_town);
+        box-shadow: inset 0 0 0 1px rgba(255, 170, 120, .5), inset 0 -3px 6px rgba(0, 0, 0, .3);
+      }
+      /* Text over the paintings. Every tile now sits on art whose value range is
+         wide, so the label gets a light ink and a dark chip, and the counters get
+         a drop shadow: the label can never be swallowed by the picture. */
+      .tile .coord { color: #fdf6e6; text-shadow: 0 1px 2px rgba(0, 0, 0, .95); }
+      .tile .tname {
+        color: #fdf6e6; text-shadow: 0 1px 2px rgba(0, 0, 0, .95);
+        background: rgba(10, 8, 6, .58); border-radius: 3px; padding: 0 3px;
+      }
+      .tile .glyph { filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .9)); }
+      .tile .militia { color: #1c1509; }
+      .tile .armies { border-color: rgba(0, 0, 0, .6); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .35), 0 1px 3px rgba(0, 0, 0, .6); }
+      /* Fog: the same painted ground, gone dark — a face-down tile in the art's
+         own register rather than a grey chip. */
+      .tile.fog {
+        background-color: #14120e;
+        background-image:
+          linear-gradient(rgba(12, 11, 9, .80), rgba(12, 11, 9, .86)),
+          var(--art-board_backdrop);
+        background-size: cover; background-position: 50% 50%; background-repeat: no-repeat;
+      }
+
+      /* ---- The capital-fall moment: each capital falls in its own painting ---- */
+      .fall[data-capital="emberhold"] .fall-backdrop,
+      .fall[data-capital="frosthold"] .fall-backdrop {
+        background-size: cover; background-position: 50% 32%; background-repeat: no-repeat;
+        /* The scoreboard and the top of the field keep their own light: the
+           painting rises from the foot of the screen instead of blanking the
+           state the player is reading. */
+        -webkit-mask-image: linear-gradient(180deg, transparent 0%, transparent 18%, rgba(0, 0, 0, .55) 27%, #000 38%);
+        mask-image: linear-gradient(180deg, transparent 0%, transparent 18%, rgba(0, 0, 0, .55) 27%, #000 38%);
+      }
+      .fall[data-capital="emberhold"] .fall-backdrop {
+        background-image:
+          radial-gradient(circle at 50% 42%, rgba(255, 130, 60, .26), transparent 60%),
+          linear-gradient(180deg, rgba(6, 4, 4, .04) 0%, rgba(6, 4, 4, .12) 26%, rgba(6, 4, 4, .34) 62%, rgba(6, 4, 4, .52) 92%),
+          var(--art-fall_emberhold);
+      }
+      .fall[data-capital="frosthold"] .fall-backdrop {
+        background-image:
+          radial-gradient(circle at 50% 42%, rgba(126, 170, 224, .24), transparent 60%),
+          linear-gradient(180deg, rgba(4, 6, 10, .04) 0%, rgba(4, 6, 10, .12) 26%, rgba(4, 6, 10, .34) 62%, rgba(4, 6, 10, .52) 92%),
+          var(--art-fall_frosthold);
+      }
+
+      /* ---- Menus and the rulebook: painted paper, scrim panels behind text ---- */
+      .lid, .menu-card, .opp-card {
+        /* Literal fallbacks, not bare var() references: a theme that failed to
+           define --panel would resolve var(--panel) to nothing and the panel
+           would go transparent under the painting. The panel stays opaque. */
+        background-color: var(--panel, #f8eed7);
+        background-image:
+          linear-gradient(color-mix(in srgb, var(--panel, #f8eed7) 90%, transparent),
+                          color-mix(in srgb, var(--panel-2, #ecdbb6) 93%, transparent)),
+          var(--art-splash_alt);
+        background-size: cover, cover;
+        background-position: 50% 40%, 50% 42%;
+        background-repeat: no-repeat;
+      }
+      .docs {
+        background-color: var(--panel, #f8eed7);
+        background: color-mix(in srgb, var(--panel, #f8eed7) 94%, transparent);
+        border: 1px solid var(--rule); border-radius: 12px;
+        padding: 12px 14px 16px;
+        box-shadow: var(--card-shadow);
+      }
+      /* ---- 0313: dark-scheme contrast pass (Stephen's playtest) ----
+         The dark scheme was coloured by reasoning, not measurement. Two faults
+         it carried: the page's paper halo (a 55% white radial at the top) was
+         never re-tinted for dark, so the scoreboard's middle column sat on a
+         grey wash; and the Nordhold panel kept its LIGHT steel gradient while
+         the dark scheme had already switched that panel's ink to navy — dark
+         text on the dark half of the gradient (1.33:1 on the army counters).
+         The Nordhold panel is now a dark steel panel with light ink, the mirror
+         of the Ember Court panel, so both courts read on a dark ground. */
+      @media (prefers-color-scheme: dark) {
+        body {
+          background:
+            radial-gradient(ellipse at 50% -10%, rgba(226, 180, 120, .07), transparent 60%),
+            repeating-linear-gradient(90deg, rgba(0, 0, 0, .18) 0 2px, transparent 2px 5px),
+            repeating-linear-gradient(0deg, rgba(0, 0, 0, .14) 0 2px, transparent 2px 6px),
+            linear-gradient(var(--bg), var(--bg-deep));
+        }
+        .side.nord {
+          background:
+            linear-gradient(168deg, rgba(180, 214, 255, .12), transparent 46%),
+            linear-gradient(160deg, #24384e, #1a2b3d 55%, #12202e);
+          border-color: #46678c; border-top: 3px solid var(--nord);
+          box-shadow: inset 0 1px 0 rgba(190, 220, 255, .18), inset 0 0 0 1px rgba(120, 160, 200, .32), 0 3px 9px rgba(0, 0, 0, .5);
+        }
+        .side.nord .fhead h2 { color: #d6e6f7; }
+        .side.nord .capname { color: #b7cde4; opacity: .92; }
+        .side.nord .nums { color: #b9d0e6; }
+        .side.nord .nums b { color: #f4f9ff; }
+        .side.nord .crest { color: #8fb6e2; }
+        .side.nord::after { border-color: rgba(150, 190, 230, .28); }
+      }
+
+      /* ==================================================================
+         0315 — the splash beat and the painted home flow.
+
+         Stephen's terminology, used everywhere here: the SPLASH is the
+         momentary opening beat (the full painted picture, no buttons); the
+         MENU is the title screen at #/intro with the buttons on it; the flat
+         #/menu card screen is retired and #/menu redirects to the menu.
+         ================================================================== */
+
+      /* ---- the opening beat: picture in, hold, menu in over it ---- */
+      #screen-intro .splash.seq .splash-art-img,
+      #screen-intro .splash.seq .splash-art::after {
+        animation: splash-art-in 900ms ease-out both;
+      }
+      #screen-intro .splash.seq .splash-ui > * { opacity: 0; }
+      #screen-intro .splash.seq.seq-ui .splash-ui > * {
+        animation: splash-ui-in 850ms cubic-bezier(.22, .61, .36, 1) both;
+      }
+      #screen-intro .splash.seq.seq-ui .splash-ui > *:nth-child(1) { animation-delay: 0ms; }
+      #screen-intro .splash.seq.seq-ui .splash-ui > *:nth-child(2) { animation-delay: 90ms; }
+      #screen-intro .splash.seq.seq-ui .splash-ui > *:nth-child(3) { animation-delay: 160ms; }
+      #screen-intro .splash.seq.seq-ui .splash-ui > *:nth-child(4) { animation-delay: 230ms; }
+      #screen-intro .splash.seq.seq-ui .splash-ui > *:nth-child(5) { animation-delay: 300ms; }
+      #screen-intro .splash.seq.seq-ui .splash-ui > *:nth-child(6) { animation-delay: 370ms; }
+      #screen-intro .splash.seq.seq-ui .splash-ui > *:nth-child(7) { animation-delay: 440ms; }
+      /* While the beat plays the interface is inert, so a tap to skip can
+         never also press an invisible button; the finished state restores it. */
+      #screen-intro .splash.seq:not(.seq-done) .splash-ui { pointer-events: none; }
+      #screen-intro .splash.seq.seq-done .splash-art-img,
+      #screen-intro .splash.seq.seq-done .splash-art::after,
+      #screen-intro .splash.seq.seq-done .splash-ui > * {
+        animation: none; opacity: 1;
+      }
+      @keyframes splash-art-in { from { opacity: 0; } to { opacity: 1; } }
+      @keyframes splash-ui-in {
+        from { opacity: 0; transform: translateY(6px); }
+        to { opacity: 1; transform: none; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #screen-intro .splash.seq .splash-art-img,
+        #screen-intro .splash.seq .splash-art::after,
+        #screen-intro .splash.seq.seq-ui .splash-ui > * {
+          animation: none !important; opacity: 1 !important; transform: none !important;
+        }
+      }
+
+      /* ---- the home flow wears the painting ---- */
+      #screen-play, #screen-settings, #screen-docs {
+        position: relative; margin: 10px 0 0; padding: 14px 12px 16px;
+        border: 1px solid rgba(200, 164, 90, .42); border-radius: 14px;
+        background-color: #17110b;
+        background-image:
+          linear-gradient(180deg, rgba(9, 7, 5, .80) 0%, rgba(9, 7, 5, .88) 42%, rgba(9, 7, 5, .93) 100%),
+          var(--art-board_backdrop);
+        background-size: cover, cover;
+        background-position: 50% 100%, 50% 50%;
+        background-repeat: no-repeat;
+        box-shadow: 0 12px 30px rgba(20, 12, 4, .38), inset 0 0 0 1px rgba(255, 234, 190, .10);
+      }
+      #screen-play::after, #screen-settings::after, #screen-docs::after {
+        content: ""; position: absolute; inset: 6px; pointer-events: none;
+        border: 1px solid rgba(200, 164, 90, .26); border-radius: 10px;
+      }
+      #screen-play > *, #screen-settings > *, #screen-docs > * { position: relative; z-index: 1; }
+      /* The heading rides on the painting, so it takes the splash's ink; the
+         cards below keep their paper stock and its dark ink. */
+      #screen-play .screenhead h1, #screen-settings .screenhead h1, #screen-docs .screenhead h1 {
+        color: var(--sigil-ink); text-shadow: 0 2px 0 rgba(0, 0, 0, .6), 0 0 18px rgba(0, 0, 0, .7);
+        font-family: "Marcellus", Georgia, serif; font-weight: 400; letter-spacing: .06em;
+      }
+      #screen-play .screenhead .sub, #screen-settings .screenhead .sub, #screen-docs .screenhead .sub {
+        color: rgba(246, 236, 216, .93); text-shadow: 0 1px 3px rgba(0, 0, 0, .85);
+      }
+      /* Cards in the paper material, with the gilt keyline the menu carries. */
+      #screen-play .panel, #screen-settings .panel, #screen-docs .docs {
+        background-color: var(--panel, #f8eed7);
+        background-image:
+          linear-gradient(color-mix(in srgb, var(--panel, #f8eed7) 92%, transparent),
+                          color-mix(in srgb, var(--panel-2, #ecdbb6) 95%, transparent)),
+          var(--art-splash_alt);
+        background-size: cover, cover;
+        background-position: 50% 42%, 50% 42%;
+        background-repeat: no-repeat;
+        border: 1px solid rgba(200, 164, 90, .55);
+        box-shadow: var(--card-shadow), 0 6px 16px rgba(0, 0, 0, .30);
+      }
+      #screen-play .opp-card, #screen-settings .btn, #screen-docs .btn { border-color: rgba(200, 164, 90, .55); }
+      /* Text that sits straight on the painted shell (not on a paper card)
+         takes the splash's ink: --ink-soft is paper ink and reads 2.8:1 here. */
+      #screen-play .lid-foot, #screen-settings .lid-foot, #screen-docs .lid-foot,
+      #screen-play .legend, #screen-settings .legend, #screen-docs .legend,
+      #screen-play .statusline, #screen-settings .statusline {
+        color: rgba(246, 236, 216, .95); text-shadow: 0 1px 3px rgba(0, 0, 0, .9);
+      }
+      #screen-play .legend b, #screen-settings .legend b { color: #fdf6e6; }
+      #screen-play .opp-card b { color: var(--ink); }
+      /* Dark scheme: the paper stock is dark, so the shell's scrim lifts a
+         little and the gilt keyline carries the frame instead of a shadow. */
+      @media (prefers-color-scheme: dark) {
+        #screen-play, #screen-settings, #screen-docs {
+          background-image:
+            linear-gradient(180deg, rgba(6, 5, 4, .86) 0%, rgba(6, 5, 4, .92) 42%, rgba(6, 5, 4, .95) 100%),
+            var(--art-board_backdrop);
+        }
+      }
+      @media (max-width: 430px) {
+        #screen-play, #screen-settings, #screen-docs { padding: 12px 9px 14px; border-radius: 12px; }
+      }
+      /* 0323: the selected difficulty has to read at a glance, before the
+         description line is read. The marker is an OUTLINE, so switching it on
+         and off cannot change the button's box or move the description under
+         it; the plate is a gold wash of the panel stock, in the page's painted
+         material. Both are drawn from the scheme's text-safe gold (--gold-ink),
+         not the decorative --sel: the ring measures 5.45:1 light / 9.75:1 dark
+         against the panel and 4.60:1 / 8.72:1 against an unselected button,
+         past the 0313 3:1 bar. aria-pressed (already maintained by
+         renderDifficulty) carries the same state for assistive tech. */
+      /* 0331: the fog switch borrows exactly the difficulty ring -- same control,
+         same selected state, so "on" reads the same way in both halves of the
+         panel and a toggle cannot move anything under it. */
+      /* 0368 Part A: EVERY Settings toggle takes the same ring, so "which one is
+         on" reads the same in all four panels. The drama and sound switches already
+         maintain aria-pressed, so the rule only had to be widened to them -- a
+         default-on switch is highlighted on first load for the same reason the
+         others are: aria-pressed is written by the render function at startup, not
+         only on a click. */
+      #screen-settings .diffbtn[aria-pressed="true"],
+      #screen-settings .dramabtn[aria-pressed="true"],
+      #screen-settings .soundbtn[aria-pressed="true"],
+      #screen-settings .mergekeepbtn[aria-pressed="true"],
+      #screen-settings .fogbtn[aria-pressed="true"] {
+        background: color-mix(in srgb, var(--sel) 30%, var(--panel-2));
+        border-color: var(--gold-ink);
+        color: var(--ink);
+        outline: 2px solid var(--gold-ink);
+        outline-offset: 1px;
+      }
+      /* 0353: the games shelf -- one row per parked game. The text column is
+         min-width:0 so a long opponent label ellipsises instead of widening the
+         page (the 0346 rule: nothing may paint past the viewport). */
+      #screen-games { max-width: 560px; }
+      .shelflist { display: flex; flex-direction: column; gap: 8px; margin: 0 0 14px; }
+      .shelf-row { display: flex; align-items: stretch; gap: 6px; }
+      .shelf-main {
+        flex: 1 1 auto; min-width: 0; text-align: left; padding: 12px 14px;
+        border-radius: 12px; border: 1px solid rgba(200, 164, 90, .55);
+        background: var(--panel); color: var(--ink); font: inherit; cursor: pointer;
+      }
+      .shelf-main:active { transform: translateY(1px); }
+      .shelf-main b {
+        display: block; font-size: 1rem; overflow: hidden;
+        text-overflow: ellipsis; white-space: nowrap;
+      }
+      .shelf-main span {
+        display: block; font-size: .85rem; color: var(--ink-soft); margin-top: 2px;
+        overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      }
+      .shelf-main[aria-current="true"] {
+        border-color: var(--gold-ink);
+        outline: 2px solid var(--gold-ink); outline-offset: 1px;
+      }
+      .shelf-del {
+        flex: 0 0 auto; width: 40px; border-radius: 12px;
+        border: 1px solid rgba(200, 164, 90, .4); background: var(--panel);
+        color: var(--ink-soft); font: inherit; font-size: 1.1rem; cursor: pointer;
+      }
+      .shelf-empty { color: var(--ink-soft); font-size: .95rem; margin: 0 0 14px; }
+      .shelf-turn { color: var(--gold-ink); }
+
+      /* ============ 0369 — board zoom, diamond labels, board size ============
+         Part A: zoom/pan is confined to #boardZoom, which wraps only the board.
+         Scaling the wrapper (not .board-3d) leaves the 0368 diamond transform
+         untouched and composes with it, so the SAME code zooms the diamond and the
+         flat board. The wrapper's zoom transform is independent of .drama-on:
+         zoom is usability, and it works with drama off.
+         touch-action: the browser must not pinch-zoom the PAGE when two fingers
+         land on the board, but at 1x a one-finger vertical drag should still
+         scroll the page like any other part of the screen -- so the wrapper asks
+         for pan-y at 1x and for none while zoomed (JS sets it), and both are
+         scoped to this element only. */
+      .board-zoom {
+        position: relative; z-index: 1;
+        touch-action: pan-y;
+        transform-origin: 0 0;
+        /* No will-change: transform here. It would create a containing block that
+           flattens the descendant 3D context, and the diamond's perspective
+           vanishes (measured tile ratio 1.74 = cos(55deg) with no perspective at
+           all -- the 0368 case 12b caught it immediately). */
+      }
+      /* Clipping is on only while zoomed: at 1x the tiles' depth shadows are meant
+         to sit outside the plate exactly as they did before zoom existed. */
+      .board-frame.zoomed { overflow: hidden; }
+      .zoomctl {
+        position: absolute; right: 6px; top: 6px; z-index: 4;
+        display: flex; align-items: center; gap: 3px;
+      }
+      .zoomb {
+        width: 30px; height: 30px; padding: 0; border-radius: 8px;
+        border: 1px solid var(--frame-gilt, #c8a45a);
+        background: rgba(18, 13, 8, .72); color: #f4e3c0;
+        font: inherit; font-size: 1rem; font-weight: 700; line-height: 1;
+        cursor: pointer; backdrop-filter: blur(2px);
+      }
+      .zoomb:active { transform: translateY(1px); }
+      .zoomb:disabled { opacity: .45; cursor: default; }
+      .zoomb-label { width: 44px; font-size: .72rem; letter-spacing: .02em; }
+      /* Part B: the diamond hides the header letters and the per-tile coordinates.
+         The flat board keeps both. .iso-board is set by the same pass that decides
+         the diamond (renderDramaControl), so the two cannot disagree. */
+      .iso-board .colheads { display: none; }
+      .iso-board .tile .coord { display: none; }
+      /* Part D: the board-size picker borrows the Settings ring so "which size"
+         reads the same way the fog/drama switches do. */
+      #screen-play .sizebtn[aria-pressed="true"] {
+        background: color-mix(in srgb, var(--sel) 30%, var(--panel-2));
+        border-color: var(--gold-ink);
+        color: var(--ink);
+        outline: 2px solid var(--gold-ink);
+        outline-offset: 1px;
+      }
+
+      /* ============ 0367.2 — board depth (Part C.10) ============
+         Stephen, 2026-12-08: the board must read three-dimensional — tiles raised on
+         a table, depth under the stack chits, a gentle whole-board tilt and a slow
+         sheen / cloud shadow crossing it. Presentation only, and gated on
+         .drama-on, which dramaEnabled() owns (Settings switch, default On, with
+         prefers-reduced-motion as the un-chosen default). With drama off none of
+         these rules match, so the board renders exactly as the 0364 build did.
+
+         Geometry: the tilt lives on .board-3d, which wraps BOTH #board and
+         #fxLayer. The effects measure their tile and their layer with
+         getBoundingClientRect(), so both must sit inside the same transformed
+         element or the overlay would drift off the tiles it decorates. The angle
+         is small (5deg) and the perspective long (1500px / 1200px) to keep that
+         projective error around a pixel; case 6 of proof_0367_drama.py measures
+         both the overlay alignment and that taps still land on the tile. */
+      .drama-on .board-frame { perspective: 1700px; perspective-origin: 50% 46%; }
+      /* 0369 Part A: the zoom wrapper sits between the frame and .board-3d, and a
+         CSS perspective only applies to DIRECT children -- so the same perspective
+         is declared on the wrapper, or the diamond loses its recession entirely
+         (0368 case 12b measures the tile ratio: 1.74 = cos(55deg), i.e. a flat
+         shear, versus ~1.9 with the perspective in force). */
+      .drama-on .board-zoom { perspective: 1700px; perspective-origin: 50% 46%; }
+      /* 0368 Part F: the Polytopia diamond. Stephen's pick was the full isometric
+         diamond, so the whole table is turned: rotateZ(45deg) makes every square
+         tile project as a diamond, and rotateX(55deg) tips the plane away from the
+         viewer so the diamonds sit on a receding table instead of a flat sheet.
+         The scale is not taste -- a 45deg turn projects the board's bounding box to
+         width*sqrt(2), so the reciprocal of that (with the perspective's own
+         growth) is what keeps the diamond inside the phone frame with no
+         horizontal scroll. Both angles and the scale are stated in the reply.
+
+         Counter-rotation: every tile child and every effect body is rotated back by
+         the inverse (rotateZ(-45) rotateX(-55)) about its own centre, so counters,
+         coordinates, labels and banners stay upright and legible on the tilted
+         tiles. overflow goes visible on the tiles because a preserve-3d box with a
+         clip flattens its children -- which would leave the counter-rotation
+         half-applied. */
+      .drama-on .board-3d {
+        --iso-x: 55deg;
+        --iso-z: 45deg;
+        /* 0373 Part B: .66 left 84 px of bare wood above and 208 px below the grid.
+           The diamond's width is the binding constraint on a phone (it projects
+           W*sqrt2 wide but only W*sqrt2*cos(55) tall), so the scale is raised to the
+           largest value that still clears the frame's inner width at 390 px. */
+        --iso-scale: .72;
+        transform: rotateX(var(--iso-x)) rotateZ(var(--iso-z)) scale(var(--iso-scale));
+        transform-origin: 50% 50%;
+        transform-style: preserve-3d;
+        /* The tile's own light: highlight along the top bevel, shade down the
+           lower bevel, a cut edge and two shadow passes to read as lifted. */
+        --depth-shadow:
+          inset 0 1px 0 rgba(255, 255, 245, .34),
+          inset 0 -5px 7px -2px rgba(24, 14, 4, .42),
+          inset -3px 0 5px -4px rgba(24, 14, 4, .30),
+          inset 3px 0 5px -4px rgba(255, 240, 200, .10),
+          0 3px 0 0 rgba(46, 31, 14, .62),
+          0 7px 10px -3px rgba(0, 0, 0, .52),
+          0 16px 22px -14px rgba(0, 0, 0, .58);
+      }
+      .drama-on .board { transform-style: preserve-3d; }
+      .drama-on .tile { transform: translateZ(6px); box-shadow: var(--depth-shadow); transform-style: preserve-3d; overflow: visible; }
+      /* 0368 Part F: billboard every tile child back to upright. A <button> is a
+         form control, and Chromium flattens 3D children inside one -- so a true
+         rotateZ(-45) rotateX(-55) inverse only half-cancels (measured: a coord
+         label came out 8.5 x 2.3 px, squashed). The inverse is therefore done in
+         the plane: rotate(-45deg) undoes the Rz, and scaleY(1/cos55 = 1.74) undoes
+         the Rx foreshortening. Measured result: 8.5 x 7.0 px, i.e. upright and
+         proportional. */
+      .drama-on .tile > * {
+        transform: rotate(-45deg) scaleY(1.74);
+        transform-origin: 50% 50%;
+      }
+      /* The drama layer rides the same lift as the tiles, so an effect's centre is
+         the tile's centre: two planes 6 px apart would put a banner ~1.5 px off at
+         the board edge, which case 6 measures. Its bodies billboard the same way. */
+      .drama-on .fx-layer { transform: translateZ(6px); }
+      .drama-on .fx-layer .fx-in {
+        transform: rotate(-45deg) scaleY(1.74);
+        transform-origin: 50% 50%;
+      }
+      /* 0368 Part F: the diamond squeezes a 7x7 board to 348 px wide, so the tile
+         type is bumped to stay legible at phone size. Measured after the bump in
+         the proof harness: the coordinate and the stack count render upright at
+         >= 6.5 px, taps land on every tile including the far row, and no two tiles'
+         labels overlap. The place name is dropped here: at phone width it is
+         already hidden on any tile carrying a counter, and on the remaining tiles
+         the name of one diamond landed inside the next diamond's coordinate (3
+         pairs, 4 x 3 px). The coordinate, the glyph, the counter and the selection
+         panel's name all stay; this is the one Part F compromise in the reply. */
+      .drama-on .board { gap: 3px; padding: 3px; }
+      /* The flat board's 52 px min-height is what keeps a phone tap target honest;
+         on the diamond it would force each tile wider than its track at 320 px and
+         push the board past the viewport (measured 324/320). The diamond's own tap
+         target is the projected rhombus, and case 12e/12g below prove every centre
+         -- far row included -- still hits its tile. */
+      .drama-on .tile { min-height: 0; }
+      .drama-on .tile .coord { font-size: .8rem; }
+      .drama-on .tile .tname { display: none; }
+      .drama-on .tile .armies { min-width: 26px; height: 26px; font-size: .95rem; padding: 0 6px; }
+      .drama-on .tile .militia { font-size: .76rem; }
+      .drama-on .tile .armies.stacked { top: 30px; }
+      .drama-on .tile.owned-nord { box-shadow: inset 0 0 0 2px var(--nord), var(--depth-shadow); }
+      .drama-on .tile.owned-ember { box-shadow: inset 0 0 0 2px var(--ember), var(--depth-shadow); }
+      .drama-on .tile.owned-neutral { box-shadow: inset 0 0 0 2px var(--neutral), var(--depth-shadow); }
+      /* a pressed tile settles onto the table instead of hovering over it */
+      .drama-on .tile:active:not(:disabled) { transform: translateZ(1px) translateY(1px); }
+      /* the stack chit lifts off the tile: a soft shadow ellipse under it */
+      .drama-on .tile .armies {
+        transform: rotate(-45deg) scaleY(1.74) translateZ(4px);
+        transform-origin: 50% 50%;
+      }
+      .drama-on .tile .armies::after {
+        content: ""; position: absolute; left: 50%; top: calc(100% - 2px);
+        width: 138%; height: 52%; transform: translateX(-50%);
+        border-radius: 50%; pointer-events: none;
+        background: radial-gradient(ellipse at 50% 26%, rgba(0, 0, 0, .52), rgba(0, 0, 0, .20) 46%, rgba(0, 0, 0, 0) 74%);
+      }
+      /* the table: a recessed felt plate under the raised tiles */
+      .drama-on .board {
+        box-shadow: inset 0 0 18px rgba(0, 0, 0, .62), inset 0 2px 3px rgba(0, 0, 0, .5);
+      }
+      /* drifting cloud shadow (multiply) and the slow light sheen: transform only.
+         The clip box is what keeps a 180%-wide gradient from widening the page on a
+         phone; clipping the wrapper instead would clip the tiles' depth shadows. */
+      .board-sheen { display: none; }
+      .drama-on .board-sheen {
+        display: block; position: absolute; inset: -2px; z-index: 3;
+        border-radius: 5px; overflow: hidden; pointer-events: none;
+      }
+      .drama-on .board-sheen::before {
+        content: ""; position: absolute; inset: -14%; pointer-events: none;
+        background:
+          radial-gradient(ellipse 32% 28% at 30% 34%, rgba(8, 6, 3, .26), rgba(8, 6, 3, 0) 70%),
+          radial-gradient(ellipse 24% 22% at 72% 64%, rgba(8, 6, 3, .20), rgba(8, 6, 3, 0) 70%);
+        mix-blend-mode: multiply; will-change: transform;
+        animation: fx-board-cloud 34s ease-in-out infinite alternate;
+      }
+      .drama-on .board-sheen::after {
+        content: ""; position: absolute; top: -8%; bottom: -8%; left: -45%; width: 180%;
+        pointer-events: none; will-change: transform;
+        background: linear-gradient(104deg, rgba(255, 250, 236, 0) 40%, rgba(255, 250, 236, .10) 48%, rgba(255, 255, 255, .17) 52%, rgba(255, 250, 236, .06) 59%, rgba(255, 250, 236, 0) 68%);
+        mix-blend-mode: soft-light;
+        animation: fx-board-sheen 21s linear infinite;
+      }
+      @keyframes fx-board-cloud {
+        from { transform: translate3d(-5%, -2%, 0); }
+        to   { transform: translate3d(5%, 3%, 0); }
+      }
+      @keyframes fx-board-sheen {
+        0%   { transform: translate3d(-16%, 0, 0); opacity: 0; }
+        8%   { opacity: 1; }
+        62%  { opacity: 1; }
+        74%  { transform: translate3d(34%, 0, 0); opacity: 0; }
+        100% { transform: translate3d(34%, 0, 0); opacity: 0; }
+      }
+      /* ============ 0372 — playtest fix round 2 ============
+         Part A: layering for the ready markers. The layer sits in the untransformed
+         viewport, after the zoom/3D wrapper, with pointer-events off, so it is a
+         pure overlay above the tiles, their badges AND the effects layer. It is
+         outside the board's 3D context on purpose: inside a preserve-3d parent the
+         paint order follows each child's z-position, so a sibling with a higher
+         z-index can still be painted under a tile (measured — the dot was under the
+         art). Outside the scale the dot also keeps a constant, legible size at every
+         zoom. Positions are screen-space, written from the tiles' rects. */
+      .ready-layer { position: absolute; inset: 0; z-index: 9; pointer-events: none; overflow: hidden; }
+      .ready-layer .rmark {
+        position: absolute; width: 11px; height: 11px; border-radius: 50%;
+        transform: translate(-50%, -50%);
+        background: var(--reach); border: 1.5px solid rgba(10, 8, 5, .85);
+        box-shadow: 0 0 0 1px rgba(255, 255, 255, .55), 0 0 7px rgba(120, 190, 90, .75);
+      }
+
+      /* Part B: the untransformed clip box. Clipping only while zoomed keeps the
+         tiles' depth shadows spilling outside the plate at 1x exactly as before. */
+      .board-viewport { position: relative; z-index: 1; }
+      .board-frame.zoomed .board-viewport { overflow: hidden; border-radius: 4px; }
+
+      /* the diamond's cells are ~24 px wide: keep the chit narrow enough that two
+         neighbouring chits never touch. 0374 Part E dropped the troops pictogram, so
+         the width floor now only has to fit the count itself ("999+" / "5+3"). */
+      .drama-on .tile .armies { min-width: 25px; padding: 0 3px; gap: 0; }
+      .drama-on .tile .armies .ucount { font-size: .86em; }
+      .tile .armies .ucount { line-height: 1; }
+
+      /* 0374 Part A: on the diamond, a chip that sits at the tile's top-right corner
+         sits in the narrowest part of the projected rhombus, so it necessarily paints
+         over the neighbouring diamond -- measured: up to 16.7 px outside its own quad
+         at 2.5x, on 12 of 12 badges and 11 of them over a neighbour's. A projected
+         cell is ~46 x 26 px on a phone, whose inscribed upright box is only 23 x 13,
+         so the fix is to centre ONE chip on the tile and size it to that box. A
+         garrisoned town merges its militia and stack into the single chip (render
+         side); every chip stays inside its own quad by construction, and no chip
+         carries a lift (translateZ) any more, which under the perspective was adding
+         to the drift. The ground-shadow ellipse goes too: at 138% width it could not
+         stay inside the rhombus. */
+      .drama-on .tile .armies,
+      .drama-on .tile .militia,
+      .drama-on .tile .barb {
+        top: 50%; left: 50%; right: auto; bottom: auto;
+        height: 26%; min-height: 0; min-width: 0; max-width: none;
+        padding: 0 2px; gap: 0; border-radius: 999px;
+        font-size: .58rem; line-height: 1; white-space: nowrap;
+        transform: translate(-50%, -50%) rotate(-45deg) scaleY(1.74);
+        transform-origin: 50% 50%;
+      }
+      .drama-on .tile .armies::after { display: none; }
+      .drama-on .tile .barb .blwrap { font-size: inherit; }
+      .drama-on .tile .barb .blwrap .bl { display: none; }
+      /* The chip is centred in a ~23 x 13 px inscribed box, so its WIDTH is bounded
+         as well as its height -- but by type size, never by a clipping cap: a chip
+         that clips its own number would trade one defect for another. Every count is
+         formatted to at most four characters in render (chipTxt: 1000+ reads "999+")
+         and a merged militia label to at most five, which fits the box at .42rem. */
+      .drama-on .tile .ucount.n3, .drama-on .tile .blwrap.n3 { font-size: .5rem; }
+      .drama-on .tile .ucount.n4, .drama-on .tile .blwrap.n4 { font-size: .46rem; }
+      .drama-on .tile .ucount.n5, .drama-on .tile .blwrap.n5 { font-size: .38rem; }
+
+      /* ============ 0374 Part C — board pieces ============
+         Stephen's shape: terrain art, then <img class="unit-piece">, then the badge.
+         The piece is a decorative layer (pointer-events: none), anchored
+         bottom-centre, one per stack whatever its size. Row depth comes from --row,
+         written per tile by renderBoard: the flat board stacks tiles with it, and on
+         the diamond the preserve-3d context paints in the same row-major DOM order,
+         so the front row's piece and tile cover the row behind them.
+         Tiles go overflow: visible so a spear tip on the back row is never cut by the
+         tile box. At 1x the board wrapper is already visible (0372 Part B clips only
+         while zoomed), so a zoomed board still clips to its frame exactly as in 0373. */
+      .tile { overflow: visible; }
+      .tile .unit-piece {
+        position: absolute; left: 50%; bottom: 1%; height: 128%;
+        width: auto; max-width: none; transform: translateX(-50%);
+        pointer-events: none; z-index: 1; user-select: none;
+        filter: drop-shadow(0 1px 1px rgba(0, 0, 0, .5));
+      }
+      /* fog and cartography keep their own rule: no live contents are drawn */
+      .tile.fog .unit-piece, .tile.mapped .unit-piece { display: none; }
+      .tile .armies, .tile .militia, .tile .barb { z-index: 3; }
+      /* the chip re-anchors to the piece's shoulder and reads as its count badge */
+      .tile:has(.unit-piece) .armies,
+      .tile:has(.unit-piece) .armies.stacked {
+        top: auto; right: 2%; bottom: 20%;
+      }
+      /* the chest's caption sits ABOVE the art: on a flat tile the chest fills the
+         lower half, and a label printed over it sat on the gold. Measured at 0374's
+         52 px tile: ink overlap 22 px at a 12 px margin, 0 px at 8 px and at 6 px.
+         0375's shell fits the board to the band, and a 320 px phone renders a tile a
+         few px shorter, where 8 px leaves almost no clearance above the chest's 58%
+         (measured at 390 px: caption box 462.3-470.0, chest top 475.4, i.e. 5.4 px).
+         The caption moves to the 4 px setting so the clearance holds at the smaller
+         fitted sizes too; at 390 px it is 9.4 px and the drawing is unchanged. */
+      .tile:has(.chest-piece) .tname { margin-top: 4px; margin-bottom: auto; }
+
+      /* the place name would print through a KNIGHT; the aria-label and the tap panel
+         still carry it. The chest is deliberately excluded (Nova, Part D): it is terrain
+         dressing, so a treasure tile keeps its caption -- without that, the chest tile
+         would show no text at all. */
+      .tile:has(.unit-piece:not(.chest-piece)) .tname { display: none; }
+      /* selected: the piece lifts and glows -- presentation only, inside the tile */
+      .tile.selected .unit-piece {
+        filter: drop-shadow(0 0 2px rgba(255, 224, 150, .95))
+                drop-shadow(0 0 5px rgba(255, 200, 90, .55))
+                drop-shadow(0 1px 2px rgba(0, 0, 0, .55));
+      }
+      /* row depth on the flat board: the front row paints over the row behind it.
+         .board is already a stacking context (position/z-index), so a tile's row
+         order can never lift it above the effects layer. */
+      body:not(.drama-on) .tile { z-index: calc(var(--row, 0) + 1); }
+      .tile.selected { z-index: 40; }
+      /* 0374 Part D: the chest is terrain dressing -- wider and shorter than a knight,
+         sits under its own bottom edge, and paints before (behind) any knight because it
+         is written before the piece in the tile's DOM. */
+      .tile .chest-piece {
+        bottom: 0; height: 58%; z-index: 0;
+        filter: drop-shadow(0 1px 1px rgba(0, 0, 0, .55));
+      }
+      .drama-on .tile .chest-piece { height: 56%; }
+      /* 0379: terrain icons -- the same embedded-art pattern as the pieces, one per
+         SEEN or Cartography-mapped hills / town / capital tile. Drawn behind a stack
+         piece (z-index 0) and hidden when a stack or a barbarian chip takes the tile,
+         exactly as the flat glyph was; a town's militia chip may sit beside it. */
+      .tile .terrain-icon {
+        position: absolute; left: 50%; bottom: 2%; height: 62%; width: auto;
+        max-width: 84%; transform: translateX(-50%); pointer-events: none;
+        z-index: 0; user-select: none;
+        filter: drop-shadow(0 1px 1px rgba(0, 0, 0, .5));
+      }
+      .tile.fog .terrain-icon { display: none; }
+      .tile:has(.armies) .terrain-icon,
+      .tile:has(.barb) .terrain-icon { display: none; }
+      .drama-on .tile .terrain-icon {
+        height: 58%; bottom: 0;
+        transform: translateX(-50%) rotate(-45deg) scaleY(1.74);
+      }
+      /* the diamond: billboard the piece upright like every other tile child, and
+         keep the chip inside the tile's inscribed box while it sits on the figure */
+      .drama-on .tile .unit-piece {
+        height: 114%; bottom: 0; left: 50%;
+        transform: translateX(-50%) rotate(-45deg) scaleY(1.74);
+        transform-origin: 50% 50%;
+      }
+      .drama-on .tile:has(.unit-piece) .armies,
+      .drama-on .tile:has(.unit-piece) .armies.stacked {
+        /* right/bottom must be cleared as well: left+right on an auto-width box
+           over-constrains it, and the chip then squeezes its own count. */
+        top: 58%; left: 52%; right: auto; bottom: auto;
+      }
+      /* 0393: a barbarian stack now carries its own piece, so its count chip
+         re-anchors to the figure's shoulder exactly as a stack's badge does --
+         same two rules, same values, so the two piece types read alike. */
+      .tile:has(.unit-piece) .barb {
+        top: auto; right: 2%; left: auto; bottom: 20%;
+      }
+      .drama-on .tile:has(.unit-piece) .barb {
+        top: 58%; left: 52%; right: auto; bottom: auto;
+      }
+
+      /* Part E: a revealed treasure announces itself: a chest sigil on a gilt ring,
+         deliberately unlike the town roof or the camp tent. */
+      .tile .glyph.treasure-glyph {
+        position: relative; z-index: 2; display: inline-flex; align-items: center; justify-content: center;
+        width: 24px; height: 24px; margin-top: 18px; border-radius: 50%;
+        background: radial-gradient(circle at 50% 40%, rgba(255, 224, 140, .55), rgba(120, 70, 10, .28) 68%, rgba(0, 0, 0, 0) 72%);
+        box-shadow: 0 0 9px 2px rgba(255, 200, 90, .55), inset 0 0 0 1px rgba(255, 226, 150, .75);
+      }
+      .tile .glyph.treasure-glyph svg { width: 15px; height: 15px; filter: drop-shadow(0 1px 1px rgba(0, 0, 0, .7)); }
+      .tile .glyph.treasure-glyph .chest { display: block; line-height: 0; color: #ffd97a; }
+      .tile .glyph.treasure-glyph .chest.ta { color: #c3e58f; }
+      .tile .glyph.treasure-glyph .chest.tka { color: #f6a79a; }
+      .tile .glyph.treasure-glyph .chest.tkd { color: #a8cdf7; }
+      .tile .glyph.treasure-glyph::after {
+        content: "treasure"; position: absolute; left: 50%; top: -12px; transform: translateX(-50%);
+        font-size: .36rem; letter-spacing: .08em; text-transform: uppercase; color: #ffe9b4;
+        text-shadow: 0 1px 2px rgba(0, 0, 0, .95); white-space: nowrap;
+      }
+      /* a mapped (Cartography) tile must not advertise an unclaimed treasure as a
+         live one: the glow is reserved for revealed ground */
+      .tile.mapped .glyph.treasure-glyph { box-shadow: inset 0 0 0 1px rgba(255, 226, 150, .5); background: none; }
+      .tile.mapped .glyph.treasure-glyph::after { content: none; }
+
+      /* Part C: fog paints with the tile, never a beat after it. The veil is a
+         child of the tile and is written in the same DOM update as the tile's new
+         class, so the first frame that shows the revealed ground already carries
+         the veil; it then fades out over the new art. No tile can appear naked, and
+         no masked tile can stand out against finished neighbours. */
+      .tile .fogveil {
+        position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+        background-color: rgba(12, 11, 9, .82);
+        background-size: cover; background-position: 50% 50%; background-repeat: no-repeat;
+        opacity: 1; transition: opacity .42s ease-out; z-index: 4;
+      }
+      .tile .fogveil.gone { opacity: 0; }
+      .tile.mapped .fogveil { opacity: .45; }
+      @media (prefers-reduced-motion: reduce) { .tile .fogveil { transition: none; } }
+
+      /* ============ 0372 Part F — the approved 0367 painted set ============
+         All nine pieces Stephen approved on 2026-12-08 are inlined here in the
+         same webp/base64 form the build already used. Art only: the scrims are
+         the same values the old gradients used, so contrast and layout do not
+         move. Capitals now carry their own side-specific painting instead of the
+         town art under a colour wash. */
+      .board {
+        background-image:
+          linear-gradient(rgba(8, 7, 5, .22), rgba(8, 7, 5, .38)),
+          var(--art-board_backdrop);
+      }
+      .tile.plains {
+        background-color: rgba(30, 38, 16, .30);
+        background-image: linear-gradient(rgba(12, 16, 6, .10), rgba(10, 14, 5, .18)), var(--art-tile_plains);
+        background-size: cover; background-position: 50% 50%; background-repeat: no-repeat;
+      }
+      .tile.hills {
+        background-color: rgba(40, 46, 24, .34);
+        background-image: linear-gradient(rgba(12, 14, 6, .10), rgba(10, 12, 5, .20)), var(--art-tile_hills);
+        background-size: cover; background-position: 50% 50%; background-repeat: no-repeat;
+      }
+      .tile.town {
+        background-color: #6a5228;
+        background-image: linear-gradient(rgba(20, 14, 6, .16), rgba(20, 14, 6, .28)), var(--art-tile_town);
+        background-size: cover; background-position: 50% 50%; background-repeat: no-repeat;
+      }
+      .tile.treasure {
+        background-color: #5e4a20;
+        background-image: linear-gradient(rgba(24, 16, 4, .14), rgba(24, 16, 4, .26)), var(--art-tile_treasure);
+        background-size: cover; background-position: 50% 50%; background-repeat: no-repeat;
+      }
+      .tile.camp {
+        background-color: #3c2a18;
+        background-image: linear-gradient(rgba(26, 12, 6, .22), rgba(26, 12, 6, .34)), var(--art-tile_camp);
+        background-size: cover; background-position: 50% 50%; background-repeat: no-repeat;
+      }
+      .tile.cap-nord {
+        background-color: #24384f;
+        background-image: linear-gradient(rgba(10, 22, 40, .26), rgba(6, 12, 22, .40)), var(--art-tile_capital_nord);
+        background-size: cover; background-position: 50% 50%; background-repeat: no-repeat;
+      }
+      .tile.cap-ember {
+        background-color: #4a2418;
+        background-image: linear-gradient(rgba(52, 16, 8, .26), rgba(22, 8, 4, .42)), var(--art-tile_capital_ember);
+        background-size: cover; background-position: 50% 50%; background-repeat: no-repeat;
+      }
+      .tile.fog {
+        background-color: #14120e;
+        background-image: linear-gradient(rgba(12, 11, 9, .34), rgba(8, 7, 5, .52)), var(--art-tile_fog);
+        background-size: cover; background-position: 50% 50%; background-repeat: no-repeat;
+      }
+      .tile .fogveil {
+        background-image: linear-gradient(rgba(12, 11, 9, .30), rgba(8, 7, 5, .50)), var(--art-tile_fog);
+      }
+    
+      /* ==================================================================
+         0375 — the game screen as a fixed full-viewport shell.
+         Three bands: HUD on top, board filling the middle, a circular
+         action bar pinned at the bottom, and context sheets that rise
+         above the bar. Layout only: no rule, engine, fog or information
+         change. Everything is scoped to #screen-game so the other screens
+         are untouched.
+         ================================================================== */
+      body.shell-game { overflow: hidden; height: 100%; overscroll-behavior: none; }
+      body.shell-game .wrap { padding: 0; max-width: none; }
+
+      /* 0382: the shell is a plain block. The board band is an absolutely
+         positioned layer covering the WHOLE viewport, so no in-flow sibling --
+         the HUD, the banner or the action bar -- can reserve height from it. The
+         HUD and the banner ride above it as their own layers. */
+      #screen-game.game-shell {
+        position: fixed; inset: 0; z-index: 20;
+        margin: 0; padding: 0;
+        display: block;
+        overflow: hidden;
+        background:
+          radial-gradient(ellipse at 50% 0%, rgba(255, 226, 174, .10), transparent 62%),
+          linear-gradient(150deg, #2f281f, var(--frame-dark, #241d15) 46%, #262019);
+        touch-action: manipulation;
+      }
+
+      /* ---- Top HUD: the scoreboard, with the title line folded small ---- */
+      #screen-game .ghud {
+        position: relative; z-index: 3;
+        flex: 0 0 auto; padding: 4px 8px 3px;
+        background: linear-gradient(rgba(12, 9, 6, .55), rgba(12, 9, 6, .25));
+        border-bottom: 1px solid rgba(200, 164, 90, .28);
+      }
+      #screen-game .ghead { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+      #screen-game .ghead h1 {
+        margin: 0; font-size: .86rem; line-height: 1.1; white-space: nowrap;
+        color: #f3e3c0; letter-spacing: .02em;
+      }
+      #screen-game .ghead h1 .crest { font-size: .72rem; margin-left: 3px; color: #e8c87e; }
+      #screen-game .ghead .verline {
+        flex: 1 1 auto; min-width: 0; margin: 0; font-size: .56rem; line-height: 1.2;
+        color: rgba(240, 224, 191, .72); letter-spacing: .01em;
+        display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+        overflow: hidden;
+      }
+      #screen-game .ghead .verline b { color: rgba(255, 248, 232, .92); }
+      #screen-game .ghead .modebadge {
+        flex: none; margin: 0; font-size: .56rem; line-height: 1.2;
+        color: #e8c87e; text-align: right; max-width: 42%;
+        overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      }
+      #screen-game .ghead .modebadge:empty { display: none; }
+
+      /* Compact scoreboard: same data, no card chrome to eat the board's height. */
+      #screen-game .score {
+        margin: 3px 0 0; gap: 5px;
+        grid-template-columns: 1fr auto 1fr;
+      }
+      #screen-game .score .side { padding: 2px 6px 3px; border-radius: 6px; }
+      #screen-game .score .side::after { display: none; }
+      #screen-game .score .side h2 {
+        font-size: .66rem; line-height: 1.1; margin: 0 0 1px; letter-spacing: .04em;
+      }
+      #screen-game .score .side .fhead { gap: 3px; }
+      #screen-game .score .side .fhead .crest,
+      #screen-game .score .side .fhead .emblem-img { width: 12px; height: 12px; }
+      #screen-game .score .side .nums { gap: 5px 7px; font-size: .60rem; line-height: 1.1; }
+      #screen-game .score .side .nums b { font-size: .68rem; }
+      #screen-game .score .turnbox { min-width: 54px; padding: 1px 2px; }
+      #screen-game .score .turnbox .tlabel { font-size: .54rem; letter-spacing: .06em; }
+      #screen-game .score .turnbox .tnum { font-size: .98rem; line-height: 1.05; }
+      #screen-game .score .turnbox .twho { font-size: .6rem; }
+
+      /* Banner: in the HUD band, never below the fold. */
+      #screen-game #banner { position: relative; z-index: 3; flex: 0 0 auto; padding: 0 8px; }
+      #screen-game #banner:empty { display: none; }
+      #screen-game #banner .banner { margin: 2px 0; font-size: .74rem; }
+
+      /* ---- Board band: the whole screen, behind everything ---- 
+         0382: the band is a full-viewport layer (inset 0), not a flex child, so
+         its height can never be reduced by the HUD, the banner or the bar. The
+         frame inside it also fills the viewport: its felt, ornament and gilt edge
+         run to all four screen edges, and the tiles are kept clear of the HUD and
+         the bar by the viewport's padding (set in fitBoard), never by shrinking
+         the frame. */
+      #screen-game .gband {
+        position: absolute; inset: 0; z-index: 1;
+        display: flex; align-items: center; justify-content: center;
+        overflow: hidden; padding: 0;
+        background:
+          radial-gradient(ellipse at 50% 0%, rgba(255, 226, 174, .10), transparent 62%),
+          repeating-linear-gradient(93deg, rgba(0, 0, 0, .13) 0 2px, transparent 2px 15px),
+          repeating-linear-gradient(87deg, rgba(255, 240, 200, .04) 0 1px, transparent 1px 11px),
+          linear-gradient(150deg, #3b3226, var(--frame-dark, #241d15) 46%, #2e271e);
+      }
+      /* The frame IS the table: full viewport height, width fitted, no radius at
+         the screen's edges so the table reads as the surface, not a card. */
+      #screen-game .gband .board-frame {
+        margin: 0 auto; padding: 9px; height: 100%;
+        border-radius: 0; box-shadow: none;
+        display: flex; flex-direction: column; align-items: stretch;
+      }
+      /* The clip box spans the frame's whole content box; fitBoard() sets its
+         padding-bottom to the bar's height and the frame's padding-top to the
+         HUD's, so the plate is laid out in the free band between them. */
+      #screen-game .gband .board-viewport {
+        flex: 1 1 auto; min-height: 0; width: 100%;
+        box-sizing: border-box;
+        display: flex; align-items: center; justify-content: center;
+      }
+      /* A flex item would otherwise shrink to its content width, and the grid's
+         content width collapses to ~10 px tiles once the 52 px row floor is gone.
+         The plate fills the frame's content box; the frame's width is what
+         fitBoard() sizes. */
+      #screen-game .gband .board-viewport > .board-zoom { width: 100%; }
+      /* 0381: the 52 px tap floor (0346) forced a 7- or 8-row plate taller than
+         the space above the bar, so the fit loop shrank the board into a 17 px
+         column and the plate still overflowed. In the full-bleed shell the tile's
+         own aspect ratio owns its row height: the plate then fits the space above
+         the bar at its natural size, and 8 columns on a 360 px phone get ~39 px
+         tiles instead of 14x52 strips. Scoped to the game shell. */
+      #screen-game #board .tile { min-height: 0; }
+      #screen-game .gband .zoomctl { right: 4px; top: 4px; }
+      /* The legend lives in the Menu sheet now (one tap); the frame keeps its
+         data, the screen keeps its height. */
+      #screen-game .gband .legend { display: none; }
+
+      /* ---- Action bar: four circular thumb buttons, floating on the board ----
+         0382: zero-opacity by Stephen's direction. No gradient, no blur, no
+         border, no shadow: the buttons sit directly on the board, Polytopia
+         style, and the board keeps its full height behind them. The nav takes no
+         pointer events -- a tap between the buttons belongs to the tile under it
+         -- its buttons do. */
+      #screen-game .gbar {
+        position: absolute; left: 0; right: 0; bottom: 0;
+        display: flex; align-items: center; justify-content: space-around;
+        gap: 6px; padding: 5px 10px calc(5px + env(safe-area-inset-bottom, 0px));
+        background: none;
+        -webkit-backdrop-filter: none;
+        backdrop-filter: none;
+        border-top: 0;
+        box-shadow: none;
+        z-index: 7;
+        pointer-events: none;
+      }
+      #screen-game .gbar > button { pointer-events: auto; }
+      /* The scrim sits under the bar so the bar keeps its one-tap sheet switches;
+         dimming the bar here keeps the "the rest of the screen is inert" read
+         without disabling a control the 0375 mapping promises. */
+      #screen-game.sheet-open .gbar { filter: brightness(.78); }
+      #screen-game .gbar .gbtn,
+      #screen-game .gbar .btn,
+      #screen-game .gbar .btn.big {
+        width: 58px; height: 58px; min-width: 58px; min-height: 58px;
+        border-radius: 50%; padding: 0; margin: 0;
+        display: flex; flex-direction: column; align-items: center; justify-content: center;
+        gap: 1px; font-size: .56rem; line-height: 1.05; font-weight: 700;
+        letter-spacing: .01em; text-align: center; overflow: hidden;
+        border: 1px solid rgba(200, 164, 90, .55);
+        background: linear-gradient(#f6ecd4, #e6d8b6);
+        color: #2a2118; cursor: pointer;
+        -webkit-tap-highlight-color: transparent;
+      }
+      #screen-game .gbar .gbtn::before { font-size: 1.05rem; line-height: 1; font-weight: 400; }
+      #screen-game .gbar .btn.primary { background: linear-gradient(#f2d79a, #d9b264); color: #241a10; border-color: #b98f45; }
+      #screen-game .gbar .btn:disabled { opacity: .42; }
+      /* End turn: biggest and rightmost — the reference's check button. */
+      #screen-game .gbar #endTurnBtn,
+      #screen-game .gbar .btn.big#endTurnBtn {
+        width: 74px; height: 74px; min-width: 74px; min-height: 74px;
+        font-size: .54rem; padding: 2px 4px;
+        border-width: 2px;
+        box-shadow: 0 2px 8px rgba(0, 0, 0, .35), inset 0 1px 0 rgba(255, 255, 255, .6);
+      }
+      #screen-game .gbar #endTurnBtn::before { font-size: 1.3rem; }
+      #screen-game .gbar [id="endTurnBtn"] { white-space: normal; word-break: normal; hyphens: none; }
+      #screen-game #barMenuBtn::before { content: "\2630"; }
+      #screen-game #barResearchBtn::before { content: "\2726"; }
+      #screen-game #barUndoBtn::before { content: "\21B6"; }
+      #screen-game #endTurnBtn::before { content: "\2713"; }
+      #screen-game .gbar .gl { display: block; max-width: 100%; overflow-wrap: anywhere; }
+
+      /* ---- Sheets: one at a time, above the bar, board visible above ---- */
+      #screen-game .scrim {
+        position: absolute; left: 0; right: 0; top: 0; bottom: 0;
+        background: rgba(8, 6, 4, .28); z-index: 6;
+        opacity: 0; pointer-events: none; transition: opacity .16s ease;
+      }
+      #screen-game.sheet-open .scrim { opacity: 1; pointer-events: auto; }
+
+      #screen-game .sheet {
+        position: absolute; left: 0; right: 0;
+        bottom: var(--barh, 84px);
+        max-height: 62%;
+        display: none; flex-direction: column;
+        z-index: 8;
+        background: linear-gradient(var(--panel, #f7efe0), var(--panel-2, #efe4cd));
+        border-top: 2px solid rgba(200, 164, 90, .75);
+        border-radius: 14px 14px 0 0;
+        box-shadow: 0 -10px 26px rgba(0, 0, 0, .45);
+        color: var(--ink, #2a2118);
+      }
+      #screen-game .sheet.open { display: flex; }
+      /* The selection sheet is also the idle "field orders" dock: header only
+         until a stack is selected (or the header is tapped). */
+      #screen-game .sheet.dock {
+        display: flex; position: absolute; left: 0; right: 0;
+        bottom: var(--barh, 84px);
+        flex: none;
+        /* 0380: the dock grows to fit its whole body -- the build controls must never
+           sit below a scroll edge the player cannot see.
+           0381: it is an overlay now, floating above the bar over the board, so the
+           table runs to the bottom edge behind both. The 48% cap leaves the board a
+           usable band on a 360x640 phone; the body keeps its own scroll. */
+        max-height: 54%;
+        z-index: 5;
+        border-radius: 12px 12px 0 0;
+        box-shadow: 0 -4px 12px rgba(0, 0, 0, .28);
+      }
+      #screen-game .sheet.dock.open {
+        border-radius: 12px 12px 0 0;
+      }
+      /* 0382: the collapsed dock is no longer a strip over the board. With
+         nothing selected it is hidden outright (the board is the interface; a
+         tap on a stack brings the dock back). With a selection it collapses to a
+         small translucent pill above the bar -- legible, but not a panel. The
+         OPEN dock keeps its 0380 panel: solid cream, one sheet at a time. */
+      #screen-game .sheet.dock:not(.open) {
+        background: none; border-top: 0; box-shadow: none;
+        left: 8px; right: auto; width: max-content; max-width: calc(100% - 16px);
+      }
+      #screen-game .sheet.dock:not(.open).idle { display: none; }
+      #screen-game .sheet.dock:not(.open) .sh {
+        min-height: 40px; padding: 3px 12px;
+        border: 1px solid rgba(200, 164, 90, .45);
+        border-radius: 20px;
+        background: rgba(14, 10, 7, .62);
+        color: #f4e3c0;
+        -webkit-backdrop-filter: blur(3px);
+        backdrop-filter: blur(3px);
+      }
+      #screen-game .sheet.dock:not(.open) .sh h2 { font-size: .78rem; }
+      #screen-game .sheet.dock:not(.open) .shd { color: #f0dca8; }
+      #screen-game .sheet .sh {
+        flex: 0 0 auto; display: flex; align-items: center; gap: 8px;
+        padding: 6px 10px; border-bottom: 1px solid rgba(150, 120, 70, .28);
+        min-height: 46px;
+      }
+      #screen-game .sheet .sh h2 {
+        flex: 1 1 auto; margin: 0; font-size: .82rem; letter-spacing: .02em;
+        white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+      }
+      #screen-game .sheet .shx {
+        flex: none; width: 44px; height: 44px; border-radius: 50%;
+        border: 1px solid rgba(150, 120, 70, .45); background: rgba(255, 255, 255, .35);
+        font: inherit; font-size: 1.1rem; line-height: 1; cursor: pointer; color: inherit;
+      }
+      #screen-game .sheet .shd { flex: none; font-size: .9rem; color: var(--ink-soft, #6b5c46); }
+      #screen-game .sheet.dock:not(.open) .sh { border-bottom: 0; cursor: pointer; }
+      #screen-game .sheet.dock:not(.open) .shx { display: none; }
+      #screen-game .sheet.dock.open .shd { transform: rotate(180deg); }
+      #screen-game .sheet .shbody {
+        flex: 1 1 auto; min-height: 0; overflow-y: auto;
+        -webkit-overflow-scrolling: touch; overscroll-behavior: contain;
+        padding: 2px 10px 8px;
+        /* 0380: the body's secondary ink is a step darker than the page's -- on the
+           sheet's cream gradient the shared --ink-soft read pale-on-pale at phone
+           brightness. Custom properties inherit, so every .shbody rule that names
+           var(--ink-soft) picks this up; nothing outside the dock changes. */
+        --ink-soft: #4a3820;
+      }
+      #screen-game .sheet.dock:not(.open) .shbody { display: none; }
+      #screen-game .sheet .shbody .panel {
+        margin: 4px 0; padding: 6px 8px; border-radius: 10px;
+        /* solid, not a 55% wash over the gradient: the numbers a player acts on sit
+           on a single known colour, which is also what the contrast proof measures. */
+        background: #fffdf6;
+        box-shadow: inset 0 0 0 1px rgba(150, 120, 70, .18);
+      }
+      #screen-game .sheet .shbody > .panel:first-child { margin-top: 0; }
+      #screen-game .sheet .shbody h3 { margin: 2px 0 4px; font-size: .88rem; }
+      #screen-game .sheet .shbody p { margin: 2px 0; font-size: .88rem; line-height: 1.3; }
+      #screen-game .sheet .shbody .row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+      #screen-game .sheet .shbody .row.tight { margin: 2px 0; }
+      #screen-game .sheet .shbody .row .lbl { font-weight: 700; font-size: .88rem; }
+      #screen-game .sheet .shbody .row .aside { color: var(--ink-soft); font-size: .82rem; }
+      #screen-game .sheet .shbody p.hint { color: var(--ink-soft); font-size: .82rem; }
+      #screen-game .sheet .shbody .btn { min-height: 44px; padding: 0 10px; font-size: .9rem; }
+      #screen-game .sheet .shbody .stepper button { width: 44px; height: 44px; }
+      #screen-game .sheet .shbody .chip { min-height: 44px; padding: 0 12px; }
+      /* 0380: an 8x8 board can carry six strongholds (five towns + the capital). Six
+         full chips wrap to three lines at 360 px and push the dock over its cap, so the
+         chip row stays on one line: each chip keeps a 44 px target and truncates its
+         name with an ellipsis (the full label stays in the button's title/aria-label)
+         instead of hiding whole chips below a scroll edge. */
+      #screen-game .sheet.dock .shbody .chips { display: flex; flex-wrap: nowrap; gap: 4px; flex: 1 1 auto; min-width: 0; }
+      #screen-game .sheet.dock .shbody .chips .chip {
+        flex: 1 1 auto; min-width: 44px; overflow: hidden;
+        text-overflow: ellipsis; white-space: nowrap;
+      }
+      #screen-game .sheet .shbody .selhead .where { font-size: 1rem; }
+      /* 0380: short viewports (a 640 px-tall phone) put the dock and the board in
+         direct competition. The dock is content-sized, so the last few pixels come
+         from tighter type and margins rather than from a smaller dock cap: the whole
+         body still fits without a scroll, and the board keeps what is left. */
+      @media (max-height: 700px) {
+        #screen-game .sheet .sh { min-height: 44px; padding: 4px 8px; }
+        #screen-game .sheet .shbody { padding: 0 8px 4px; }
+        #screen-game .sheet .shbody .panel { padding: 4px 6px; margin: 2px 0; }
+        #screen-game .sheet .shbody p,
+        #screen-game .sheet .shbody .row .lbl,
+        #screen-game .sheet .shbody .row .aside,
+        #screen-game .sheet .shbody p.hint { font-size: .8rem; line-height: 1.22; margin: 1px 0; }
+        #screen-game .sheet .shbody h3 { font-size: .82rem; }
+        #screen-game .sheet .shbody .btn { font-size: .82rem; padding: 0 8px; }
+        #screen-game .sheet .shbody .chip { font-size: .78rem; padding: 0 8px; }
+        #screen-game .sheet .shbody .stepper button { width: 44px; height: 44px; }
+      }
+
+      /* ---- 0384: every sheet is the same frosted-glass walnut panel ----
+         0383 dressed only the orders sheet in dark walnut; Stephen's Dec 9
+         playtest found the Attack sheet still rendering the old cream card, and
+         asked for panels that show the board through them while the words stay
+         readable. So the treatment is one shared rule for all four sheets: a 70%
+         dark-walnut wash plus a 12 px backdrop blur. The blur is what keeps text
+         crisp when the panel floats over a bright (snow/sand) tile -- plain
+         translucency would let a white tile through at 30% and drop 4.5:1. Where
+         backdrop-filter is unsupported the wash goes to 94% so contrast never
+         depends on it. Inner .panel cards are a second, darker 55% layer. */
+      #screen-game .sheet.open {
+        max-height: calc(100% - var(--barh, 84px) - 6px);
+        background: rgba(38, 27, 17, .70);
+        -webkit-backdrop-filter: blur(12px) saturate(1.12);
+        backdrop-filter: blur(12px) saturate(1.12);
+        border-top: 2px solid rgba(200, 164, 90, .85);
+        color: #f3e6c9;
+        box-shadow: 0 -8px 22px rgba(0, 0, 0, .55);
+      }
+      @supports not ((backdrop-filter: blur(2px)) or (-webkit-backdrop-filter: blur(2px))) {
+        #screen-game .sheet.open { background: rgba(30, 21, 13, .94); }
+      }
+      #screen-game .sheet.open .sh {
+        min-height: 44px; padding: 2px 6px 2px 12px;
+        border-bottom: 1px solid rgba(200, 164, 90, .32);
+        background: linear-gradient(180deg, rgba(0, 0, 0, .10), rgba(0, 0, 0, .26));
+      }
+      /* A sheet with a faction context (orders, and the attack sheet while a
+         stack is selected) tints its header the way the HUD cards do. */
+      #screen-game .sheet[data-faction="nord"].open .sh {
+        background: linear-gradient(180deg, #27456f, #182c4a);
+        border-bottom-color: rgba(200, 164, 90, .5);
+      }
+      #screen-game .sheet[data-faction="ember"].open .sh {
+        background: linear-gradient(180deg, #6d3322, #47200f);
+        border-bottom-color: rgba(200, 164, 90, .5);
+      }
+      #screen-game .sheet.open .sh h2 { color: #f6e9c9; font-size: .8rem; }
+      #screen-game .sheet.open .shx {
+        width: 44px; height: 44px; color: #f3e6c9;
+        border-color: rgba(200, 164, 90, .55); background: rgba(255, 255, 255, .07);
+      }
+      #screen-game .sheet.open .shd { color: #e8d3a4; }
+      #screen-game .sheet.open .shbody { padding: 0 8px 6px; color: #f3e6c9; --ink-soft: #cbb894; }
+      #screen-game .sheet.open .shbody .panel {
+        background: rgba(26, 18, 12, .55); color: #f3e6c9;
+        box-shadow: inset 0 0 0 1px rgba(200, 164, 90, .30);
+        padding: 3px 7px 5px; margin: 4px 0 0; border-radius: 9px;
+      }
+      #screen-game .sheet.open .shbody p,
+      #screen-game .sheet.open .shbody .row .lbl,
+      #screen-game .sheet.open .shbody .row .aside,
+      #screen-game .sheet.open .shbody p.hint {
+        color: #f3e6c9; font-size: .82rem; line-height: 1.25; margin: 1px 0;
+      }
+      #screen-game .sheet.open .shbody h3 { color: #f6e9c9; font-size: .88rem; margin: 1px 0 3px; }
+      /* The page's global <b> is dark ink, which disappears on the walnut panel. */
+      #screen-game .sheet.open .shbody b { color: #fff3d3; }
+      #screen-game .sheet.open .shbody .tag { color: #e8d3a4; border-color: rgba(200, 164, 90, .55); }
+      #screen-game .sheet.open .shbody .tag.nord { color: #cfe0ff; border-color: #5b7cab; }
+      #screen-game .sheet.open .shbody .tag.ember { color: #ffd7c2; border-color: #a8613f; }
+      /* Secondary actions are bronze; the primary action on any sheet is gold. */
+      #screen-game .sheet.open .shbody .btn {
+        min-height: 44px; padding: 0 10px; font-size: .84rem;
+        background: linear-gradient(180deg, #4d3826, #3a2a1c); color: #f3e6c9;
+        border-color: rgba(200, 164, 90, .55);
+      }
+      #screen-game .sheet.open .shbody .btn.gold,
+      #screen-game .sheet.open .shbody .btn.primary {
+        background: linear-gradient(180deg, #d8b264, #b8923f); color: #241a10;
+        border-color: #e2c27c; font-weight: 700;
+      }
+      /* No red button survives the unify: an assault is a gold primary now.
+         Danger red would sit at 4.06:1 against the cream ink, under the bar, and
+         the sheet already says "Assault" in its heading. */
+      #screen-game .sheet.open .shbody .btn.danger {
+        background: linear-gradient(180deg, #d8b264, #b8923f); color: #241a10;
+        border-color: #e2c27c; font-weight: 700;
+      }
+      #screen-game .sheet.open .shbody .btn:disabled { opacity: .5; }
+      #screen-game .sheet.open .shbody .stepper button {
+        width: 44px; height: 44px; background: #241a11;
+        border-color: rgba(200, 164, 90, .5); color: #f3e6c9;
+      }
+      #screen-game .sheet.open .shbody .stepper .val { color: #f6e9c9; font-size: 1rem; }
+      #screen-game .sheet.open .shbody .chip {
+        background: #3d2d1e; color: #e8d3a4; border-color: rgba(200, 164, 90, .45);
+      }
+      #screen-game .sheet.open .shbody .chip.on {
+        background: linear-gradient(180deg, #d8b264, #b8923f); color: #241a10; border-color: #e2c27c;
+      }
+      /* One info line: name, kind, ready, gold. */
+      #screen-game #sheetSel .summary {
+        display: flex; flex-wrap: nowrap; align-items: baseline; gap: 0 5px;
+        font-size: .82rem; line-height: 1.25; color: #d8c7a2; margin: 0;
+        white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+      }
+      #screen-game #sheetSel .summary .where {
+        font-family: "Marcellus", Georgia, serif; font-size: .95rem; color: #f6e9c9;
+      }
+      #screen-game #sheetSel .summary b { color: #fff3d3; font-weight: 700; }
+      #screen-game #sheetSel .summary .dot { color: rgba(200, 164, 90, .85); font-style: normal; }
+      #screen-game #sheetSel .actrow,
+      #screen-game #sheetAttack .actrow {
+        display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; margin-top: 4px;
+      }
+      #screen-game #sheetSel .actrow .btn,
+      #screen-game #sheetAttack .actrow .btn {
+        flex: 0 1 auto; min-width: 0; min-height: 44px; padding: 0 8px; font-size: .8rem;
+        white-space: nowrap;
+      }
+      #screen-game #sheetSel .actrow .stepper button {
+        width: 44px; height: 44px; background: #241a11;
+        border-color: rgba(200, 164, 90, .5); color: #f3e6c9;
+      }
+      #screen-game #sheetSel .actrow .stepper .val { color: #f6e9c9; font-size: 1rem; }
+      #screen-game #sheetSel .btn.gold,
+      #screen-game #sheetAttack .btn.gold {
+        background: linear-gradient(180deg, #d8b264, #b8923f); color: #241a10;
+        border-color: #e2c27c; font-weight: 700;
+      }
+      #screen-game #sheetSel .btn.bronze {
+        background: linear-gradient(180deg, #4d3826, #3a2a1c); color: #f3e6c9;
+        border-color: rgba(200, 164, 90, .55);
+      }
+      #screen-game .sheet.open .note { font-size: .68rem; line-height: 1.2; color: #cbb894; margin: 2px 0 0; }
+      #screen-game #sheetSel .shbody .chips,
+      #screen-game #sheetAttack .shbody .chips { display: flex; flex-wrap: nowrap; gap: 4px; flex: 1 1 auto; min-width: 0; }
+      #screen-game #sheetSel .shbody .chips .chip,
+      #screen-game #sheetAttack .shbody .chips .chip {
+        flex: 1 1 auto; min-width: 44px; min-height: 44px; overflow: hidden;
+        text-overflow: ellipsis; white-space: nowrap;
+      }
+      #screen-game #sheetSel .buildat { display: flex; align-items: center; gap: 5px; margin-top: 4px; }
+      #screen-game #sheetSel .buildat .lbl { font-size: .74rem; color: #cbb894; font-weight: 600; }
+      /* ---- 0384: the attack sheet, compact (Stephen: "blocky and chunky") ----
+         Same content-sized body as the orders sheet: the odds on one line, one
+         two-line rule sentence, the support chips on one row and both actions on
+         one row. The old three-sentence explainer is gone (declared in the reply);
+         nothing decision-relevant went with it. */
+      #screen-game #sheetAttack .shbody .panel { padding: 3px 7px 5px; }
+      #screen-game #sheetAttack .shbody .vs { font-size: .82rem; margin: 0 0 2px; }
+      #screen-game #sheetAttack .shbody .vs b { font-size: .95rem; }
+      #screen-game #sheetAttack .shbody .sups { display: flex; flex-wrap: nowrap; gap: 4px; margin: 3px 0 0; min-width: 0; }
+      #screen-game #sheetAttack .shbody .sups .chip {
+        flex: 1 1 auto; min-width: 44px; min-height: 44px; overflow: hidden;
+        text-overflow: ellipsis; white-space: nowrap;
+      }
+      #screen-game #sheetAttack .shbody .rule { font-size: .72rem; line-height: 1.18; color: #d8c7a2; margin: 2px 0 0; }
+      @media (max-height: 700px) {
+        #screen-game #sheetAttack .shbody .panel { padding: 2px 6px 4px; }
+        #screen-game #sheetAttack .shbody .actrow { margin-top: 2px; }
+      }
+
+      /* 0384: the research tech bar and the menu legend/wardog list are light
+         surfaces of their own -- on the dark sheet they need the sheet's ink. */
+      #screen-game .sheet.open .techbar .techbtn,
+      #screen-game .sheet.open .techbar .tresearch .tconfirm {
+        background: linear-gradient(180deg, #4d3826, #3a2a1c); color: #f3e6c9;
+        border-color: rgba(200, 164, 90, .55); box-shadow: none;
+        /* 0384: 0380 left the 36 px tech buttons outside its control list; the
+           unify takes them to the same 44 px tap floor as every other action. */
+        min-height: 44px;
+      }
+      #screen-game .sheet.open .techbar .tname,
+      #screen-game .sheet.open .techbar .tlabel,
+      #screen-game .sheet.open .techbar .tresearch .tlabel { color: #f6e9c9; }
+      #screen-game .sheet.open .techbar .techown { color: #e8d3a4; border-color: rgba(200, 164, 90, .45); }
+      /* The 44 px floor costs 8 px per button row; the research sheet wins it back
+         from the rows' own padding and gaps, so it lands at its 0383 height. */
+      #screen-game .sheet.open .techbar .tside,
+      #screen-game .sheet.open .techbar .tresearch { padding: 0; row-gap: 4px; }
+      #screen-game .sheet.open .techbar .techbtn { padding: 0 8px; border-bottom-width: 2px; }
+      #screen-game .sheet.open .shbody { padding-bottom: 4px; }
+      #screen-game .sheet.open .techbar .techbtn .cost { color: #f0d799; }
+      #screen-game .sheet.open .techbar .techbtn .short { color: #ffb9a0; }
+      #screen-game .sheet.open .menu-legend { color: #f3e6c9; padding: 0 2px 4px; }
+      #screen-game .sheet.open .menu-legend b { color: #fff3d3; }
+      #screen-game .sheet.open .log div { color: #f3e6c9; border-bottom-color: rgba(200, 164, 90, .22); }
+      #screen-game .sheet.open .log .lt { color: #cbb894; }
+
+      /* Research: the tech bar was a one-line strip; in the sheet it stacks. */
+      #screen-game .sheet .techbar { display: block; padding: 0; background: none; border: 0; }
+      #screen-game .sheet .techbar .tside {
+        display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+        font-size: .82rem; padding: 3px 0;
+      }
+      #screen-game .sheet .techbar .tresearch { flex-wrap: wrap; }
+
+      /* Menu sheet: legend, war log, friend block, new game */
+      #screen-game .sheet .menu-legend {
+        display: flex; flex-direction: column; gap: 3px;
+        font-size: .78rem; color: #4a3d2c; padding: 2px 2px 6px;
+      }
+      #screen-game .sheet .menu-legend b { color: #2a2118; }
+      #screen-game .sheet .log { max-height: 34dvh; }
+      #screen-game .sheet #mode-friend { margin-top: 6px; }
+      /* 0391: the war log and the legend are the menu sheet's two reading
+         surfaces, and both used to inherit their ink from the sheet wash -- so
+         how readable they were depended on which tile sat behind the frosted
+         glass (over a snow tile the wash composite lands near #665c51 and the
+         gold swatch measured 4.33:1). They are cards of their own now, on the
+         same 0384 system as every other panel: a near-solid ink layer that is
+         independent of the backdrop, with the log's entry classes (the battle
+         rows, the gold rows, the flavour asides and the comment stamp) given
+         explicit ink instead of the light-theme accents they inherited. */
+      #screen-game #sheetMenu .shbody .panel,
+      #screen-game #sheetMenu .menu-legend {
+        background: rgba(20, 14, 9, .78);
+        border: 1px solid rgba(200, 164, 90, .32);
+        border-radius: 9px;
+        color: #f7edd8;
+      }
+      #screen-game #sheetMenu .menu-legend { padding: 2px 8px; margin: 3px 0 0; }
+      #screen-game #sheetMenu .menu-legend b { color: #fff6e2; }
+      #screen-game #sheetMenu .shbody .panel h3 { color: #fff3d3; }
+      #screen-game #sheetMenu .log div { color: #f7edd8; border-bottom-color: rgba(200, 164, 90, .22); }
+      #screen-game #sheetMenu .log .lt { color: #dccaa4; }
+      #screen-game #sheetMenu .log .flavor { color: #efe0bf; }
+      #screen-game #sheetMenu .log .comment { color: #f7edd8; background: rgba(43, 94, 167, .22); }
+      #screen-game #sheetMenu .log .comment .lt { color: #cfe0ff; }
+      #screen-game #sheetMenu .log .gold { color: #ffd98a; }
+      #screen-game #sheetMenu .log .battle { color: #f7edd8; }
+
+      /* Landscape / desktop: the board frame keeps its stated max width so a
+         wide window does not turn the 7x7 grid into a plate of pancakes. */
+      @media (min-width: 640px) {
+        #screen-game .gband .board-frame { max-width: 620px; }
+        #screen-game .gbar { justify-content: center; gap: 22px; }
+        #screen-game .ghud { padding: 5px 16px 4px; }
+      }
+    

@@ -50,6 +50,10 @@ cd pocket-conquest-bridge
 
 The page finds the bridge on the same host; bridge endpoints have no `/api` prefix. The "vs Juno" / "vs Agent" modes route moves through the bridge's agent endpoint (`agent_core.py`); with no bridge running those modes simply stay unavailable and everything else works.
 
+### Module load order is load-bearing
+
+The ten `js/` files are plain classic scripts in one shared global scope, loaded in the order the shell lists them. Top-level declarations in the page are only `var` and `function`, so this reproduces the single-file page's semantics exactly with no bundler. It also means an earlier module may not use anything defined in a later one: `js/10-wireup.js` is last because it calls `render`, `renderShelf`, `bootScreens`, `applyProductVersion` and friends, all defined above it. When adding a module, put it where its dependencies already exist, and add it to the shell's script list in the same position.
+
 ## Testing
 
 The proof scripts drive the real page in a browser (Playwright) and assert engine behavior end-to-end — combat math, fog masking, undo, shelf resume, friend view, bot personalities. Each prints `PASS`/`FAIL` lines.

@@ -91,7 +91,9 @@ def main():
         # tags), and each seam is a new </script><script> pair. Nothing else may differ.
         def norm(x):
             x = re.sub(r"</script>\s*<script>", "", x)
-            x = x.replace('"use strict";', "")
+            # each module re-declares the directive on a line of its own, so the
+            # split adds both the directive and the line break that carries it
+            x = re.sub(r'(?m)^"use strict";[ \t]*\n', "", x)
             return x
         directives = out.count('"use strict";')
         same = out == ref

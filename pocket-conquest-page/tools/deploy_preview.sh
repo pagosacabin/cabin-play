@@ -4,14 +4,19 @@
 #   tools/deploy_preview.sh [--host deploy@89.117.21.105]
 #
 # Mechanism (0394 step 3): every asset URL is content-addressed, so a deploy only
-# ADDS files. The shell is uploaded as index.html.tmp, its sha256 is checked on the
-# host against manifest.json, and only then is it renamed over index.html — one
-# atomic rename flips the version. No reader can see a shell that names files it
-# has not got, and an in-flight old page keeps working because its files remain.
+# ADDS files. Assets are uploaded, then re-checked against manifest.json ON THE
+# HOST; the shell goes up as index.html.tmp, its sha256 is verified, and only then
+# is it renamed over index.html — one atomic rename flips the version. No reader
+# can see a shell that names files it has not got, and an in-flight old page keeps
+# working because its files remain in place.
+#
+# The preview directory is root-owned, so the installs go through sudo; the
+# staging copy under $HOME is unprivileged.
 set -euo pipefail
 
 HOST="deploy@89.117.21.105"
 DEST="/var/www/nordtronics/pocket-conquest-preview"
+STAGE="/home/deploy/pc-0394-staging"
 PAGE="$(cd "$(dirname "$0")/.." && pwd)"
 SRC="$PAGE/dist/runtime"
 
@@ -25,29 +30,37 @@ done
 
 [ -f "$SRC/index.html" ] || { echo "no build at $SRC — run tools/build_runtime.py" >&2; exit 1; }
 
-echo "== uploading assets (content-addressed; existing names are never rewritten)"
-rsync -az --ignore-existing \
-  "$SRC/art/" "$HOST:$DEST/art/"
-rsync -az --ignore-existing \
-  "$SRC/css/" "$HOST:$DEST/css/"
-rsync -az --ignore-existing \
-  "$SRC/js/" "$HOST:$DEST/js/"
-
-echo "== uploading the shell and manifest as .tmp"
-rsync -az "$SRC/index.html"   "$HOST:$DEST/index.html.tmp"
-rsync -az "$SRC/manifest.json" "$HOST:$DEST/manifest.json.tmp"
-
-echo "== verifying every served file against the manifest (on the host)"
-/usr/bin/python3 - "$SRC/manifest.json" > /tmp/pc-0394-manifest.sha256 <<'PY'
+# manifest -> two checksum lists (everything-but-shell, and the shell)
+/usr/bin/python3 - "$SRC/manifest.json" <<'PY'
 import json, sys
 m = json.load(open(sys.argv[1]))
-for path, digest in sorted(m["files"].items()):
-    print("%s  %s" % (digest, path))
+with open("/tmp/pc-0394-assets.sha256", "w") as a, open("/tmp/pc-0394-index.sha256", "w") as i:
+    for path, digest in sorted(m["files"].items()):
+        (i if path == "index.html" else a).write("%s  %s\n" % (digest, path))
 PY
-rsync -az /tmp/pc-0394-manifest.sha256 "$HOST:$DEST/.manifest.sha256.tmp"
-ssh "$HOST" "cd '$DEST' && sha256sum -c .manifest.sha256.tmp --quiet && echo MANIFEST-OK"
+
+echo "== staging on the host"
+rsync -az --delete "$SRC/" "$HOST:$STAGE/"
+rsync -az /tmp/pc-0394-assets.sha256 /tmp/pc-0394-index.sha256 "$HOST:$STAGE/"
+
+echo "== installing assets (add-only; existing content-addressed names are never rewritten)"
+ssh "$HOST" "sudo -n mkdir -p '$DEST/art' '$DEST/css' '$DEST/js' && \
+  sudo -n rsync -a --ignore-existing '$STAGE/art/' '$DEST/art/' && \
+  sudo -n rsync -a --ignore-existing '$STAGE/css/' '$DEST/css/' && \
+  sudo -n rsync -a --ignore-existing '$STAGE/js/' '$DEST/js/' && \
+  sudo -n chown -R root:root '$DEST/art' '$DEST/css' '$DEST/js' && \
+  sudo -n chmod -R a+rX '$DEST/art' '$DEST/css' '$DEST/js'"
+
+echo "== verifying every asset on the host against the manifest"
+ssh "$HOST" "cd '$DEST' && sha256sum -c '$STAGE/pc-0394-assets.sha256' --quiet && echo ASSETS-OK"
+
+echo "== staging the shell as index.html.tmp and checking it"
+ssh "$HOST" "sudo -n install -m 644 -o root -g root '$STAGE/index.html' '$DEST/index.html.tmp' && \
+  test \"\$(sha256sum '$DEST/index.html.tmp' | cut -d' ' -f1)\" = \"\$(cut -d' ' -f1 '$STAGE/pc-0394-index.sha256')\" && echo SHELL-TMP-OK"
 
 echo "== flipping the shell (atomic rename)"
-ssh "$HOST" "cd '$DEST' && mv -f index.html.tmp index.html && mv -f manifest.json.tmp manifest.json && rm -f .manifest.sha256.tmp && ls -l index.html manifest.json"
+ssh "$HOST" "cd '$DEST' && sudo -n mv -f index.html.tmp index.html && \
+  sudo -n install -m 644 -o root -g root '$STAGE/manifest.json' manifest.json && \
+  ls -l index.html manifest.json"
 
 echo "== deployed"

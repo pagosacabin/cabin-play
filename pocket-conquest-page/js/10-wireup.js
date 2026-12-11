@@ -1,3 +1,6 @@
+/* 0394: this is the last module in the shell's load order; every function it calls at
+   boot (render, renderShelf, bootScreens, applyProductVersion, ...) is defined in an
+   earlier module, which is what makes the module split safe without bundling. */
 /* ============ Wire-up ============ */
 function resetGame() {
   if (ui.junoPollTimer) { clearInterval(ui.junoPollTimer); ui.junoPollTimer = null; }

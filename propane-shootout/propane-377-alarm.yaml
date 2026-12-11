@@ -156,11 +156,14 @@ sensor:
     update_interval: 60s
 
   # 1 s sampling; averaging is done in the interval below so the window is tunable.
+  # 0395: internal 1 s sampling feeds logic/R0 capture; the HA-facing copy below
+  # publishes at 10 s so the recorder is not written 86k rows/day per entity.
   - platform: ads1115
     id: a0_ads
     multiplexer: A0_GND
     gain: 6.144
-    name: "ADS A0"
+    name: "ADS A0 (internal)"
+    internal: true
     update_interval: 1s
 
   # Parked diagnostics: after 10k to GND these must read ~0.000 V.
@@ -182,7 +185,8 @@ sensor:
 
   - platform: template
     id: a0_avg
-    name: "A0 Averaged"
+    name: "A0 Averaged (internal)"
+    internal: true
     unit_of_measurement: "V"
     accuracy_decimals: 4
     update_interval: 1s
@@ -196,7 +200,8 @@ sensor:
 
   - platform: template
     id: sensor_volts
-    name: "MQ-6 Sensor Volts"
+    name: "MQ-6 Sensor Volts (internal)"
+    internal: true
     unit_of_measurement: "V"
     accuracy_decimals: 3
     update_interval: 1s
@@ -206,7 +211,8 @@ sensor:
 
   - platform: template
     id: rs_kohm
-    name: "MQ-6 Rs"
+    name: "MQ-6 Rs (internal)"
+    internal: true
     unit_of_measurement: "kΩ"
     accuracy_decimals: 1
     update_interval: 1s
@@ -218,7 +224,8 @@ sensor:
 
   - platform: template
     id: rs_ratio
-    name: "Rs over R0"
+    name: "Rs over R0 (internal)"
+    internal: true
     accuracy_decimals: 2
     update_interval: 1s
     lambda: |-
@@ -234,6 +241,52 @@ sensor:
     accuracy_decimals: 1
     update_interval: 1h
     lambda: return id(rs_kohm).state;
+
+  # --- 0395: HA-facing mirrors, 10 s publish ---
+  # Same names, units and device classes as the 1 s sensors above, which are now
+  # internal. Only the publish rate changes: the recorder no longer gets ~86k
+  # rows/day per 1 Hz entity. The alarm decision, the 20 s averaging window and
+  # the R0 "Capture Baseline" button all read the internal sensors at 1 s.
+  - platform: template
+    id: ads_a0_ha
+    name: "ADS A0"
+    unit_of_measurement: "V"
+    device_class: voltage
+    state_class: measurement
+    accuracy_decimals: 4
+    update_interval: 10s
+    lambda: return id(a0_ads).state;
+
+  - platform: template
+    id: a0_avg_ha
+    name: "A0 Averaged"
+    unit_of_measurement: "V"
+    accuracy_decimals: 4
+    update_interval: 10s
+    lambda: return id(a0_avg).state;
+
+  - platform: template
+    id: sensor_volts_ha
+    name: "MQ-6 Sensor Volts"
+    unit_of_measurement: "V"
+    accuracy_decimals: 3
+    update_interval: 10s
+    lambda: return id(sensor_volts).state;
+
+  - platform: template
+    id: rs_kohm_ha
+    name: "MQ-6 Rs"
+    unit_of_measurement: "kΩ"
+    accuracy_decimals: 1
+    update_interval: 10s
+    lambda: return id(rs_kohm).state;
+
+  - platform: template
+    id: rs_ratio_ha
+    name: "Rs over R0"
+    accuracy_decimals: 2
+    update_interval: 10s
+    lambda: return id(rs_ratio).state;
 
 # --- hourly burn-in log line (the burn-in did not stop for this rung) ---
 interval:

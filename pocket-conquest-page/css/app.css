@@ -1184,6 +1184,68 @@
       .banner-emblem { width: 20px; height: 20px; }
       .tile .sigil { width: 15px; height: 15px; opacity: .92; }
       .tile.cap-nord .sigil, .tile.cap-ember .sigil { width: 21px; height: 21px; opacity: .95; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .6)); }
+
+      /* ============ 0403 — capital readability ============
+         Two layers, because one is not enough. The FACE is the keep miniature: a
+         tall 3/4 ISO painting drawn as a board piece, so the diamond billboards it
+         upright and the tile stops reading as a coloured square. The MARK is a
+         crown in the court's colour, in a layer above the stack pieces (1) and
+         their chips (3) at z-index 5, so a pile of knights can never cover the
+         identity of the most important tile on the board. Both are decorative:
+         pointer-events: none, aria-hidden, and the aria-label still carries tile,
+         owner and counts. */
+      /* 0403: the keep is terrain dressing, not a stack piece -- it carries its own
+         class so 0374 Part C's "one piece per stack" stays exactly true, and it is
+         drawn at z-index 0, behind any stack's figure. */
+      /* 0403 iter 3: the tile clipped everything to its own box, so a capital
+         painting taller than the tile was simply cut off at the tile edge -- which
+         is why 106% still read as "another town". A capital therefore stops
+         clipping and paints above its neighbours (z-index 2); its chips and the
+         neighbours' chips live at z-index 3 in the board's stacking context and
+         stay on top, and the marker is z-index 5 inside this layer. */
+      .tile.cap-nord, .tile.cap-ember { overflow: visible; z-index: 2; }
+      .tile .cap-face {
+        /* 0403 iter 3: the keep stands ~1.9 tiles tall, not ~1 tile. At 1x on a
+           phone the earlier 106% read as one more building among the towns --
+           Stephen's "those both look like towns" -- so the capital now breaks the
+           tile boundary upward, which is what makes it a landmark. The crop keeps
+           the whole painted city (walls and banners included), so the piece is
+           wider than tall: its width is the image aspect times this height. */
+        position: absolute; left: 50%; bottom: 1%; height: var(--cap-face-h, 190%);
+        width: auto; max-width: none; transform: translateX(-50%);
+        pointer-events: none; z-index: 0; user-select: none;
+        filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .55));
+      }
+      .tile.fog .cap-face, .tile.mapped .cap-face { display: none; }
+      .tile .cap-mark {
+        /* 0403 iter 3: the crown is the one mark that must read at a glance on a
+           1x phone, so it is half a tile wide, not a third. */
+        position: absolute; left: 1px; top: 26%; z-index: 5;
+        width: var(--cap-mark-s, 17px); height: var(--cap-mark-s, 17px); transform: translateY(-50%);
+        border-radius: 50%;
+        background: radial-gradient(circle at 50% 58%, rgba(8, 6, 3, .66) 0 48%, rgba(8, 6, 3, .34) 62%, transparent 76%);
+        line-height: 0; pointer-events: none; color: #d8e9ff;
+        filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .92)) drop-shadow(0 0 1px rgba(0, 0, 0, .95));
+      }
+      .tile.cap-ember .cap-mark { color: #ffd0a0; }
+      .tile .cap-mark svg { width: 100%; height: 100%; display: block; }
+      /* the diamond: the same billboard the chips use, so the crown stays upright
+         and proportional; it sits above the stack chip rather than beside it. */
+      .drama-on .tile .cap-face {
+        height: calc(var(--cap-face-h, 190%) * 1.35); bottom: 0; left: 50%;
+        transform: translateX(-50%) rotate(-45deg) scaleY(1.74);
+        transform-origin: 50% 50%;
+      }
+      .drama-on .tile .cap-mark {
+        /* 0403 iter 3: the diamond board squashes every tile child vertically, so the
+           crown has to carry the same billboard the pieces do or it renders flattened.
+           The BOX is now the full marker size (it was 0.76 of it), which measures
+           ~0.68 of it on screen after the rotate -- 11.5 px where the first shape
+           rendered 8.2 px -- and it still sits clear of every chip. */
+        left: 50%; top: 2%; width: var(--cap-mark-s, 17px); height: var(--cap-mark-s, 17px);
+        transform: translate(-50%, -50%) rotate(-45deg) scaleY(1.74);
+        transform-origin: 50% 50%;
+      }
       .fall-seal { width: 46px; height: 46px; margin: 0 auto 8px; }
       .fall-seal .emblem-img { filter: drop-shadow(0 0 10px var(--fall-glow, rgba(255, 150, 70, .6))); }
       .splash-banner { width: 46px; }

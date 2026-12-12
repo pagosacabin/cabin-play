@@ -1209,26 +1209,15 @@
          instead would paint it over their army chips, which are confined to their
          own tile's stacking context. */
       .tile .cap-face {
-        /* 0403 iter 3: the keep stands ~1.9 tiles tall, not ~1 tile. At 1x on a
-           phone the earlier 106% read as one more building among the towns --
-           Stephen's "those both look like towns" -- so the capital now breaks the
-           tile boundary upward, which is what makes it a landmark. The crop keeps
-           the whole painted city (walls and banners included), so the piece is
-           wider than tall: its width is the image aspect times this height. */
-        position: absolute; left: 50%; bottom: 1%; height: var(--cap-face-h, 135%);
+        /* 0403 iter 3c: the keep is a TRUE CUT-OUT miniature (alpha, no baked
+           ground), standing ~1.9 tiles tall. The ground is gone from the asset
+           itself -- tools/alpha_capital_art.py floods the dark backdrop out of the
+           painting -- so there is no mask here and no opaque plate over the
+           neighbouring tiles. */
+        position: absolute; left: 50%; bottom: 1%; height: var(--cap-face-h, 190%);
         width: auto; max-width: none; transform: translateX(-50%);
         pointer-events: none; z-index: 0; user-select: none;
         filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .55));
-        /* 0403 iter 3: the painting carries its own dark ground, so at 1.9 tiles it
-           would be an opaque plate over the neighbouring tiles. The outer band is
-           faded to transparent, which keeps the city and lets the ground dissolve
-           into the board -- a chip or icon under the overhang stays readable. */
-        -webkit-mask-image: linear-gradient(to right, transparent 0, #000 11%, #000 89%, transparent 100%),
-                            linear-gradient(to bottom, transparent 0, #000 9%, #000 93%, transparent 100%);
-        mask-image: linear-gradient(to right, transparent 0, #000 11%, #000 89%, transparent 100%),
-                    linear-gradient(to bottom, transparent 0, #000 9%, #000 93%, transparent 100%);
-        -webkit-mask-composite: source-in;
-        mask-composite: intersect;
       }
       .tile.fog .cap-face, .tile.mapped .cap-face { display: none; }
       /* 0403 iter 3: the crown follows the keep's fog/cartography rule -- a mapped,

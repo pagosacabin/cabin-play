@@ -1227,6 +1227,11 @@
          the capital art paints ABOVE the 128% unit piece but BELOW the count chip
          (z 3) -- the castle is the tile's identity, the number stays on top of it. */
       .tile.cap-nord .cap-face, .tile.cap-ember .cap-face { z-index: 2; }
+      /* 0403 iter 3d: on a capital the knight figure is decorative -- the count chip
+         (z 3) carries the stack, and the keep IS the tile's identity. Hiding the
+         figure is what lets the castle read as a castle instead of 'a knight with
+         some spires behind it' (Stephen, 20:52 MST). */
+      .tile.cap-nord .unit-piece, .tile.cap-ember .unit-piece { display: none; }
       .tile.fog .cap-face, .tile.mapped .cap-face { display: none; }
       /* 0403 iter 3: the crown follows the keep's fog/cartography rule -- a mapped,
          unscouted capital must not gain a NEW mark the keep itself withholds. */
@@ -1252,9 +1257,18 @@
       /* the diamond: the same billboard the chips use, so the crown stays upright
          and proportional; it sits above the stack chip rather than beside it. */
       .drama-on .tile .cap-face {
-        height: calc(var(--cap-face-h, 175%) * 1.35); bottom: 0; left: 50%;
-        transform: translateX(-50%) rotate(-45deg) scaleY(1.74);
-        transform-origin: 50% 50%;
+        /* the diamond squashes every tile child; the keep carries the same billboard
+           the pieces do. The transform-origin is the BASE (50% 100%) so the portrait
+           keep stays planted on the tile's bottom vertex instead of floating. */
+        /* explicit width from the art's 0.48 aspect keeps the base centred without a
+           translate in the transform chain (a translate there is rotated too, which
+           floated the keep off its tile); margin centres it before the rotation. */
+        height: calc(var(--cap-face-h, 175%) * 1.35);
+        width: calc(var(--cap-face-h, 175%) * 1.35 * 0.48);
+        margin-left: calc(var(--cap-face-h, 175%) * 1.35 * 0.48 / -2);
+        bottom: 0; left: 50%;
+        transform: rotate(-45deg) scaleY(1.74);
+        transform-origin: 50% 100%;
       }
       .drama-on .tile .cap-mark {
         /* 0403 iter 3: the diamond board squashes every tile child vertically, so the

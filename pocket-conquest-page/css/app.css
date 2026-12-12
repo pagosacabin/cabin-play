@@ -1271,12 +1271,10 @@
         transform-origin: 50% 100%;
       }
       .drama-on .tile .cap-mark {
-        /* 0403 iter 3: the diamond board squashes every tile child vertically, so the
-           crown has to carry the same billboard the pieces do or it renders flattened.
-           The BOX is now the full marker size (it was 0.76 of it), which measures
-           ~0.68 of it on screen after the rotate -- 11.5 px where the first shape
-           rendered 8.2 px -- and it still sits clear of every chip. */
-        left: 62%; top: 8%; width: 16px; height: 16px;
+        /* 0403 iter 3e: anchored at the capital's own base, in the tile's layer --
+           the crown sits ON the keep instead of floating beside it. Billboarded like
+           the pieces so it stays upright on the tilted board. */
+        left: 62%; top: 8%; bottom: auto; width: 15px; height: 15px;
         transform: translate(-50%, -50%) rotate(-45deg) scaleY(1.74);
         transform-origin: 50% 50%;
       }
@@ -1928,20 +1926,20 @@
          .board is already a stacking context (position/z-index), so a tile's row
          order can never lift it above the effects layer. */
       body:not(.drama-on) .tile { z-index: calc(var(--row, 0) + 1); }
-      /* 0403 iter 3d: a capital's crown sits above every row (a nearer knight
-         otherwise paints over the whole capital tile and hides it). The keep is
-         now inside the tile footprint, so raising the tile paints nothing over a
-         neighbour. */
-      body:not(.drama-on) .tile.cap-nord, body:not(.drama-on) .tile.cap-ember { z-index: 30; }
+      /* 0403 iter 3e (Stephen, 21:24 MST): painter's algorithm -- NEVER lift a capital
+         out of its row. A nearer tile paints over a farther one, and the keep rises
+         into the rows BEHIND it. The crown is anchored in the capital's own layer
+         (z 8 inside the tile), so it is never drawn beside the keep or above a
+         nearer stack. */
       .tile.selected { z-index: 40; }
       /* 0374 Part D: the chest is terrain dressing -- wider and shorter than a knight,
          sits under its own bottom edge, and paints before (behind) any knight because it
          is written before the piece in the tile's DOM. */
       .tile .chest-piece {
-        bottom: 0; height: 58%; z-index: 0;
+        bottom: 0; height: 52%; max-width: 76%; z-index: 0;
         filter: drop-shadow(0 1px 1px rgba(0, 0, 0, .55));
       }
-      .drama-on .tile .chest-piece { height: 56%; }
+      .drama-on .tile .chest-piece { height: 48%; }
       /* 0379: terrain icons -- the same embedded-art pattern as the pieces, one per
          SEEN or Cartography-mapped hills / town / capital tile. Drawn behind a stack
          piece (z-index 0) and hidden when a stack or a barbarian chip takes the tile,

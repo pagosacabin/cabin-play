@@ -459,7 +459,7 @@ var TERRAIN_ICON = {
 };
 /* 0403 — capitals get their own miniature instead of the 24 px terrain glyph.
    Two 3/4 ISO keeps (Juno-generated, Stephen-approved), cropped and re-encoded to
-   640 px squares for the build. They are drawn as a board piece, so the diamond
+   portrait crops (369x768 / 383x768) for the build. They are drawn as a board piece, so the diamond
    presentation billboards them upright exactly as it does the knights; the small
    terrain icon would be a second, redundant capital mark on top of the painting. */
 var CAPITAL_ART = {
@@ -467,7 +467,7 @@ var CAPITAL_ART = {
   ember: "art/capital-emberhold.b6b318fef5.webp"
 };
 /* The identity marker: a crown in the court's colour, drawn as a layer ABOVE the
-   stacks and their badges (z-index 5 against the badges' 3), so a pile of knights
+   stacks and their badges (z-index 8 against the badges' 3), so a pile of knights
    can never impersonate the capital. The dark stroke is inside the path
    (paint-order) so the glyph holds its edge on both the warm and the cool art. */
 var CROWN_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">' +

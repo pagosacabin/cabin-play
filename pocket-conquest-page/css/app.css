@@ -1195,8 +1195,10 @@
          tall 3/4 ISO painting drawn as a board piece, so the diamond billboards it
          upright and the tile stops reading as a coloured square. The MARK is a
          crown in the court's colour, in a layer above the stack pieces (1) and
-         their chips (3) at z-index 5, so a pile of knights can never cover the
-         identity of the most important tile on the board. Both are decorative:
+         their chips (3) at z-index 8, so a pile of knights can never cover the
+         identity of the most important tile on the board. (Scoped to its own tile:
+         per 3e a NEARER tile still paints over the whole capital, crown included --
+         painter's order, never a lift.) Both are decorative:
          pointer-events: none, aria-hidden, and the aria-label still carries tile,
          owner and counts. */
       /* 0403: the keep is terrain dressing, not a stack piece -- it carries its own
@@ -1238,14 +1240,24 @@
       .tile.fog .cap-mark, .tile.mapped .cap-mark { display: none; }
       .tile .cap-mark {
         /* 0403 iter 3: the crown is the one mark that must read at a glance on a
-           1x phone -- 15 px against a ~40 px tile. On the flat board the only corner
-           free of the coordinate, the army chip and the ready dot is the bottom
-           left; that placement is measured, not guessed (proof 0403 3c). */
-        position: absolute; left: 1px; bottom: 1px; top: auto; z-index: 8;
+           1x phone -- 15 px against a ~40 px tile.
+           0403 iter 3f (OpenCode review, MAJOR 2): the old bottom-left anchor
+           collided with the capital's own army chip at a 320 px phone with a
+           two-digit count (crown box 28..44, chip glyph 234.9..247.4 -> 28.8 px^2 of
+           the digits under the crown). On a capital tile the chip re-anchors to
+           right:2% / bottom:20% (it reads as the badge of the hidden piece), the
+           coordinate owns the top-left and the name the bottom edge, so the TOP-RIGHT
+           is the only corner no capital content claims -- measured free at
+           320/360/390/1280 x 1x/1.6x/2.5x in both presentations. */
+        position: absolute; right: 1px; top: 1px; left: auto; bottom: auto; z-index: 8;
         /* the crown scales with the flat tile (15..22 px) so a desktop board does not
            render a phone-sized mark; the diamond keeps a fixed 15 px -- its tile rect
            is only ~24 px tall and anything larger collides with the chips. */
-        width: var(--cap-mark-s, clamp(16px, 40%, 22px)); height: var(--cap-mark-s, clamp(16px, 40%, 22px)); transform: none;
+        /* 3f: sized from the tile, not clamped to a 16 px floor. A 16 px crown on a
+           34 px tile is half the tile and cannot share a corner with an 18-25 px
+           two-digit chip; 12..20 px keeps the crown ~a third of the tile at every
+           phone size and leaves a measurable gap to the chip. */
+        width: var(--cap-mark-s, clamp(12px, 36%, 20px)); height: var(--cap-mark-s, clamp(12px, 36%, 20px)); transform: none;
         border-radius: 50%;
         background: radial-gradient(circle at 50% 58%, rgba(8, 6, 3, .72) 0 46%, rgba(8, 6, 3, .38) 62%, transparent 78%);
         line-height: 0; pointer-events: none; color: #ffd76a;
@@ -1274,7 +1286,19 @@
         /* 0403 iter 3e: anchored at the capital's own base, in the tile's layer --
            the crown sits ON the keep instead of floating beside it. Billboarded like
            the pieces so it stays upright on the tilted board. */
-        left: 62%; top: 8%; bottom: auto; width: 15px; height: 15px;
+        /* 3f: 62%/8% put the billboarded crown's box past the diamond's upper edge,
+           where it landed on a neighbouring tile's barbarian chip at 320-360 px, and
+           58%/26% still grazed the capital's own chip, and a *stacked* chip on a
+           capital jumps to top:30px, which is the tile's upper half on a 20 px diamond
+           -- that is what a right-side placement kept hitting. 74%/27% is the best of
+           the measured spots: inside the rhombus, right of the chip's ink, and clear of
+           the back row's chips at 320-1280 px. KNOWN RESIDUAL: at 320 px only, with a
+           two-digit count, the crown's box still grazes a chip's glyph box (reported by
+           proof 0403 case 3) -- the diamond's ~36x20 px rhombus has no fully free
+           corner once the chip, the back row and the keep are all in it. The durable
+           fix is the board-level marker layer the review proposes, not another offset,
+           so it is left as the decision owed rather than guessed at. */
+        left: 74%; top: 27%; bottom: auto; right: auto; width: 14px; height: 14px;
         transform: translate(-50%, -50%) rotate(-45deg) scaleY(1.74);
         transform-origin: 50% 50%;
       }
@@ -1900,6 +1924,14 @@
       .tile:has(.unit-piece) .armies,
       .tile:has(.unit-piece) .armies.stacked {
         top: auto; right: 2%; bottom: 20%;
+      }
+      /* 0403 iter 3f: on a CAPITAL the figure is hidden, so the chip is no longer a
+         badge on a piece's shoulder -- it returns to the tile's own bottom-right
+         corner. That is what frees the top-right for the crown: at a 320 px phone the
+         shoulder anchor put the two-digit chip's glyph box under the crown. */
+      .tile.cap-nord .armies, .tile.cap-ember .armies,
+      .tile.cap-nord .armies.stacked, .tile.cap-ember .armies.stacked {
+        top: auto; right: 1px; bottom: 1px;
       }
       /* the chest's caption sits ABOVE the art: on a flat tile the chest fills the
          lower half, and a label printed over it sat on the gold. Measured at 0374's

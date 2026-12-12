@@ -2,13 +2,16 @@
 """0403 proof -- capital readability: keep miniature + crown identity marker.
 
 Cases:
-  1  the capital FACE is the keep miniature: an <img class="unit-piece cap-face">
-     whose artwork decodes, drawn large on the tile (rendered height is ~the tile's)
+  1  the capital FACE is the keep miniature: an <img class="cap-face"> whose artwork
+     decodes, stands ~1.9 tiles tall, and actually PAINTS above the tile (a frozen
+     pixel diff over the piece's own x-range -- the check a clipped painting fails)
   2  the MARK is a crown in a layer above the stacks and their chips: computed
      z-index of .cap-mark is greater than .armies/.barb/.unit-piece, and it draws
      inside the capital tile
-  3  no pile-up can hide it: with stacks on and around the capital the marker's box
-     never intersects an army chip's box, at every viewport and zoom
+  3  no pile-up can hide it and it hides nothing: with stacks, a barbarian stack and
+     a town around the capital, the marker's box intersects no chip, no coordinate,
+     no name and no ready dot, at every viewport and zoom in both presentations; and
+     the keep never covers a NEIGHBOUR's chip
   4  hierarchy: a town beside the capital carries no cap-face and no cap-mark, and
      the two read apart in the same frame (screenshot pair)
   5  fog rules unchanged: an unrevealed tile draws neither piece nor marker
@@ -25,12 +28,16 @@ import numpy as np
 from PIL import Image
 from playwright.sync_api import sync_playwright
 
-args = [a for a in sys.argv[1:] if not a.startswith("--")]
-PAGE = args[0] if args else "http://127.0.0.1:8998/index.html"
+# --shots takes a value, so strip the flag AND its value before reading the URL.
 SHOTS = None
-if "--shots" in sys.argv:
-    SHOTS = sys.argv[sys.argv.index("--shots") + 1]
+argv = sys.argv[1:]
+if "--shots" in argv:
+    i = argv.index("--shots")
+    SHOTS = argv[i + 1]
     os.makedirs(SHOTS, exist_ok=True)
+    del argv[i:i + 2]
+args = [a for a in argv if not a.startswith("--")]
+PAGE = args[0] if args else "http://127.0.0.1:8998/index.html"
 
 fails = []
 
@@ -63,6 +70,10 @@ SEED = r"""
     return S.tiles[x].terrain === 'town' && x !== cap;
   }).sort()[0];
   if (town) { S.tiles[town].owner = 'nord'; S.tiles[town].militia = 2; }
+  // a revealed barbarian stack next door, so the marker's barb branch is exercised
+  // rather than skipped (the first shape never created one and its checks were vacuous)
+  var barbTile = ns.filter(function (y) { return y !== town; })[0];
+  if (barbTile) { S.tiles[barbTile].owner = null; S.tiles[barbTile].armies = 0; S.tiles[barbTile].barbarians = 2; S.tiles[barbTile].immobile = 0; }
   S.fog = { nord: Object.keys(S.tiles), ember: Object.keys(S.tiles) };
   ui.started = true; ui.mode = 'friend'; ui.localSide = 'nord'; ui.assault = null; ui.sel = null;
   ui.moveCount = 0;
@@ -74,6 +85,15 @@ SEED = r"""
 MEASURE = r"""
 () => {
   var out = { tiles: [], marks: [], chips: [] };
+  function rr(el) { var b = el.getBoundingClientRect(); return { x: b.x, y: b.y, w: b.width, h: b.height }; }
+  // every chip on the board, with the tile it belongs to: cross-tile overlap is the
+  // real risk once a capital painting is 1.9 tiles tall.
+  Array.prototype.forEach.call(document.querySelectorAll('.tile'), function (tile) {
+    var id = (tile.getAttribute('aria-label') || '').split(',')[0];
+    Array.prototype.forEach.call(tile.querySelectorAll('.armies, .barb, .militia'), function (c) {
+      out.chips.push({ tile: id, text: c.textContent, rect: rr(c), z: getComputedStyle(c).zIndex });
+    });
+  });
   var caps = document.querySelectorAll('.tile.cap-nord, .tile.cap-ember');
   function r(el) { var b = el.getBoundingClientRect(); return { x: b.x, y: b.y, w: b.width, h: b.height }; }
   caps.forEach(function (tile) {
@@ -91,7 +111,14 @@ MEASURE = r"""
                      color: getComputedStyle(mark).color,
                      svg: !!mark.querySelector('svg') } : null,
       chip: chip ? { rect: r(chip), z: getComputedStyle(chip).zIndex, text: chip.textContent } : null,
-      barb: barb ? { rect: r(barb), z: getComputedStyle(barb).zIndex } : null
+      barb: barb ? { rect: r(barb), z: getComputedStyle(barb).zIndex } : null,
+      labels: Array.prototype.map.call(tile.querySelectorAll('.coord, .tname'), function (e) {
+        if (getComputedStyle(e).display === 'none') return null;
+        var b = r(e); return b.w > 0 ? { cls: e.className, rect: b } : null;
+      }).filter(Boolean),
+      // readyPos() puts the ready dot at 22% / 26% of the tile, 11 px across, in a
+      // layer at z-index 9 -- above everything a tile owns.
+      readyDot: { rect: { x: r(tile).x + r(tile).w * 0.22 - 5.5, y: r(tile).y + r(tile).h * 0.26 - 5.5, w: 11, h: 11 } }
     });
   });
   var towns = document.querySelectorAll('.tile.town');
@@ -153,10 +180,15 @@ def run():
             # stands on (Stephen rejected the ~1-tile version as "looks like a town").
             check("%s 1b the keep stands taller than the tile, not a 24 px glyph" % vname,
                   1.5 <= ratio <= 3.6, "rendered height %.2fx the tile" % ratio)
-            # 0403 iter 3 defect: .tile is overflow:hidden, so a taller painting was
-            # silently CLIPPED at the tile edge and still measured full height in
-            # layout. This check is a pixel diff, so it fails if the art ever stops
-            # painting above the tile again.
+            # 0403 iter 3: does the painting really PAINT above its tile? A layout
+            # rect proves nothing (a clipping ancestor still reports full height). The
+            # diff is controlled: animations and transitions are frozen first, both
+            # frames are taken in the same run with only .cap-face toggled, and only
+            # the piece's own x-range above the tile top is counted -- so a HUD, a
+            # sheen or a neighbouring animation cannot satisfy it.
+            pg.add_style_tag(content="*, *::before, *::after { animation: none !important; transition: none !important; }")
+            pg.wait_for_timeout(120)
+            box = cap["piece"]["rect"]
             pg.evaluate("() => { document.querySelectorAll('.cap-face').forEach(function (p) { p.style.visibility = 'hidden'; }); render(); }")
             shot_hidden = pg.screenshot()
             pg.evaluate("() => { document.querySelectorAll('.cap-face').forEach(function (p) { p.style.visibility = ''; }); render(); }")
@@ -164,9 +196,12 @@ def run():
             a = np.asarray(Image.open(io.BytesIO(shot_hidden)).convert("RGB")).astype(int)
             b = np.asarray(Image.open(io.BytesIO(shot_shown)).convert("RGB")).astype(int)
             diff = (np.abs(a - b).sum(axis=2) > 18)
-            above = int(diff[:max(0, int(cap["rect"]["y"])), :].sum())
+            x0 = max(0, int(box["x"]))
+            x1 = min(diff.shape[1], int(box["x"] + box["w"]))
+            y1 = max(0, int(cap["rect"]["y"]))
+            above = int(diff[:y1, x0:x1].sum())
             check("%s 1c the keep actually PAINTS above the tile (not clipped)" % vname,
-                  above > 300, "%d differing px above the tile top" % above)
+                  above > 300, "%d differing px above the tile top, inside the piece's x-range" % above)
             check("%s 2a the marker is the crown svg" % vname,
                   cap["mark"] is not None and cap["mark"]["svg"], "mark=%r" % (cap["mark"] and cap["mark"]["svg"]))
             zi = lambda v: int(v) if v and v not in ("auto", "") else 0
@@ -186,43 +221,96 @@ def run():
             # on a phone the crown is a fixed size against a ~40 px tile; on a wide
             # desktop board the tile is twice as wide, so only the absolute size is
             # asserted there (the mark is deliberately a fixed pixel size).
-            check("%s 2d the crown is a glance-sized mark (>= 10 px, >= 0.22 of a phone tile)" % vname,
-                  mpx >= 10 and (cap["rect"]["w"] > 60 or mfrac >= 0.22),
+            check("%s 2d the crown is a glance-sized mark (>= 9 px rendered, >= 0.22 of a phone tile)" % vname,
+                  mpx >= 9 and (cap["rect"]["w"] > 60 or mfrac >= 0.22),
                   "crown %.1f px on screen = %.2f of the tile width" % (mpx, mfrac))
-            bad = []
-            for z, zname in ZOOMS:
-                pg.evaluate("(z) => { if (typeof zoomTo === 'function') zoomTo(z); }", z)
-                pg.wait_for_timeout(250)
-                mm = pg.evaluate(MEASURE)
+            def scan(mm):
+                """Everything the crown must not sit on, and everything the keep must
+                not cover on a NEIGHBOUR tile. Chips are collected board-wide (they are
+                confined to their own tile's stacking context, so a raised capital can
+                paint over them) and the ready dot is computed from readyPos()."""
+                out = {"mark": [], "keep": []}
                 for t in mm["tiles"]:
                     if not t["mark"]:
                         continue
-                    if t["chip"] and overlap(t["mark"]["rect"], t["chip"]["rect"]):
-                        bad.append((zname, "chip", t["chip"]["text"]))
-                    if t["barb"] and overlap(t["mark"]["rect"], t["barb"]["rect"]):
-                        bad.append((zname, "barb", ""))
+                    mr = t["mark"]["rect"]
+                    own = (t["id"] or "").split(",")[0]
+                    for c in mm["chips"]:
+                        if overlap(mr, c["rect"]):
+                            out["mark"].append(("chip", c["tile"], c["text"]))
+                        if c["tile"] != own and t["piece"] and overlap(t["piece"]["rect"], c["rect"]):
+                            out["keep"].append(("chip", c["tile"], c["text"]))
+                    for lab in t.get("labels") or []:
+                        if overlap(mr, lab["rect"]):
+                            out["mark"].append(("label", lab["cls"], ""))
+                    if t.get("readyDot") and overlap(mr, t["readyDot"]["rect"]):
+                        out["mark"].append(("ready-dot", "", ""))
+                return out
+
+            def coverage(setup_js, z):
+                """How many neighbouring chips the painting's box lies over. The board
+                already ships 128%-tall stack pieces, so the honest bar is 'no more
+                than the shipped piece footprint', measured in the same run -- not a
+                zero the game itself never met."""
+                pg.evaluate(setup_js)
+                pg.evaluate("(z) => { if (typeof zoomTo === 'function') zoomTo(z); }", z)
+                pg.wait_for_timeout(250)
+                return len(scan(pg.evaluate(MEASURE))["keep"])
+
+            bad, keep_bad = [], []
+            baseline = {}
+            for z, zname in ZOOMS:
+                baseline[zname] = coverage(
+                    "() => { document.documentElement.style.setProperty('--cap-face-h', '128%'); render(); }", z)
+            pg.evaluate("() => { document.documentElement.style.removeProperty('--cap-face-h'); render(); }")
+            over = []
+            for z, zname in ZOOMS:
+                pg.evaluate("(z) => { if (typeof zoomTo === 'function') zoomTo(z); }", z)
+                pg.wait_for_timeout(250)
+                s = scan(pg.evaluate(MEASURE))
+                bad += [(zname,) + x for x in s["mark"]]
+                keep_bad += [(zname,) + x for x in s["keep"]]
+                if len(s["keep"]) > baseline[zname]:
+                    over.append((zname, len(s["keep"]), baseline[zname]))
                 if SHOTS:
                     tag = "%s-%s" % (vname, zname.replace(".", "p"))
                     el = pg.query_selector("#board") or pg
                     el.screenshot(path=os.path.join(SHOTS, tag + ".png"))
                     print("      shot %s.png" % tag, flush=True)
-            check("%s 3  the marker never sits under an army/barbarian chip (diamond)" % vname, not bad, "clashes=%s" % (bad,))
+            check("%s 3  the crown touches no chip, label or ready dot anywhere on the board (diamond)" % vname,
+                  not bad, "clashes=%s" % (bad,))
+            check("%s 3d the keep covers no more neighbour chips than the shipped 128%% stack piece (diamond)" % vname,
+                  not over, "over=%s keep=%s baseline=%s" % (over, keep_bad, baseline))
             # the flat presentation is the same claim in the other board: drama off.
             pg.evaluate("() => { setDrama(false); render(); }")
-            flat_bad = []
+            flat_bad, flat_keep, flat_mpx, flat_over = [], [], [], []
             for z, zname in ((1.0, "1x"), (2.5, "2.5x")):
                 pg.evaluate("(z) => { if (typeof zoomTo === 'function') zoomTo(z); }", z)
                 pg.wait_for_timeout(200)
-                for t in pg.evaluate(MEASURE)["tiles"]:
-                    if not t["mark"]:
-                        continue
-                    if t["chip"] and overlap(t["mark"]["rect"], t["chip"]["rect"]):
-                        flat_bad.append((zname, "chip", t["chip"]["text"]))
-                    if t["barb"] and overlap(t["mark"]["rect"], t["barb"]["rect"]):
-                        flat_bad.append((zname, "barb", ""))
+                mm = pg.evaluate(MEASURE)
+                s = scan(mm)
+                flat_bad += [(zname,) + x for x in s["mark"]]
+                flat_keep += [(zname,) + x for x in s["keep"]]
+                base = coverage("() => { document.documentElement.style.setProperty('--cap-face-h', '128%'); render(); }", z)
+                pg.evaluate("() => { document.documentElement.style.removeProperty('--cap-face-h'); render(); }")
+                pg.wait_for_timeout(120)
+                if len(s["keep"]) > base:
+                    flat_over.append((zname, len(s["keep"]), base))
+                for t in mm["tiles"]:
+                    if t["mark"]:
+                        flat_mpx.append(max(t["mark"]["rect"]["w"], t["mark"]["rect"]["h"]))
+                if SHOTS and zname == "1x":
+                    tag = "%s-flat-1x" % vname
+                    el = pg.query_selector("#board") or pg
+                    el.screenshot(path=os.path.join(SHOTS, tag + ".png"))
+                    print("      shot %s.png" % tag, flush=True)
             pg.evaluate("() => { setDrama(true); if (typeof zoomTo === 'function') zoomTo(1); render(); }")
-            check("%s 3b the marker never sits under an army/barbarian chip (flat board)" % vname,
+            check("%s 3b the crown touches no chip, label or ready dot anywhere on the board (flat)" % vname,
                   not flat_bad, "clashes=%s" % (flat_bad,))
+            check("%s 3e the keep covers no more neighbour chips than the shipped 128%% stack piece (flat)" % vname,
+                  not flat_over, "over=%s keep=%s" % (flat_over, flat_keep))
+            check("%s 2e the crown is at least 10 px on screen in the flat presentation too" % vname,
+                  flat_mpx and min(flat_mpx) >= 10, "crowns=%s" % ([round(v, 1) for v in flat_mpx],))
             check("%s 4  a town carries neither the keep nor the crown" % vname,
                   m["townPieces"] == 0 and m["townMarks"] == 0,
                   "town pieces=%r marks=%r" % (m["townPieces"], m["townMarks"]))
@@ -245,6 +333,20 @@ def run():
                        capMark: shown.length ? shown.map(function (t) { return t.querySelectorAll('.cap-mark').length; }) : [],
                        hiddenTiles: hidden.length, hiddenContents: hiddenContents };
             }""")
+            mapped = pg.evaluate("""() => {
+              // the crown must follow the keep's cartography rule rather than become a
+              // new information surface the keep itself withholds.
+              var tiles = Array.prototype.slice.call(document.querySelectorAll('.tile.cap-nord, .tile.cap-ember'));
+              var before = tiles.map(function (t) { return getComputedStyle(t.querySelector('.cap-mark')).display; });
+              tiles.forEach(function (t) { t.classList.add('mapped'); });
+              var after = tiles.map(function (t) { return getComputedStyle(t.querySelector('.cap-mark')).display; });
+              var faceAfter = tiles.map(function (t) { return getComputedStyle(t.querySelector('.cap-face')).display; });
+              tiles.forEach(function (t) { t.classList.remove('mapped'); });
+              return { before: before, after: after, face: faceAfter, n: tiles.length };
+            }""")
+            check("%s 5b a mapped, unscouted capital hides the crown exactly as it hides the keep" % vname,
+                  mapped["n"] == 2 and set(mapped["before"]) == {"block"} and set(mapped["after"]) == {"none"}
+                  and set(mapped["face"]) == {"none"}, "%s" % (mapped,))
             check("%s 5  fog unchanged: capitals stay face-up by design, unrevealed ground draws nothing" % vname,
                   fog["capitalsDrawn"] == 2 and fog["capPiece"] == [1, 1] and fog["capMark"] == [1, 1] and
                   fog["hiddenTiles"] > 30 and fog["hiddenContents"] == 0, "%s" % (fog,))

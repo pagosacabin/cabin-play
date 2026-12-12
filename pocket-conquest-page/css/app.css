@@ -1184,6 +1184,11 @@
       .banner-emblem { width: 20px; height: 20px; }
       .tile .sigil { width: 15px; height: 15px; opacity: .92; }
       .tile.cap-nord .sigil, .tile.cap-ember .sigil { width: 21px; height: 21px; opacity: .95; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .6)); }
+      /* 0403 iter 3: on a 40 px phone tile the sigil, the stack chip, the coordinate
+         and the ready dot already crowd it; the crown now carries the court's colour
+         and is the mark that must read, so the redundant emblem is dropped on a
+         capital only (the aria-label still names the seat). */
+      .tile.cap-nord .sigil, .tile.cap-ember .sigil { display: none; }
 
       /* ============ 0403 — capital readability ============
          Two layers, because one is not enough. The FACE is the keep miniature: a
@@ -1197,13 +1202,12 @@
       /* 0403: the keep is terrain dressing, not a stack piece -- it carries its own
          class so 0374 Part C's "one piece per stack" stays exactly true, and it is
          drawn at z-index 0, behind any stack's figure. */
-      /* 0403 iter 3: the tile clipped everything to its own box, so a capital
-         painting taller than the tile was simply cut off at the tile edge -- which
-         is why 106% still read as "another town". A capital therefore stops
-         clipping and paints above its neighbours (z-index 2); its chips and the
-         neighbours' chips live at z-index 3 in the board's stacking context and
-         stay on top, and the marker is z-index 5 inside this layer. */
-      .tile.cap-nord, .tile.cap-ember { overflow: visible; z-index: 2; }
+      /* 0403 iter 3: no stacking override here. .tile is already overflow: visible
+         (0374 Part C) and the board's own depth order (row z-index on the flat
+         board, preserve-3d row-major on the diamond) is what lets a taller capital
+         rise into the rows behind it. Raising the capital above its neighbours
+         instead would paint it over their army chips, which are confined to their
+         own tile's stacking context. */
       .tile .cap-face {
         /* 0403 iter 3: the keep stands ~1.9 tiles tall, not ~1 tile. At 1x on a
            phone the earlier 106% read as one more building among the towns --
@@ -1211,28 +1215,47 @@
            tile boundary upward, which is what makes it a landmark. The crop keeps
            the whole painted city (walls and banners included), so the piece is
            wider than tall: its width is the image aspect times this height. */
-        position: absolute; left: 50%; bottom: 1%; height: var(--cap-face-h, 190%);
+        position: absolute; left: 50%; bottom: 1%; height: var(--cap-face-h, 135%);
         width: auto; max-width: none; transform: translateX(-50%);
         pointer-events: none; z-index: 0; user-select: none;
         filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .55));
+        /* 0403 iter 3: the painting carries its own dark ground, so at 1.9 tiles it
+           would be an opaque plate over the neighbouring tiles. The outer band is
+           faded to transparent, which keeps the city and lets the ground dissolve
+           into the board -- a chip or icon under the overhang stays readable. */
+        -webkit-mask-image: linear-gradient(to right, transparent 0, #000 11%, #000 89%, transparent 100%),
+                            linear-gradient(to bottom, transparent 0, #000 9%, #000 93%, transparent 100%);
+        mask-image: linear-gradient(to right, transparent 0, #000 11%, #000 89%, transparent 100%),
+                    linear-gradient(to bottom, transparent 0, #000 9%, #000 93%, transparent 100%);
+        -webkit-mask-composite: source-in;
+        mask-composite: intersect;
       }
       .tile.fog .cap-face, .tile.mapped .cap-face { display: none; }
+      /* 0403 iter 3: the crown follows the keep's fog/cartography rule -- a mapped,
+         unscouted capital must not gain a NEW mark the keep itself withholds. */
+      .tile.fog .cap-mark, .tile.mapped .cap-mark { display: none; }
       .tile .cap-mark {
         /* 0403 iter 3: the crown is the one mark that must read at a glance on a
-           1x phone, so it is half a tile wide, not a third. */
-        position: absolute; left: 1px; top: 26%; z-index: 5;
-        width: var(--cap-mark-s, 17px); height: var(--cap-mark-s, 17px); transform: translateY(-50%);
+           1x phone -- 15 px against a ~40 px tile. On the flat board the only corner
+           free of the coordinate, the army chip and the ready dot is the bottom
+           left; that placement is measured, not guessed (proof 0403 3c). */
+        position: absolute; left: 1px; bottom: 1px; top: auto; z-index: 5;
+        /* the crown scales with the flat tile (15..22 px) so a desktop board does not
+           render a phone-sized mark; the diamond keeps a fixed 15 px -- its tile rect
+           is only ~24 px tall and anything larger collides with the chips. */
+        width: var(--cap-mark-s, clamp(15px, 40%, 22px)); height: var(--cap-mark-s, clamp(15px, 40%, 22px)); transform: none;
         border-radius: 50%;
-        background: radial-gradient(circle at 50% 58%, rgba(8, 6, 3, .66) 0 48%, rgba(8, 6, 3, .34) 62%, transparent 76%);
-        line-height: 0; pointer-events: none; color: #d8e9ff;
+        background: radial-gradient(circle at 50% 58%, rgba(8, 6, 3, .72) 0 46%, rgba(8, 6, 3, .38) 62%, transparent 78%);
+        line-height: 0; pointer-events: none; color: #ffd76a;
         filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .92)) drop-shadow(0 0 1px rgba(0, 0, 0, .95));
       }
-      .tile.cap-ember .cap-mark { color: #ffd0a0; }
+      .tile.cap-ember .cap-mark { color: #ffdca8; }
+      .tile.cap-nord .cap-mark { color: #eaf4ff; }
       .tile .cap-mark svg { width: 100%; height: 100%; display: block; }
       /* the diamond: the same billboard the chips use, so the crown stays upright
          and proportional; it sits above the stack chip rather than beside it. */
       .drama-on .tile .cap-face {
-        height: calc(var(--cap-face-h, 190%) * 1.35); bottom: 0; left: 50%;
+        height: calc(var(--cap-face-h, 135%) * 1.35); bottom: 0; left: 50%;
         transform: translateX(-50%) rotate(-45deg) scaleY(1.74);
         transform-origin: 50% 50%;
       }
@@ -1242,7 +1265,7 @@
            The BOX is now the full marker size (it was 0.76 of it), which measures
            ~0.68 of it on screen after the rotate -- 11.5 px where the first shape
            rendered 8.2 px -- and it still sits clear of every chip. */
-        left: 50%; top: 2%; width: var(--cap-mark-s, 17px); height: var(--cap-mark-s, 17px);
+        left: 60%; top: 8%; width: 15px; height: 15px;
         transform: translate(-50%, -50%) rotate(-45deg) scaleY(1.74);
         transform-origin: 50% 50%;
       }

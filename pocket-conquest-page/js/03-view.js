@@ -1801,7 +1801,7 @@ function renderBoard() {
         // their badges, so a pile of knights can never read as the capital. The sigil
         // stays (it names the seat); the crown is the mark that must survive a pile-up.
         var capMark = t.capitalSide
-          ? '<span class="cap-mark" data-side="' + t.capitalSide + '" aria-hidden="true">' + CROWN_SVG + '</span>' : "";
+          ? '<span class="cap-mark" aria-hidden="true">' + CROWN_SVG + '</span>' : "";
         // The captured capital flares for as long as its fall is being announced.
         if (S.winner && t.capitalSide && t.owner === S.winner &&
             ui.fallKey === (S.winner + "|" + S.ply) &&

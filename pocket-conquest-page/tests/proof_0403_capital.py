@@ -180,6 +180,12 @@ def run():
             # stands on (Stephen rejected the ~1-tile version as "looks like a town").
             check("%s 1b the keep stands taller than the tile, not a 24 px glyph" % vname,
                   1.5 <= ratio <= 3.6, "rendered height %.2fx the tile" % ratio)
+            # 0403 iter 3d (Stephen, 20:52 MST): height may rise, WIDTH may not spill
+            # out of the tile -- the keep's footprint stays inside its own diamond.
+            wratio = (cap["piece"]["rect"]["w"] / cap["rect"]["w"]) if cap["piece"] else 0
+            check("%s 1d the keep's width stays inside its tile" % vname,
+                  cap["piece"] is not None and wratio <= 1.02,
+                  "rendered width %.2fx the tile" % wratio)
             # 0403 iter 3: does the painting really PAINT above its tile? A layout
             # rect proves nothing (a clipping ancestor still reports full height). The
             # diff is controlled: animations and transitions are frozen first, both

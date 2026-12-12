@@ -98,6 +98,9 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--src", default=DEFAULT_SRC)
     ap.add_argument("--out", default=DEFAULT_OUT)
+    ap.add_argument("--x0", type=float, default=0.34,
+                    help="left crop fraction of the source (the keep must fit the tile diamond)")
+    ap.add_argument("--x1", type=float, default=0.66, help="right crop fraction of the source")
     args = ap.parse_args()
 
     for stem in NAMES:
@@ -105,6 +108,11 @@ def main():
         if not os.path.exists(src):
             raise SystemExit("missing source: " + src)
         im = Image.open(src).convert("RGB")
+        # Stephen, 20:52 MST: the keep must fit inside its tile diamond -- the wide
+        # walled city (aspect 1.26) cannot, so the painting is cropped to a PORTRAIT
+        # window around the central keep before the ground is cut out.
+        W, H = im.size
+        im = im.crop((int(W * args.x0), 0, int(W * args.x1), H))
         cut, bg, removed = cutout(im)
 
         bbox = cut.getchannel("A").point(lambda v: 255 if v > 8 else 0).getbbox()

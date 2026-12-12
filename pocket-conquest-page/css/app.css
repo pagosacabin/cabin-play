@@ -1214,11 +1214,19 @@
            itself -- tools/alpha_capital_art.py floods the dark backdrop out of the
            painting -- so there is no mask here and no opaque plate over the
            neighbouring tiles. */
-        position: absolute; left: 50%; bottom: 1%; height: var(--cap-face-h, 190%);
-        width: auto; max-width: none; transform: translateX(-50%);
+        position: absolute; left: 50%; bottom: 1%; height: var(--cap-face-h, 175%);
+        /* Stephen, 20:52 MST: the footprint must stay inside the tile diamond while
+           the keep rises 1.5-2x. The art is a portrait crop (aspect 0.48), so at
+           175% height the piece is ~84% of the tile height wide on a flat tile --
+           inside the tile -- and max-width is the hard cap. */
+        width: auto; max-width: 96%; transform: translateX(-50%);
         pointer-events: none; z-index: 0; user-select: none;
         filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .55));
       }
+      /* 0403 iter 3d (Stephen: the keep vanished behind a knight on its own tile):
+         the capital art paints ABOVE the 128% unit piece but BELOW the count chip
+         (z 3) -- the castle is the tile's identity, the number stays on top of it. */
+      .tile.cap-nord .cap-face, .tile.cap-ember .cap-face { z-index: 2; }
       .tile.fog .cap-face, .tile.mapped .cap-face { display: none; }
       /* 0403 iter 3: the crown follows the keep's fog/cartography rule -- a mapped,
          unscouted capital must not gain a NEW mark the keep itself withholds. */
@@ -1228,11 +1236,11 @@
            1x phone -- 15 px against a ~40 px tile. On the flat board the only corner
            free of the coordinate, the army chip and the ready dot is the bottom
            left; that placement is measured, not guessed (proof 0403 3c). */
-        position: absolute; left: 1px; bottom: 1px; top: auto; z-index: 5;
+        position: absolute; left: 1px; bottom: 1px; top: auto; z-index: 8;
         /* the crown scales with the flat tile (15..22 px) so a desktop board does not
            render a phone-sized mark; the diamond keeps a fixed 15 px -- its tile rect
            is only ~24 px tall and anything larger collides with the chips. */
-        width: var(--cap-mark-s, clamp(15px, 40%, 22px)); height: var(--cap-mark-s, clamp(15px, 40%, 22px)); transform: none;
+        width: var(--cap-mark-s, clamp(16px, 40%, 22px)); height: var(--cap-mark-s, clamp(16px, 40%, 22px)); transform: none;
         border-radius: 50%;
         background: radial-gradient(circle at 50% 58%, rgba(8, 6, 3, .72) 0 46%, rgba(8, 6, 3, .38) 62%, transparent 78%);
         line-height: 0; pointer-events: none; color: #ffd76a;
@@ -1244,7 +1252,7 @@
       /* the diamond: the same billboard the chips use, so the crown stays upright
          and proportional; it sits above the stack chip rather than beside it. */
       .drama-on .tile .cap-face {
-        height: calc(var(--cap-face-h, 135%) * 1.35); bottom: 0; left: 50%;
+        height: calc(var(--cap-face-h, 175%) * 1.35); bottom: 0; left: 50%;
         transform: translateX(-50%) rotate(-45deg) scaleY(1.74);
         transform-origin: 50% 50%;
       }
@@ -1254,7 +1262,7 @@
            The BOX is now the full marker size (it was 0.76 of it), which measures
            ~0.68 of it on screen after the rotate -- 11.5 px where the first shape
            rendered 8.2 px -- and it still sits clear of every chip. */
-        left: 60%; top: 8%; width: 15px; height: 15px;
+        left: 62%; top: 8%; width: 16px; height: 16px;
         transform: translate(-50%, -50%) rotate(-45deg) scaleY(1.74);
         transform-origin: 50% 50%;
       }
@@ -1906,6 +1914,11 @@
          .board is already a stacking context (position/z-index), so a tile's row
          order can never lift it above the effects layer. */
       body:not(.drama-on) .tile { z-index: calc(var(--row, 0) + 1); }
+      /* 0403 iter 3d: a capital's crown sits above every row (a nearer knight
+         otherwise paints over the whole capital tile and hides it). The keep is
+         now inside the tile footprint, so raising the tile paints nothing over a
+         neighbour. */
+      body:not(.drama-on) .tile.cap-nord, body:not(.drama-on) .tile.cap-ember { z-index: 30; }
       .tile.selected { z-index: 40; }
       /* 0374 Part D: the chest is terrain dressing -- wider and shorter than a knight,
          sits under its own bottom edge, and paints before (behind) any knight because it

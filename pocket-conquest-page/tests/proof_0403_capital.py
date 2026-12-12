@@ -16,10 +16,13 @@ Cases:
 
 Usage: /usr/bin/python3 tests/proof_0403_capital.py [page_url] [--shots DIR]
 """
+import io
 import os
 import statistics
 import sys
 
+import numpy as np
+from PIL import Image
 from playwright.sync_api import sync_playwright
 
 args = [a for a in sys.argv[1:] if not a.startswith("--")]
@@ -146,8 +149,24 @@ def run():
                   "natural=%sx%s" % (cap["piece"]["naturalW"] if cap["piece"] else None,
                                      cap["piece"]["naturalH"] if cap["piece"] else None))
             ratio = (cap["piece"]["rect"]["h"] / cap["rect"]["h"]) if cap["piece"] else 0
-            check("%s 1b the keep is a full-tile piece, not a 24 px glyph" % vname,
-                  1.0 <= ratio <= 1.6, "rendered height %.2fx the tile" % ratio)
+            # 0403 iter 3: the capital must be a LANDMARK -- taller than the tile it
+            # stands on (Stephen rejected the ~1-tile version as "looks like a town").
+            check("%s 1b the keep stands taller than the tile, not a 24 px glyph" % vname,
+                  1.5 <= ratio <= 3.6, "rendered height %.2fx the tile" % ratio)
+            # 0403 iter 3 defect: .tile is overflow:hidden, so a taller painting was
+            # silently CLIPPED at the tile edge and still measured full height in
+            # layout. This check is a pixel diff, so it fails if the art ever stops
+            # painting above the tile again.
+            pg.evaluate("() => { document.querySelectorAll('.cap-face').forEach(function (p) { p.style.visibility = 'hidden'; }); render(); }")
+            shot_hidden = pg.screenshot()
+            pg.evaluate("() => { document.querySelectorAll('.cap-face').forEach(function (p) { p.style.visibility = ''; }); render(); }")
+            shot_shown = pg.screenshot()
+            a = np.asarray(Image.open(io.BytesIO(shot_hidden)).convert("RGB")).astype(int)
+            b = np.asarray(Image.open(io.BytesIO(shot_shown)).convert("RGB")).astype(int)
+            diff = (np.abs(a - b).sum(axis=2) > 18)
+            above = int(diff[:max(0, int(cap["rect"]["y"])), :].sum())
+            check("%s 1c the keep actually PAINTS above the tile (not clipped)" % vname,
+                  above > 300, "%d differing px above the tile top" % above)
             check("%s 2a the marker is the crown svg" % vname,
                   cap["mark"] is not None and cap["mark"]["svg"], "mark=%r" % (cap["mark"] and cap["mark"]["svg"]))
             zi = lambda v: int(v) if v and v not in ("auto", "") else 0
@@ -160,6 +179,16 @@ def run():
             inside = cap["mark"] and area(cap["mark"]["rect"]) > 20 and overlap(cap["mark"]["rect"], cap["rect"])
             check("%s 2c the marker draws inside the capital tile" % vname, bool(inside),
                   "mark=%r tile=%r" % (cap["mark"] and cap["mark"]["rect"], cap["rect"]))
+            # 0403 iter 3: the crown must read at a glance at 1x on a phone -- a third
+            # of a tile (the first shape) was too small beside the stack badge.
+            mfrac = (max(cap["mark"]["rect"]["w"], cap["mark"]["rect"]["h"]) / cap["rect"]["w"]) if cap["mark"] else 0
+            mpx = max(cap["mark"]["rect"]["w"], cap["mark"]["rect"]["h"]) if cap["mark"] else 0
+            # on a phone the crown is a fixed size against a ~40 px tile; on a wide
+            # desktop board the tile is twice as wide, so only the absolute size is
+            # asserted there (the mark is deliberately a fixed pixel size).
+            check("%s 2d the crown is a glance-sized mark (>= 10 px, >= 0.22 of a phone tile)" % vname,
+                  mpx >= 10 and (cap["rect"]["w"] > 60 or mfrac >= 0.22),
+                  "crown %.1f px on screen = %.2f of the tile width" % (mpx, mfrac))
             bad = []
             for z, zname in ZOOMS:
                 pg.evaluate("(z) => { if (typeof zoomTo === 'function') zoomTo(z); }", z)

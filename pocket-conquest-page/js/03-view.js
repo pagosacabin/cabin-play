@@ -463,8 +463,8 @@ var TERRAIN_ICON = {
    presentation billboards them upright exactly as it does the knights; the small
    terrain icon would be a second, redundant capital mark on top of the painting. */
 var CAPITAL_ART = {
-  nord: "art/capital-frosthold.1ec5640e06.webp",
-  ember: "art/capital-emberhold.f876e8e28e.webp"
+  nord: "art/capital-frosthold.c5392f04de.webp",
+  ember: "art/capital-emberhold.0c1d787b1e.webp"
 };
 /* The identity marker: a crown in the court's colour, drawn as a layer ABOVE the
    stacks and their badges (z-index 5 against the badges' 3), so a pile of knights

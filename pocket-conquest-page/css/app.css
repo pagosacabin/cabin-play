@@ -1184,6 +1184,46 @@
       .banner-emblem { width: 20px; height: 20px; }
       .tile .sigil { width: 15px; height: 15px; opacity: .92; }
       .tile.cap-nord .sigil, .tile.cap-ember .sigil { width: 21px; height: 21px; opacity: .95; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .6)); }
+
+      /* ============ 0403 — capital readability ============
+         Two layers, because one is not enough. The FACE is the keep miniature: a
+         tall 3/4 ISO painting drawn as a board piece, so the diamond billboards it
+         upright and the tile stops reading as a coloured square. The MARK is a
+         crown in the court's colour, in a layer above the stack pieces (1) and
+         their chips (3) at z-index 5, so a pile of knights can never cover the
+         identity of the most important tile on the board. Both are decorative:
+         pointer-events: none, aria-hidden, and the aria-label still carries tile,
+         owner and counts. */
+      /* 0403: the keep is terrain dressing, not a stack piece -- it carries its own
+         class so 0374 Part C's "one piece per stack" stays exactly true, and it is
+         drawn at z-index 0, behind any stack's figure. */
+      .tile .cap-face {
+        position: absolute; left: 50%; bottom: 1%; height: 106%;
+        width: auto; max-width: none; transform: translateX(-50%);
+        pointer-events: none; z-index: 0; user-select: none;
+        filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .55));
+      }
+      .tile.fog .cap-face, .tile.mapped .cap-face { display: none; }
+      .tile .cap-mark {
+        position: absolute; left: 2px; top: 56%; z-index: 5;
+        width: 15px; height: 15px; transform: translateY(-50%);
+        line-height: 0; pointer-events: none; color: #d8e9ff;
+        filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .92)) drop-shadow(0 0 1px rgba(0, 0, 0, .95));
+      }
+      .tile.cap-ember .cap-mark { color: #ffd0a0; }
+      .tile .cap-mark svg { width: 100%; height: 100%; display: block; }
+      /* the diamond: the same billboard the chips use, so the crown stays upright
+         and proportional; it sits above the stack chip rather than beside it. */
+      .drama-on .tile .cap-face {
+        height: 114%; bottom: 0; left: 50%;
+        transform: translateX(-50%) rotate(-45deg) scaleY(1.74);
+        transform-origin: 50% 50%;
+      }
+      .drama-on .tile .cap-mark {
+        left: 50%; top: 10%; width: 12px; height: 12px;
+        transform: translate(-50%, -50%) rotate(-45deg) scaleY(1.74);
+        transform-origin: 50% 50%;
+      }
       .fall-seal { width: 46px; height: 46px; margin: 0 auto 8px; }
       .fall-seal .emblem-img { filter: drop-shadow(0 0 10px var(--fall-glow, rgba(255, 150, 70, .6))); }
       .splash-banner { width: 46px; }

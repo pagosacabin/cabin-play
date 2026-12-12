@@ -457,6 +457,24 @@ var TERRAIN_ICON = {
   town: "art/town-icon.1ad56a00bf.webp",
   capital: "art/capital-icon.7a08d76ed5.webp"
 };
+/* 0403 — capitals get their own miniature instead of the 24 px terrain glyph.
+   Two 3/4 ISO keeps (Juno-generated, Stephen-approved), cropped and re-encoded to
+   640 px squares for the build. They are drawn as a board piece, so the diamond
+   presentation billboards them upright exactly as it does the knights; the small
+   terrain icon would be a second, redundant capital mark on top of the painting. */
+var CAPITAL_ART = {
+  nord: "art/capital-frosthold.1ec5640e06.webp",
+  ember: "art/capital-emberhold.f876e8e28e.webp"
+};
+/* The identity marker: a crown in the court's colour, drawn as a layer ABOVE the
+   stacks and their badges (z-index 5 against the badges' 3), so a pile of knights
+   can never impersonate the capital. The dark stroke is inside the path
+   (paint-order) so the glyph holds its edge on both the warm and the cool art. */
+var CROWN_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">' +
+  '<path d="M2.6 18.4h18.8l1.1-9.1-4.7 3.1-2.7-6.2-2.4 4.9L12 5.4l-.7 5.7-2.4-4.9-2.7 6.2L1.5 9.3z" ' +
+  'fill="currentColor" stroke="#160f08" stroke-width="2.4" stroke-linejoin="round" paint-order="stroke"/>' +
+  '<path d="M4 20.2h16" fill="none" stroke="#160f08" stroke-width="3.4" stroke-linecap="round"/>' +
+  '<path d="M4 20.2h16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
 /* A die face as inline SVG: nine pip slots, the rolled face's pips filled.
    0299: the assault log draws the actual roll instead of printing a number. */
 var PIP_SLOTS = {
@@ -1762,16 +1780,28 @@ function renderBoard() {
         // Part D may not add an information surface -- a mapped tile shows treasure
         // presence only, exactly as it did at 283d03d4. Collecting the treasure clears
         // t.treasure, so the chest leaves with the glyph.
+        // 0403: a capital's face is its own miniature -- a painted 3/4 ISO keep that
+        // no stack can be mistaken for. It is a piece, so the diamond billboards it,
+        // and it is drawn before the stack's piece so knights stand in front of it.
+        var capFace = (t.terrain === "capital" && CAPITAL_ART[t.capitalSide])
+          ? '<img class="cap-face" src="' + CAPITAL_ART[t.capitalSide] +
+            '" alt="" aria-hidden="true" draggable="false">' : "";
         var glyph = t.treasure
           ? (seen ? '<img class="unit-piece chest-piece" src="' + PIECE.chest + '" alt="" aria-hidden="true" draggable="false">'
                   : '<span class="glyph treasure-glyph">' + treasureGlyph(t) + "</span>")
           : t.terrain === "plains" ? ""
+          : t.terrain === "capital" ? capFace
           : TERRAIN_ICON[t.terrain]
             ? '<img class="terrain-icon" src="' + TERRAIN_ICON[t.terrain] + '" alt="" aria-hidden="true" draggable="false">'
             : '<span class="glyph">' + GLYPH[t.terrain] + "</span>";
         // A capital flies its court's sigil, drawn as inline SVG like the rest.
         var sigil = t.capitalSide
           ? '<span class="sigil" data-emblem="' + FACTION[t.capitalSide].emblem + '" aria-hidden="true"></span>' : "";
+        // 0403: and a crown in the court's colour, in a layer above the stacks and
+        // their badges, so a pile of knights can never read as the capital. The sigil
+        // stays (it names the seat); the crown is the mark that must survive a pile-up.
+        var capMark = t.capitalSide
+          ? '<span class="cap-mark" data-side="' + t.capitalSide + '" aria-hidden="true">' + CROWN_SVG + '</span>' : "";
         // The captured capital flares for as long as its fall is being announced.
         if (S.winner && t.capitalSide && t.owner === S.winner &&
             ui.fallKey === (S.winner + "|" + S.ply) &&
@@ -1830,7 +1860,7 @@ function renderBoard() {
         aria = label(id) +
           (seen && t.owner && t.armies > 0 ? " \u2014 " + SIDE_NAME[t.owner] + ", " + t.armies + (t.armies === 1 ? " army" : " armies") : "") +
           (t.treasure ? " \u2014 " + treasureDesc(t) : "") + (seen && t.barbarians > 0 ? " \u2014 " + t.barbarians + " barbarians" : "") + (seen ? "" : " \u2014 mapped, unscouted");
-        inner = '<span class="coord">' + id + "</span>" + glyph + sigil +
+        inner = '<span class="coord">' + id + "</span>" + glyph + sigil + capMark +
           '<span class="tname">' + (t.name || treasureLabel(t)) + "</span>" + piece + barbPiece + armies + militia + barb;
       }
       // Part A: the ready marker is NOT part of the tile any more; it lives in the

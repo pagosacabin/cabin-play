@@ -1,0 +1,165 @@
+0377 iteration 10 — nuisance-trip investigation (Stephen, Dec 11 2026)
+=====================================================================
+Run: 2026-12-13 13:20-14:15 MST (cronrunner tick). Read-only against the rig
+(HA REST API + recorder history); NO flash, NO threshold change, NO state change
+on the device. The alarm was found disarmed (switched off 2026-12-11 21:51 UTC)
+and was left disarmed.
+
+CONCLUSION IN ONE LINE
+----------------------
+The 2026-12-11 07:22 "nuisance trip" was NOT an atmosphere event and NOT an
+electrical transient: it was the rig's own **Bench Inject A0** override, set to
+0.90 V at 07:22:06 and cleared at 07:24:11. The ADC never moved. The shipped
+logic did exactly what it is specified to do.
+
+1. THE EVENT, FROM THE RECORDER
+-------------------------------
+Local time = America/Denver (MST, UTC-7). Source: HA recorder, entity history.
+
+  14:22:06.781Z  07:22:06  number.propane_bench_test_32_bench_inject_a0  -1.0 -> 0.9
+  14:22:10.046Z  07:22:10  switch.propane_bench_test_32_alarm_enabled    off -> on
+  14:22:10.500Z  07:22:10  alarm_state    disarmed -> idle
+  14:22:14.145Z  07:22:14  propane_alarm  off -> on
+  14:22:14.507Z  07:22:14  alarm_state    idle -> alarming
+  14:22:41.506Z  07:22:41  propane_alarm  on -> off
+  14:22:42.499Z  07:22:42  alarm_state    alarming -> quiet (acked, gas present)
+  14:22:42.648Z  07:22:42  event_log  "07:22:41 ACK while gas present (0.27): quiet 60 s"
+  14:23:42.149Z  07:23:42  propane_alarm  off -> on
+  14:23:42.489Z  07:23:42  alarm_state    quiet -> alarming
+  14:23:42.638Z  07:23:42  event_log  "07:23:41 quiet ended, gas still present: RE-SOUND ratio 0.27"
+  14:23:47.955Z  07:23:47  switch alarm_enabled on -> off   (Stephen disarm)
+  14:23:48.498Z  07:23:48  alarm_state    alarming -> disarmed
+  14:24:11.712Z  07:24:11  bench_inject_a0  0.9 -> -1.0
+
+  07:22:13  event_log "ALARM trip: ratio 0.54 <= 0.55"
+
+2. WHY IT IS AN INJECTION AND NOT THE SENSOR
+--------------------------------------------
+The inject override sits INSIDE the sample path, before the averaging buffer
+(propane-377-alarm.yaml, 1 s interval: `float v = id(a0_ads).state; if
+(id(sim_a0) >= 0.0f) v = id(sim_a0);`). So an override must show up in the
+averaged value while leaving the raw ADC untouched -- and that is exactly the
+recorded shape:
+
+  sensor.propane_bench_test_32_ads_a0   (raw ADC, 10 s after the 07:04 reboot)
+    07:19:02 0.3225   07:21:52 0.3234   07:22:12 0.3217   07:22:22 0.3221
+    07:22:32 0.3150   07:22:42 0.3227   07:23:02 0.3234   07:24:02 0.3253
+    07:24:32 0.3180   07:25:02 0.3257
+    -> window min 0.3142 / max 0.3264 V. NO dip anywhere near the event.
+
+  sensor.propane_bench_test_32_a0_averaged   (what the logic consumes)
+    07:22:04 0.3235
+    07:22:14 0.5542      <- inject 8 s old, 20 s mean crossing the trip line
+    07:22:24 0.8424
+    07:22:34 0.9000      <- the injected value itself
+    07:24:14 0.8134
+    07:24:24 0.5259
+    07:24:34 0.3243      <- inject cleared, one window later
+
+  sensor.propane_bench_test_32_mq_6_rs (kOhm)
+    07:22:05 63.60  07:22:15 32.96  07:22:25 18.27  07:22:35 16.46
+    07:24:15 19.27  07:24:25 35.27  07:24:35 63.41  07:25:05 63.16
+
+  Parked channels during the same minutes (supply / common-mode check):
+    ADS A1 0.0345-0.0367 V, A2 0.0345-0.0375 V, A3 0.0341-0.0367 V -- flat.
+
+Three independent reasons it is not a real atmosphere event:
+  a) A0 = 0.322 V is a clean-air value; 0.90 V is not reachable by a gas release
+     that leaves the parked channels and the supply untouched.
+  b) Recovery is a STEP back to the pre-event level (63.4 kOhm, same as
+     07:22:05) within one 20 s window of the inject being cleared -- a gas
+     cloud clears by dilution, not by an instant step to the old baseline.
+  c) The number entity's own history shows the override being set and cleared
+     around the event. There is nothing left to infer.
+
+And not an electrical transient: a supply dip or ADC glitch would have moved
+A1/A2/A3 and the raw A0 too; neither moved, and the published Rs followed the
+override value exactly (0.9 V -> Rs 16.46 kOhm, predicted 16.5).
+
+3. DOES THE LOGIC NEED HYSTERESIS?  (Stephen: "if it's not already there")
+---------------------------------------------------------------------------
+It is already there, and the event exercised it:
+  - trip fraction 0.55 / reset fraction 0.75 -- a 20-point band between trip and
+    reset, both HA tunables, restored across reboot;
+  - 20 s averaging window (HA tunable, 5-60 s) before any comparison;
+  - latch-until-acknowledged: recovery alone never silences it; an ACK while
+    still below reset buys exactly 60 s and then re-sounds.
+The recorded sequence trip -> ACK -> quiet 60 s -> RE-SOUND -> operator disarm
+is that policy working. There is no transient to reject and no ambient change
+to ride through, so branch (1) and branch (2) of the iteration-10 instruction
+both have no subject. Changing the band or adding persistence now would only
+slow a real response -- and the task forbids weakening the LEL intent.
+
+Disclosed weakness, not changed this run: the window computes an ARITHMETIC
+MEAN (`sum/n` over the buffer), not a median. A mean lets a deep short outlier
+pull the average across the trip line; a median would not. In this event it made
+no difference (a genuine 14 s step to 0.90 V), but it is the one mechanism in
+the shipped logic that a single bad ADC sample can exploit. Recommend a
+mean/median selectable mode, decided by Juno/Stephen -- not implemented here,
+because any firmware edit must be flashed and re-proven on the rig.
+
+4. REPLAY OF THE RECORDED SHAPE THROUGH THE SHIPPED LOGIC
+---------------------------------------------------------
+Script committed beside this log: `replay_0377_event.py`. Input is the recorded
+A0 (0.322 V) with the inject override applied for exactly the recorded interval;
+1 Hz samples, R0 = 61.0679 kOhm, RL = 10 kOhm, Vcc = 5 V, divider 2.1, window
+20 s, trip 0.55, reset 0.75, ACK 60 s.
+
+  replay                          rig (recorded)
+  07:22:14 ALARM trip ratio 0.54  07:22:13 ALARM trip: ratio 0.54 <= 0.55
+  07:22:41 ACK at ratio 0.27      07:22:41 ACK while gas present (0.27): quiet 60 s
+  07:23:41 RE-SOUND ratio 0.27    07:23:41 quiet ended, gas still present: RE-SOUND ratio 0.27
+  07:23:48 DISARMED (eval stops)  07:23:47 switch alarm_enabled -> off
+
+Every transition reproduces within 1 s of the device's own timestamps. The
+shipped logic is deterministic and the event is fully explained by it.
+
+5. R0 VERDICT (iteration 9, still owed)
+---------------------------------------
+Source: sensor.propane_bench_test_32_rs_hourly_sample (one point per hour),
+local-time grouping.
+
+  daily median Rs   Dec 09 54.4 | Dec 10 54.7 | Dec 11 58.0 | Dec 12 62.6 | Dec 13 67.3
+  daily range       Dec 10 36.5-76.6 (110 % spread)  Dec 13 60.1-81.0
+  night 00:00-07:00 median   Dec 10 69.4 | Dec 11 62.9 | Dec 12 66.4 | Dec 13 70.2
+  night intra-window range   Dec 13 60.1-81.0 (35 % spread inside the window)
+
+Verdict: **(c) temperature/environment-dominated, not still maturing.**
+Reasoning:
+  - Burn-in maturity would show a monotone trend. The night medians are not
+    monotone (69.4 -> 62.9 -> 66.4 -> 70.2); they oscillate within ~±6 % of
+    ~67 kOhm, which is what "settled" looks like. Burn-in maturity is CLOSED.
+  - But the task's own settling gate (rolling 4 h drift < 5 %) is still not met
+    on any window: the clean-air Rs moves tens of percent within hours, and
+    35 % inside a single night window. A fixed R0 therefore cannot be honest.
+  - So the blocker on criterion 1 is no longer burn-in; it is uncompensated
+    temperature/humidity sensitivity. The fix is a temperature input (BME280 on
+    the existing I2C bus) plus a rolling baseline -- the compensation question
+    0405 already owns -- not more waiting.
+
+Consequence for the armed baseline, stated as numbers:
+  - internal R0 = 61.0679 kOhm (restored; see the display defect in 6);
+  - today's clean-air Rs ~70.3 kOhm (ratio 1.15);
+  - the alarm would trip at Rs <= 33.59 kOhm, i.e. at 48 % of today's clean air,
+    which is MORE sensitive than the 55 % spec, not less. With a 61 kOhm R0 and
+    clean air near 70 kOhm the margin is fine today; a cold morning that puts
+    clean air at ~40 kOhm would put the trip line inside normal drift -- the
+    false-trip risk is real and is the argument for compensation.
+
+6. DECLARED DEFECT (not fixed this run)
+---------------------------------------
+`number.propane_bench_test_32_r0_baseline` reads **0.0** after every reboot
+(14:04:37 and 2026-12-13T02:15:54Z) while the alarm keeps using the restored
+61.0679 kOhm -- proven by the ratio: Rs 64.09 / R0 61.0679 = 1.05 at 07:20,
+which cannot come from R0 = 0. The internal global restores correctly; the HA
+number entity re-publishes 0.0. That display lie is dangerous next to a
+"Capture Baseline" button: an operator reading 0.0 is one press away from
+re-baselining onto whatever Rs happens to be. Fix (3 lines, on_boot publish of
+r0_number from the restored global) queued with the next firmware change, so it
+is flashed and proven rather than asserted.
+
+7. WHAT THIS RUN DID NOT DO
+---------------------------
+No flash, no OTA, no threshold change, no Capture Baseline, no arm/disarm, no
+gas. The device was found disarmed and left disarmed. The only host-side effect
+is this log and the replay script on the branch.

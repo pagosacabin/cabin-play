@@ -70,7 +70,45 @@ preferred) with `Capture Baseline (R0 = current Rs)`.
    HA-only, which the task allows for this rung; a physical button is a
    follow-up.
 
+## The 2026-12-11 07:22 "nuisance trip" was a bench injection, not a gas event
+
+Full analysis: `logs-0377/04-event-2026-12-11-analysis.txt`; raw recorder
+history: `logs-0377/05-event-2026-12-11-entities.txt`; replay:
+`logs-0377/replay_0377_event.py`.
+
+- `Bench Inject A0` was set to **0.90 V** at 07:22:06 and cleared at 07:24:11.
+  The raw ADC (`ADS A0`) stayed flat at **0.322 V** through the whole window, and
+  the parked channels A1/A2/A3 stayed flat at 0.034-0.038 V — so nothing physical
+  moved and the supply did not sag.
+- `A0 Averaged` followed the injection (0.3235 -> 0.5542 -> 0.8424 -> 0.9000 ->
+  0.3243), which is exactly what the override branch does: it replaces the
+  sample *before* the averaging buffer.
+- The logic then did what it is specified to do: trip at ratio 0.54, ACK while
+  gas present -> 60 s quiet, RE-SOUND at 07:23:41, operator disarm at 07:23:47.
+  The replay script reproduces every transition within 1 s.
+- **No hysteresis change is warranted for this event.** Trip 0.55 / reset 0.75,
+  the tunable 20 s window and latch-until-ack are already the hysteresis.
+- Disclosed weakness (unchanged, needs a decision): the window is an arithmetic
+  **mean**, so a single deep outlier can pull it across the trip line; a median
+  would not. Recommend a selectable mean/median mode with the next firmware edit.
+
+**Known display defect:** `R0 Baseline` reads `0.0` in HA after every reboot
+while the alarm keeps using the restored 61.0679 kΩ (proven by the ratio, not by
+the number entity). Fix with the next firmware change — an operator who trusts
+that 0.0 and presses "Capture Baseline" would re-baseline onto the current Rs.
+
+## Baseline: still not settled — temperature-dominated, not burn-in
+
+Hourly clean-air medians (MST): night windows 69.4 / 62.9 / 66.4 / 70.2 kΩ for
+Dec 10-13 — non-monotone, oscillating within ~±6 % of ~67 kΩ, so **burn-in
+maturity is closed**. But a single night window still spans 60.1-81.0 kΩ (35 %),
+so the `<5 %/4 h` settling gate is not met on any window. A fixed R0 cannot be
+honest until temperature/humidity is compensated (BME280 on the existing I2C
+bus) — that is 0405's compensation question, not more waiting.
+
 ## Files
 
 - `propane-shootout/propane-377-alarm.yaml` — firmware
-- `propane-shootout/logs-0377/` — raw driver output from the run
+- `propane-shootout/logs-0377/` — raw driver output from the run, plus the
+  2026-12-11 event analysis (`04-*`), its entity history (`05-*`) and the
+  replay script

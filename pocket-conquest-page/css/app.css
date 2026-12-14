@@ -1184,6 +1184,124 @@
       .banner-emblem { width: 20px; height: 20px; }
       .tile .sigil { width: 15px; height: 15px; opacity: .92; }
       .tile.cap-nord .sigil, .tile.cap-ember .sigil { width: 21px; height: 21px; opacity: .95; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .6)); }
+      /* 0403 iter 3: on a 40 px phone tile the sigil, the stack chip, the coordinate
+         and the ready dot already crowd it; the crown now carries the court's colour
+         and is the mark that must read, so the redundant emblem is dropped on a
+         capital only (the aria-label still names the seat). */
+      .tile.cap-nord .sigil, .tile.cap-ember .sigil { display: none; }
+
+      /* ============ 0403 — capital readability ============
+         Two layers, because one is not enough. The FACE is the keep miniature: a
+         tall 3/4 ISO painting drawn as a board piece, so the diamond billboards it
+         upright and the tile stops reading as a coloured square. The MARK is a
+         crown in the court's colour, in a layer above the stack pieces (1) and
+         their chips (3) at z-index 8, so a pile of knights can never cover the
+         identity of the most important tile on the board. (Scoped to its own tile:
+         per 3e a NEARER tile still paints over the whole capital, crown included --
+         painter's order, never a lift.) Both are decorative:
+         pointer-events: none, aria-hidden, and the aria-label still carries tile,
+         owner and counts. */
+      /* 0403: the keep is terrain dressing, not a stack piece -- it carries its own
+         class so 0374 Part C's "one piece per stack" stays exactly true, and it is
+         drawn at z-index 0, behind any stack's figure. */
+      /* 0403 iter 3: no stacking override here. .tile is already overflow: visible
+         (0374 Part C) and the board's own depth order (row z-index on the flat
+         board, preserve-3d row-major on the diamond) is what lets a taller capital
+         rise into the rows behind it. Raising the capital above its neighbours
+         instead would paint it over their army chips, which are confined to their
+         own tile's stacking context. */
+      .tile .cap-face {
+        /* 0403 iter 3c: the keep is a TRUE CUT-OUT miniature (alpha, no baked
+           ground), standing ~1.9 tiles tall. The ground is gone from the asset
+           itself -- tools/alpha_capital_art.py floods the dark backdrop out of the
+           painting -- so there is no mask here and no opaque plate over the
+           neighbouring tiles. */
+        position: absolute; left: 50%; bottom: 1%; height: var(--cap-face-h, 175%);
+        /* Stephen, 20:52 MST: the footprint must stay inside the tile diamond while
+           the keep rises 1.5-2x. The art is a portrait crop (aspect 0.48), so at
+           175% height the piece is ~84% of the tile height wide on a flat tile --
+           inside the tile -- and max-width is the hard cap. */
+        width: auto; max-width: 96%; transform: translateX(-50%);
+        pointer-events: none; z-index: 0; user-select: none;
+        filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .55));
+      }
+      /* 0403 iter 3d (Stephen: the keep vanished behind a knight on its own tile):
+         the capital art paints ABOVE the 128% unit piece but BELOW the count chip
+         (z 3) -- the castle is the tile's identity, the number stays on top of it. */
+      .tile.cap-nord .cap-face, .tile.cap-ember .cap-face { z-index: 2; }
+      /* 0403 iter 3d: on a capital the knight figure is decorative -- the count chip
+         (z 3) carries the stack, and the keep IS the tile's identity. Hiding the
+         figure is what lets the castle read as a castle instead of 'a knight with
+         some spires behind it' (Stephen, 20:52 MST). */
+      .tile.cap-nord .unit-piece, .tile.cap-ember .unit-piece { display: none; }
+      .tile.fog .cap-face, .tile.mapped .cap-face { display: none; }
+      /* 0403 iter 3: the crown follows the keep's fog/cartography rule -- a mapped,
+         unscouted capital must not gain a NEW mark the keep itself withholds. */
+      .tile.fog .cap-mark, .tile.mapped .cap-mark { display: none; }
+      .tile .cap-mark {
+        /* 0403 iter 3: the crown is the one mark that must read at a glance on a
+           1x phone -- 15 px against a ~40 px tile.
+           0403 iter 3f (OpenCode review, MAJOR 2): the old bottom-left anchor
+           collided with the capital's own army chip at a 320 px phone with a
+           two-digit count (crown box 28..44, chip glyph 234.9..247.4 -> 28.8 px^2 of
+           the digits under the crown). On a capital tile the chip re-anchors to
+           right:2% / bottom:20% (it reads as the badge of the hidden piece), the
+           coordinate owns the top-left and the name the bottom edge, so the TOP-RIGHT
+           is the only corner no capital content claims -- measured free at
+           320/360/390/1280 x 1x/1.6x/2.5x in both presentations. */
+        position: absolute; right: 1px; top: 1px; left: auto; bottom: auto; z-index: 8;
+        /* the crown scales with the flat tile (15..22 px) so a desktop board does not
+           render a phone-sized mark; the diamond keeps a fixed 15 px -- its tile rect
+           is only ~24 px tall and anything larger collides with the chips. */
+        /* 3f: sized from the tile, not clamped to a 16 px floor. A 16 px crown on a
+           34 px tile is half the tile and cannot share a corner with an 18-25 px
+           two-digit chip; 12..20 px keeps the crown ~a third of the tile at every
+           phone size and leaves a measurable gap to the chip. */
+        width: var(--cap-mark-s, clamp(12px, 36%, 20px)); height: var(--cap-mark-s, clamp(12px, 36%, 20px)); transform: none;
+        border-radius: 50%;
+        background: radial-gradient(circle at 50% 58%, rgba(8, 6, 3, .72) 0 46%, rgba(8, 6, 3, .38) 62%, transparent 78%);
+        line-height: 0; pointer-events: none; color: #ffd76a;
+        filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .92)) drop-shadow(0 0 1px rgba(0, 0, 0, .95));
+      }
+      .tile.cap-ember .cap-mark { color: #ffdca8; }
+      .tile.cap-nord .cap-mark { color: #eaf4ff; }
+      .tile .cap-mark svg { width: 100%; height: 100%; display: block; }
+      /* the diamond: the same billboard the chips use, so the crown stays upright
+         and proportional; it sits above the stack chip rather than beside it. */
+      .drama-on .tile .cap-face {
+        /* the diamond squashes every tile child; the keep carries the same billboard
+           the pieces do. The transform-origin is the BASE (50% 100%) so the portrait
+           keep stays planted on the tile's bottom vertex instead of floating. */
+        /* explicit width from the art's 0.48 aspect keeps the base centred without a
+           translate in the transform chain (a translate there is rotated too, which
+           floated the keep off its tile); margin centres it before the rotation. */
+        height: calc(var(--cap-face-h, 175%) * 1.35);
+        width: calc(var(--cap-face-h, 175%) * 1.35 * 0.48);
+        margin-left: calc(var(--cap-face-h, 175%) * 1.35 * 0.48 / -2);
+        bottom: 0; left: 50%;
+        transform: rotate(-45deg) scaleY(1.74);
+        transform-origin: 50% 100%;
+      }
+      .drama-on .tile .cap-mark {
+        /* 0403 iter 3e: anchored at the capital's own base, in the tile's layer --
+           the crown sits ON the keep instead of floating beside it. Billboarded like
+           the pieces so it stays upright on the tilted board. */
+        /* 3f: 62%/8% put the billboarded crown's box past the diamond's upper edge,
+           where it landed on a neighbouring tile's barbarian chip at 320-360 px, and
+           58%/26% still grazed the capital's own chip, and a *stacked* chip on a
+           capital jumps to top:30px, which is the tile's upper half on a 20 px diamond
+           -- that is what a right-side placement kept hitting. 74%/27% is the best of
+           the measured spots: inside the rhombus, right of the chip's ink, and clear of
+           the back row's chips at 320-1280 px. KNOWN RESIDUAL: at 320 px only, with a
+           two-digit count, the crown's box still grazes a chip's glyph box (reported by
+           proof 0403 case 3) -- the diamond's ~36x20 px rhombus has no fully free
+           corner once the chip, the back row and the keep are all in it. The durable
+           fix is the board-level marker layer the review proposes, not another offset,
+           so it is left as the decision owed rather than guessed at. */
+        left: 74%; top: 27%; bottom: auto; right: auto; width: 14px; height: 14px;
+        transform: translate(-50%, -50%) rotate(-45deg) scaleY(1.74);
+        transform-origin: 50% 50%;
+      }
       .fall-seal { width: 46px; height: 46px; margin: 0 auto 8px; }
       .fall-seal .emblem-img { filter: drop-shadow(0 0 10px var(--fall-glow, rgba(255, 150, 70, .6))); }
       .splash-banner { width: 46px; }
@@ -1807,6 +1925,14 @@
       .tile:has(.unit-piece) .armies.stacked {
         top: auto; right: 2%; bottom: 20%;
       }
+      /* 0403 iter 3f: on a CAPITAL the figure is hidden, so the chip is no longer a
+         badge on a piece's shoulder -- it returns to the tile's own bottom-right
+         corner. That is what frees the top-right for the crown: at a 320 px phone the
+         shoulder anchor put the two-digit chip's glyph box under the crown. */
+      .tile.cap-nord .armies, .tile.cap-ember .armies,
+      .tile.cap-nord .armies.stacked, .tile.cap-ember .armies.stacked {
+        top: auto; right: 1px; bottom: 1px;
+      }
       /* the chest's caption sits ABOVE the art: on a flat tile the chest fills the
          lower half, and a label printed over it sat on the gold. Measured at 0374's
          52 px tile: ink overlap 22 px at a 12 px margin, 0 px at 8 px and at 6 px.
@@ -1832,15 +1958,20 @@
          .board is already a stacking context (position/z-index), so a tile's row
          order can never lift it above the effects layer. */
       body:not(.drama-on) .tile { z-index: calc(var(--row, 0) + 1); }
+      /* 0403 iter 3e (Stephen, 21:24 MST): painter's algorithm -- NEVER lift a capital
+         out of its row. A nearer tile paints over a farther one, and the keep rises
+         into the rows BEHIND it. The crown is anchored in the capital's own layer
+         (z 8 inside the tile), so it is never drawn beside the keep or above a
+         nearer stack. */
       .tile.selected { z-index: 40; }
       /* 0374 Part D: the chest is terrain dressing -- wider and shorter than a knight,
          sits under its own bottom edge, and paints before (behind) any knight because it
          is written before the piece in the tile's DOM. */
       .tile .chest-piece {
-        bottom: 0; height: 58%; z-index: 0;
+        bottom: 0; height: 52%; max-width: 76%; z-index: 0;
         filter: drop-shadow(0 1px 1px rgba(0, 0, 0, .55));
       }
-      .drama-on .tile .chest-piece { height: 56%; }
+      .drama-on .tile .chest-piece { height: 48%; }
       /* 0379: terrain icons -- the same embedded-art pattern as the pieces, one per
          SEEN or Cartography-mapped hills / town / capital tile. Drawn behind a stack
          piece (z-index 0) and hidden when a stack or a barbarian chip takes the tile,

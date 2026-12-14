@@ -51,15 +51,16 @@ JS = r"""
       per.forestTiles.push(count);
       per.density.push(Math.round(1000 * count / (sh.cols * sh.rows)) / 10);
       // 0404 fix: the original check re-read the forest ids it had just collected and so
-      // could never fail. Check them against the real exclusion set instead: hills, towns
-      // and capitals must never carry forest (their terrain wins over the forest map).
+      // could never fail. Iterate the EXCLUSION set instead: a hill, town or capital tile
+      // carrying forest terrain (or a forest-map entry, below) is what a defect looks like.
       var hillsH = (typeof hillsFor === 'function') ? hillsFor(sh) : {};
       var capsMap = st.layout.capitals || {}, townsMap = st.layout.towns || {};
       var capIds = Object.keys(capsMap).map(function (k) { return capsMap[k]; });
-      for (var f in forest) {
-        if (!st.tiles[f] || st.tiles[f].terrain !== 'forest') per.badTerrain++;
-        else if (hillsH[f] || townsMap[f] || capIds.indexOf(f) >= 0) per.badTerrain++;
-      }
+      var excl = {};
+      for (var hh in hillsH) excl[hh] = 1;
+      for (var tt in townsMap) excl[tt] = 1;
+      capIds.forEach(function (c) { excl[c] = 1; });
+      for (var ex in excl) if (st.tiles[ex] && st.tiles[ex].terrain === 'forest') per.badTerrain++;
       var centre = String.fromCharCode(65 + Math.floor(sh.cols / 2)) + (Math.floor(sh.rows / 2) + 1);
       caps.forEach(function (cap) {
         if (!reaches(cap, centre, forest, sh)) per.isolated++;
@@ -98,9 +99,15 @@ JS = r"""
     var fhills = (typeof hillsFor === 'function') ? hillsFor(fsh) : {};
     var fcapsMap = fst.layout.capitals || {}, ftownsMap = fst.layout.towns || {};
     var fcapIds = Object.keys(fcapsMap).map(function (k) { return fcapsMap[k]; });
-    for (var ff in fforest) {
-      if (fhills[ff] || ftownsMap[ff] || fcapIds.indexOf(ff) >= 0) fixed.badTerrain++;
-    }
+    var fexcl = {};
+    for (var fh in fhills) fexcl[fh] = 1;
+    for (var ftt in ftownsMap) fexcl[ftt] = 1;
+    fcapIds.forEach(function (c) { fexcl[c] = 1; });
+    // Both the authored forest map and the resulting terrain are checked: a typo in a fixed
+    // layout (e.g. forest on a hill) is hidden by the terrain override if only terrain is read.
+    var fauth = fst.layout.forests || {};
+    for (var fa in fauth) if (fexcl[fa]) fixed.badTerrain++;
+    for (var fex in fexcl) if (fst.tiles[fex] && fst.tiles[fex].terrain === 'forest') fixed.badTerrain++;
     var fcentre = String.fromCharCode(65 + Math.floor(fsh.cols / 2)) + (Math.floor(fsh.rows / 2) + 1);
     fcaps.forEach(function (cap) {
       if (!reaches(cap, fcentre, fforest, fsh)) fixed.isolated++;

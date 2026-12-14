@@ -2203,9 +2203,31 @@ function renderBanner() {
   setCachedHtml(b, "banner", "");
 }
 
+// 0401 (decision 2026-12-14, war-log leak folded into this task): the war log is a
+// view like any other, so it gets the board's fog gate. The engine's lines are written
+// with the true board -- an assault names the defender's garrison and the tile, a move
+// names both ends, a treasure claim names the cache's tile -- and the log panel used
+// to print every one of them verbatim, so a player could read a fight on a tile they
+// had never revealed. Rule: a log line whose text names a tile the viewing side has
+// NOT revealed is not rendered at all (no placeholder, no count, no id). Revealed tiles
+// and lines that name no tile (income, tech, notes) render exactly as before; fog off
+// renders everything, because isRevealed is true for every tile with fog off.
+// Nothing in the engine changes: this is a read of the engine's own text at paint time,
+// so the 0364 engine-identity check stays clean.
+var LOG_TILE_RE = /\b([A-H]\d{1,2})\b/g;
+function logLineFogged(text) {
+  if (!S || !S.tiles || S.fogOn === false) return false;
+  var re = new RegExp(LOG_TILE_RE.source, "g");
+  var m;
+  while ((m = re.exec(text || "")) !== null) {
+    if (S.tiles[m[1]] && !isRevealed(humanSide(), m[1])) return true;
+  }
+  return false;
+}
 function renderLog() {
   var html = "";
   S.log.forEach(function (e) {
+    if (logLineFogged(e.text)) return;
     // 0393: a capture gets a mark in the log as well as on the board. The two capture
     // lines are the engine's own -- a player capture ("<side> takes A3 with 4 armies!")
     // and a barbarian takeover ("Barbarians take A3 with 2 armies...") -- so this is a

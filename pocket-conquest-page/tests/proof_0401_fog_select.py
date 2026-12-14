@@ -20,6 +20,10 @@ Cases:
   f  the inspector is defended in depth: even if ui.sel is forced onto a fogged
      tile (a stale selection, a save resumed mid-order), renderSel prints the
      fogged placeholder, never terrain/owner/garrison.
+  g  the war log (folded in by the 2026-12-14 decision): a log line naming a tile
+     the human side has not revealed is not rendered at all.  g1 is the flipped
+     open-defect case, g2 shows the gate is per tile (a move names both ends),
+     g3/g4 are the negative controls (revealed / fog-off -> the same line renders).
 
 Usage: /usr/bin/python3 tests/proof_0401_fog_select.py [page_url]
        PC_BASE_PAGE=<pre-fix url> runs cases a-c/e/f against the old page too, so
@@ -192,10 +196,11 @@ def run(page, label):
     check("d1 fog off: the tile IS selected (gate is a fog gate)", sel_off == farTown, "sel=%s" % sel_off)
     check("d2 fog off: contents render normally", "Town" in txt_off, txt_off.strip()[:90])
 
-    # ---- case g: RECORDED OPEN DEFECT -- the war log still names hidden tiles.
-    # This case PASSES while the defect exists (it asserts the leak is still there),
-    # so fixing the log later must come with flipping this case. It is deliberately
-    # not a green-washed assertion: the detail string is the leak itself.
+    # ---- case g: the war log carries the same fog gate (folded into 0401 by the
+    # 2026-12-14 decision). g1 is the flipped open-defect case: a hidden tile's fight
+    # must NOT be named. g2 is its negative control (the same line DOES render once
+    # the tile is revealed) so g1 cannot pass by the log being blank; g3 is the
+    # fog-off control.
     st = fresh(); cap, far = st["cap"], st["far"]
     leaked = page.evaluate("""(ids) => {
       S.turn = 'ember';
@@ -203,11 +208,33 @@ def run(page, label):
       S.fog = { nord: [ids.cap], ember: [ids.cap, ids.far] };
       aiTakeTurn('ember', 'normal', 'economist');
       render();
-      var log = document.getElementById('log').textContent;
-      return { hidden: !isRevealed('nord', ids.far), names: log.indexOf(ids.far) >= 0 };
+      var logEl = document.getElementById('log');
+      var log = logEl.textContent;
+      var lines = logEl.children.length;
+      var revealed = { hidden: !isRevealed('nord', ids.far), names: log.indexOf(ids.far) >= 0, lines: lines };
+      // still one hidden tile in the line: the move names BOTH ends, so revealing only
+      // the source must keep the whole line hidden
+      S.fog.nord.push(ids.far);
+      render();
+      revealed.namesAfterSourceReveal = document.getElementById('log').textContent.indexOf(ids.far) >= 0;
+      // negative control: every tile revealed, fog still on -> the same engine line renders
+      S.fog.nord = Object.keys(S.tiles);
+      render();
+      revealed.namesAllRevealed = document.getElementById('log').textContent.indexOf(ids.far) >= 0;
+      // fog off control
+      S.fogOn = false; S.fog = null;
+      render();
+      revealed.namesFogOff = document.getElementById('log').textContent.indexOf(ids.far) >= 0;
+      return revealed;
     }""", st)
-    check("g1 OPEN DEFECT (log): a hidden tile's fight is still named in the war log",
-          leaked["hidden"] and leaked["names"], str(leaked))
+    check("g1 a hidden tile's fight is NOT named in the war log (folded leak fixed)",
+          leaked["hidden"] and not leaked["names"], str(leaked))
+    check("g2 the gate is per tile: revealing only the source keeps the line hidden",
+          not leaked["namesAfterSourceReveal"], str(leaked))
+    check("g3 control: the same line renders once every tile it names is revealed",
+          leaked["namesAllRevealed"], str(leaked))
+    check("g4 control: with fog off the war log names the tile as before",
+          leaked["namesFogOff"], str(leaked))
 
     # ---- case f: defence in depth -- a stale selection on a fogged tile renders fog
     st = fresh(); farTown = st["farTown"]

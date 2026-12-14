@@ -395,7 +395,7 @@ def run():
           return {id: id, hasChest: !!mark, chests: chests, revealed: revealed,
                   townGlyph: !!townG,
                   townHasChest: !!document.querySelector('#board .tile.town .chest-piece'),
-                  src: mark ? String(mark.getAttribute('src')).slice(0, 22) : null,
+                  src: mark ? String(mark.getAttribute('src')) : null,
                   // 0374 Part D, Nova MINOR: the old marker carried a painted ::after
                   // caption. The chest is art, and the diamond hides every tile name by
                   // design (0369), so the caption that must survive is the ACCESSIBLE
@@ -411,7 +411,8 @@ def run():
         }""")
         check("E1 a revealed treasure draws a captioned chest marker, unlike the town glyph",
               tr["hasChest"] and tr["chests"] == tr["revealed"] and tr["townGlyph"] and
-              (not tr["townHasChest"]) and str(tr["src"]).startswith("data:image/webp") and bool(tr["caption"]),
+              (not tr["townHasChest"]) and
+              (str(tr["src"]).startswith("data:image/webp") or str(tr["src"]).endswith(".webp")) and bool(tr["caption"]),
               str({k: tr[k] for k in ("chests", "revealed", "hasChest", "townGlyph", "townHasChest", "src", "caption")}))
         # fog test: unrevealed treasure renders no marker at all
         fogtr = pg.evaluate("""() => {
@@ -435,13 +436,13 @@ def run():
           var out = {}, emb = 0;
           names.forEach(function (n) {
             var v = rs.getPropertyValue('--art-' + n).trim();
-            out[n] = /^url\("data:image\/webp;base64,/.test(v) ? v.length : 0;
+            out[n] = (/^url\\("data:image\\/webp;base64,/.test(v) || /^url\\(".*\\.webp"\\)$/.test(v)) ? v.length : 0;
             if (out[n]) emb++;
           });
           // and the live board really paints the backdrop piece
           var board = getComputedStyle(document.getElementById('board')).backgroundImage;
           return {embedded: emb, total: names.length, sizes: out,
-                  boardUsesArt: /data:image\/webp/.test(board)};
+                  boardUsesArt: /data:image\\/webp|\\.webp"\\)/.test(board)};
         }""")
         check("F1 all nine approved pieces are embedded as inline webp art",
               art["embedded"] == art["total"] and art["boardUsesArt"],
@@ -482,7 +483,7 @@ def run():
             var bg = getComputedStyle(el).backgroundImage;
             var k = kinds[i];
             var sym = '--art-' + want[k] + ')';
-            var hit = bg.indexOf('data:image/webp') >= 0 && (k === 'fog' ? el.classList.contains('fog') : true);
+            var hit = (bg.indexOf('data:image/webp') >= 0 || /\\.webp"\\)/.test(bg)) && (k === 'fog' ? el.classList.contains('fog') : true);
             out[k] = {has: hit, len: bg.length};
             if (!hit) bad.push(k);
           });

@@ -65,8 +65,12 @@ SETUP = """(o) => {
     var t = S.tiles[p[0]];
     if (t) { t.owner = p[2]; t.armies = p[1]; t.militia = 0; t.spent = 0; t.immobile = 0; }
   });
-  // barbarians keep the chip-only rendering: no piece art exists for them
+  // 0393: barbarians carry their own piece now. B5 is a seen camp; B3 is a camp
+  // the Nord side has NOT revealed, so the piece has to obey fog exactly as the
+  // chip does.
   S.tiles['B5'].barbarians = 2; S.tiles['B5'].camp = true;
+  S.tiles['B3'].barbarians = 4; S.tiles['B3'].camp = true;
+  S.fog = {nord: all.filter(function (id) { return id !== 'F6' && id !== 'B3'; }), ember: []};
   ui.started = true; ui.mode = 'friend'; ui.localSide = 'nord';
   ui.sel = null; ui.assault = null; ui.busy = false;
   showScreen('game'); zoomReset(); render(); window.scrollTo(0, 0);
@@ -264,8 +268,18 @@ with sync_playwright() as pw:
             check("C1 %s %.1fx: the piece is decorative and never takes a tap" % (label, z),
                   all(p["alt"] == "" and p["aria"] == "true" and p["pe"] == "none" for p in geo["pieces"]),
                   "pointer-events=%s" % sorted({p["pe"] for p in geo["pieces"]}))
-            check("C1 %s %.1fx: barbarians keep the chip-only rendering" % (label, z),
-                  "B5" in geo["barbOnly"] and "B5" not in got, "barb-only=%s" % geo["barbOnly"])
+            # 0393: B5 is a seen barbarian camp -- it must carry the barbarian
+            # piece AND its count chip, and the piece must be its own art.
+            barb = pg.evaluate("""() => { var t = document.querySelector('#board [data-tile="B5"]');
+              var p = t.querySelector('.unit-piece'), c = t.querySelector('.barb');
+              return {piece: !!p, cls: p ? p.className : '', src: p ? p.getAttribute('src') : '',
+                      chip: c ? c.textContent.trim() : ''}; }""")
+            check("C1 %s %.1fx: a barbarian stack carries the barbarian piece" % (label, z),
+                  barb["piece"] and barb["src"] == uris.get("barb") and "p-barb" in barb["cls"], str(barb)[:120])
+            check("C1 %s %.1fx: the barbarian count chip is still drawn over it" % (label, z),
+                  barb["chip"].startswith("b2"), "chip=%r" % barb["chip"])
+            check("C1 %s %.1fx: barbarian pieces are counted in the one-piece-per-tile rule" % (label, z),
+                  "B5" in got, "pieces=%s" % sorted(got))
             ratio = [(p["rect"][3] / p["tileRect"][3]) for p in geo["pieces"]]
             print("      %s %.1fx: piece/tile height = %.2f..%.2f (%d pieces)"
                   % (label, z, min(ratio), max(ratio), len(ratio)), flush=True)
@@ -294,6 +308,24 @@ with sync_playwright() as pw:
               shown["piece"] and shown["badge"] and (not shown["fog"]), str(shown))
         check("C2 %s: the revealed tile names owner and count in aria" % label,
               "Ember Court, 3 armies" in (shown["aria"] or ""), shown["aria"])
+
+        # 0393: the barbarian piece obeys the same fog rule as the chip.
+        def barb_tile():
+            return pg.evaluate("""() => { var t = document.querySelector('#board [data-tile="B3"]');
+              var p = t.querySelector('.unit-piece'), c = t.querySelector('.barb');
+              return {piece: !!p, src: p ? p.getAttribute('src') : '', chip: c ? c.textContent.trim() : '',
+                      fog: t.classList.contains('fog'), aria: t.getAttribute('aria-label')}; }""")
+        hb = barb_tile()
+        check("C2 %s: an unrevealed barbarian camp draws no piece and no chip" % label,
+              (not hb["piece"]) and (not hb["chip"]) and hb["fog"], str(hb)[:140])
+        check("C2 %s: the unrevealed camp leaks no count in its aria-label" % label,
+              "4 barbarians" not in (hb["aria"] or ""), hb["aria"])
+        pg.evaluate("() => { S.fog.nord.push('B3'); render(); return true; }")
+        pg.wait_for_timeout(250)
+        sb = barb_tile()
+        check("C2 %s: the same camp, revealed, shows the barbarian piece and its chip" % label,
+              sb["piece"] and sb["src"] == uris.get("barb") and sb["chip"].startswith("b4") and (not sb["fog"]),
+              str(sb)[:140])
 
     # ------------------------------------------------- C3: row depth + clipping
     for drama in (True, False):

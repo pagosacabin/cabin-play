@@ -50,7 +50,16 @@ JS = r"""
       }
       per.forestTiles.push(count);
       per.density.push(Math.round(1000 * count / (sh.cols * sh.rows)) / 10);
-      for (var f in forest) if (!st.tiles[f] || st.tiles[f].terrain !== 'forest') per.badTerrain++;
+      // 0404 fix: the original check re-read the forest ids it had just collected and so
+      // could never fail. Check them against the real exclusion set instead: hills, towns
+      // and capitals must never carry forest (their terrain wins over the forest map).
+      var hillsH = (typeof hillsFor === 'function') ? hillsFor(sh) : {};
+      var capsMap = st.layout.capitals || {}, townsMap = st.layout.towns || {};
+      var capIds = Object.keys(capsMap).map(function (k) { return capsMap[k]; });
+      for (var f in forest) {
+        if (!st.tiles[f] || st.tiles[f].terrain !== 'forest') per.badTerrain++;
+        else if (hillsH[f] || townsMap[f] || capIds.indexOf(f) >= 0) per.badTerrain++;
+      }
       var centre = String.fromCharCode(65 + Math.floor(sh.cols / 2)) + (Math.floor(sh.rows / 2) + 1);
       caps.forEach(function (cap) {
         if (!reaches(cap, centre, forest, sh)) per.isolated++;
@@ -76,11 +85,44 @@ JS = r"""
       var sum = s.reduce(function (x, y) { return x + y; }, 0);
       return { mean: Math.round(1000 * sum / s.length) / 1000, min: s[0], max: s[s.length - 1], p50: s[Math.floor(s.length / 2)] };
     }
+    // 0404: also audit the FIXED layouts (randomLayout alone left them unchecked).
+    var fixed = { isolated: 0, walled: 0, badTerrain: 0, clusters: [], forestTiles: 0, densityPct: 0 };
+    var fst = newState(fixedLayout(shape));
+    var fsh = fst.layout.shape, fforest = {}, fcount = 0, fcaps = [];
+    for (var fid2 in fst.tiles) {
+      if (fst.tiles[fid2].terrain === 'forest') { fforest[fid2] = 1; fcount++; }
+      if (fst.tiles[fid2].terrain === 'capital') fcaps.push(fid2);
+    }
+    fixed.forestTiles = fcount;
+    fixed.densityPct = Math.round(1000 * fcount / (fsh.cols * fsh.rows)) / 10;
+    var fhills = (typeof hillsFor === 'function') ? hillsFor(fsh) : {};
+    var fcapsMap = fst.layout.capitals || {}, ftownsMap = fst.layout.towns || {};
+    var fcapIds = Object.keys(fcapsMap).map(function (k) { return fcapsMap[k]; });
+    for (var ff in fforest) {
+      if (fhills[ff] || ftownsMap[ff] || fcapIds.indexOf(ff) >= 0) fixed.badTerrain++;
+    }
+    var fcentre = String.fromCharCode(65 + Math.floor(fsh.cols / 2)) + (Math.floor(fsh.rows / 2) + 1);
+    fcaps.forEach(function (cap) {
+      if (!reaches(cap, fcentre, fforest, fsh)) fixed.isolated++;
+      var free = nb(cap, fsh).filter(function (n) { return !fforest[n]; });
+      if (free.length === 0) fixed.walled++;
+    });
+    var fseen = {};
+    for (var fc in fforest) {
+      if (fseen[fc]) continue;
+      var fq = [fc], fn = 0; fseen[fc] = 1;
+      while (fq.length) {
+        var fcur = fq.shift(); fn++;
+        var fns = nb(fcur, fsh);
+        for (var fz = 0; fz < fns.length; fz++) if (fforest[fns[fz]] && !fseen[fns[fz]]) { fseen[fns[fz]] = 1; fq.push(fns[fz]); }
+      }
+      fixed.clusters.push(fn);
+    }
     out.push({ size: sz, maps: per.maps, throws: per.throws, isolated: per.isolated,
                capitalsWithNoFreeNeighbour: per.walled, badTerrain: per.badTerrain,
                forestTiles: stat(per.forestTiles), densityPct: stat(per.density),
                clusterSize: stat(per.clusters), clusterCount: per.clusters.length,
-               minFreeNeighbours: stat(per.minCapFree) });
+               minFreeNeighbours: stat(per.minCapFree), fixed: fixed });
   });
   return out;
 }
@@ -98,4 +140,7 @@ with sync_playwright() as pw:
               "walled", r["capitalsWithNoFreeNeighbour"], "badTerrain", r["badTerrain"])
         print("   forest", r["forestTiles"], "density%", r["densityPct"])
         print("   clusters", r["clusterSize"], "count", r["clusterCount"], "capFreeNb", r["minFreeNeighbours"])
+        f = r["fixed"]
+        print("   FIXED  forest", f["forestTiles"], "density%", f["densityPct"], "clusters", f["clusters"],
+              "isolated", f["isolated"], "walled", f["walled"], "badTerrain", f["badTerrain"])
     br.close()

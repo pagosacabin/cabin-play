@@ -34,7 +34,6 @@
         --tile-plains: #d9d6a2;
         --tile-hills: #c0c28b;
         --tile-forest: #7a9b6d;
-  forest: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"><path d="M12 3 L7 10 L10 10 L5.5 16 L18.5 16 L14 10 L17 10 Z" fill="currentColor" fill-opacity=".18"/><path d="M12 16v4"/></svg>',
         --tile-town: #e9ca8e;
         --tile-cap-nord: #b7c9e1;
         --tile-cap-ember: #e6b4a2;
@@ -3180,7 +3179,7 @@ function fixedLayout(shape) {
         E4: { name: "Millbrook", militia: 1 },
         F8: { name: "Eastwatch", militia: 2 }
       },
-      forests: { C3:1, D3:1, E3:1, C4:1, D4:1, F3:1, B7:1, C7:1, D7:1 }
+      forests: { C3:1, D3:1, E3:1, F6:1, G6:1, B7:1, C7:1, D7:1 }
     };
   }
   return {
@@ -3192,7 +3191,7 @@ function fixedLayout(shape) {
       C5: { name: "Southmere", militia: 1 },
       E3: { name: "Millbrook", militia: 1 }
     },
-    forests: { C3:1, D3:1, C4:1, D4:1, E4:1, F4:1, B6:1 }
+    forests: { C3:1, D3:1, C4:1, E4:1, F4:1, F5:1 }
   };
 }
 function randomLayout(shape) {
@@ -4196,7 +4195,7 @@ function barbarianAssault(fromId, toId) {
   logLine("barbarians", "Barbarians assault " + label(toId) + " with " + atk + " armies (" + def + " defenders).");
   while (true) {
     var aRoll = d6(), dRoll = d6();
-    var atkTotal = atk + aRoll, defTotal = def + dRoll + hill + defBonus + defTech;
+    var atkTotal = atk + aRoll, defTotal = def + dRoll + hill + forest + defBonus + defTech;
     if (atkTotal > defTotal) {
       var loss = Math.min(def, assaultLoss(atkTotal - defTotal));
       if (to.barbarians > 0) to.barbarians = Math.max(0, to.barbarians - loss);
@@ -6705,7 +6704,7 @@ function aiNoobTurn(side, foe) {
 /* The 0320 levers stay as the phase switches they always were. */
 var ADV_BUILD_TOWN_BONUS = 2;
 var ADV_ATTACK_TOWN_BONUS = 2;
-var ADV_FOREST_DEFENSE_BONUS = 1.5; // 0404: Advanced values forest cover when holding   // a winnable town/capital outranks a weaker plain
+// a winnable town/capital outranks a weaker plain
 var ADV_DEFEND = true;
 var ADV_TREASURE = true;
 // 0359: proof hook -- the strength mirror disables the detour for ONE side so the

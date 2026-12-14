@@ -81,6 +81,12 @@ def main():
     # shell: rewrite the css link and every script src to the hashed names
     with open(os.path.join(PAGE, "index.html"), encoding="utf-8") as fh:
         shell = fh.read()
+    # NIT (review round 3): refuse instead of silently emitting an unhashed URL
+    # if the shell's <link> or <script> markup stops matching these patterns.
+    if CSS_LINK not in shell:
+        sys.exit("refusing: css link not found in index.html: %s" % CSS_LINK)
+    if not SCRIPT_RE.search(shell):
+        sys.exit("refusing: no <script src=\"js/...\"> tags found in index.html")
     shell = shell.replace(CSS_LINK, '<link rel="stylesheet" href="%s" />' % css_name)
     shell = SCRIPT_RE.sub(lambda m: '<script src="%s"></script>' % js_map[m.group(1)[3:]], shell)
     with open(os.path.join(out, "index.html"), "w", encoding="utf-8") as fh:

@@ -58,8 +58,6 @@ def build():
         css = inline_art(fh.read(), uris, css_dir=True)
     shell = LINK_RE.sub(lambda m: "<style>" + css + "</style>", shell, count=1)
 
-    for m in SCRIPT_RE.finditer(shell):
-        pass
     def inline_script(m):
         rel = m.group(1)
         with open(os.path.join(PAGE, rel), encoding="utf-8") as fh:

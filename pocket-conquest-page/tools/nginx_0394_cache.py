@@ -52,7 +52,6 @@ def main():
         return 1
     i = src.index(ANCHOR)
     # the preview block: insert the cache header just before its try_files
-    j = src.index("    location /pocket-conquest-preview/ {", i + 1) if src.count(ANCHOR) > 1 else None
     end = src.index("\n    }\n", i)
     block = src[i:end]
     if 'add_header Cache-Control "no-cache" always;' in block:

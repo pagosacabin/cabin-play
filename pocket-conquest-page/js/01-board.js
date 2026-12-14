@@ -738,10 +738,16 @@ function growTownsIfDue() {
     if (t.militia >= TOWN_GROWTH_MAX) continue;
     t.militia += 1;
     if (t.owner === "neutral") t.armies = t.militia;
-    grown.push((t.name || id) + " " + t.militia);
+    // 0401 review MAJOR 1: every growth entry carries its tile id, so the war-log fog
+    // gate in 03-view.js (logLineFogged) can drop the entry for a town this side has
+    // not revealed. One log line per town, so a hidden town cannot suppress the
+    // growth note for revealed ones.
+    grown.push(id + " " + (t.name || id) + " " + t.militia);
   }
   if (grown.length) {
-    logLine("note", "Town growth — every third turn: " + grown.join(", ") + " militia.");
+    grown.forEach(function (g) {
+      logLine("note", "Town growth — every third turn: " + g + " militia.");
+    });
   }
   return grown;
 }

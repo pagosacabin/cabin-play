@@ -236,6 +236,83 @@ def run(page, label):
     check("g4 control: with fog off the war log names the tile as before",
           leaked["namesFogOff"], str(leaked))
 
+    # ---- case h: the town-growth note (review MAJOR 1). It is the engine's own war-log
+    # line and used to name every town ("Northford 2, ...") with no tile id, so the
+    # id-scanning gate could not see it: unrevealed town names and their new militia
+    # counts were printed every third turn. Each town now gets its own line carrying
+    # its tile id, so the gate drops exactly the hidden ones.
+    st = fresh(); cap, farTown = st["cap"], st["farTown"]
+    grew = page.evaluate("""(ids) => {
+      S.ply = 6;                       // a growth ply (every third turn)
+      S.fog = { nord: [ids.cap], ember: [ids.cap] };
+      var hidden = !isRevealed('nord', ids.farTown);
+      // the leak is a town NAME with no tile id beside it, so give the hidden town a
+      // name (a random board may leave one unnamed)
+      if (!S.tiles[ids.farTown].name) S.tiles[ids.farTown].name = 'Testford';
+      var name = S.tiles[ids.farTown].name;
+      growTownsIfDue();
+      render();
+      var log = document.getElementById('log').textContent;
+      var r = { hidden: hidden, name: name,
+                leaksId: log.indexOf(ids.farTown) >= 0,
+                leaksName: !!name && log.indexOf(name) >= 0,
+                lines: document.getElementById('log').children.length };
+      S.fog.nord.push(ids.farTown);    // control: reveal it, its note renders
+      render();
+      r.rendersWhenRevealed = document.getElementById('log').textContent.indexOf(ids.farTown) >= 0;
+      return r;
+    }""", st)
+    check("h1 the town-growth note names no unrevealed town (id or name)",
+          grew["hidden"] and not grew["leaksId"] and not grew["leaksName"], str(grew))
+    check("h2 control: the growth note renders once the town is revealed",
+          grew["rendersWhenRevealed"], str(grew))
+
+    # ---- case i: the reach highlight must be the reach AS THIS SIDE SEES IT (review
+    # MAJOR 2). With Logistics, a hidden defender on the intermediate or end tile used
+    # to remove the highlight (true-state moveDestinations), so hidden defence read off
+    # the absence of a highlight. The highlight now uses moveDestinationsView, the
+    # same function the AI plans with.
+    st = fresh(); cap, near = st["cap"], st["near"]
+    rch = page.evaluate("""(ids) => {
+      S.techs = { nord: ['logistics'], ember: [] };
+      S.fog = { nord: [ids.cap], ember: [ids.cap] };
+      var trueReach = moveDestinations(ids.cap, 'nord');
+      var viewReach = moveDestinationsView(ids.cap, 'nord');
+      // a tile the AS-SEEN reach offers that the true-state reach does not: it is
+      // two tiles away along a path the hidden defender blocks. It must also carry no
+      // defense of its own, or revealing it would remove it from the as-seen reach too
+      // (this board is randomly generated, so the pick is made per board).
+      var dst = null;
+      Object.keys(viewReach).forEach(function (k) {
+        if (dst || trueReach[k]) return;
+        var tk = S.tiles[k];
+        if (!tk || isRevealed('nord', k)) return;
+        if (defenseOf(tk) > 0 && tk.owner !== 'nord') return;
+        dst = k;
+      });
+      if (!dst) return { error: 'no discriminating destination on this board' };
+      S.fog = { nord: [ids.cap, dst], ember: [ids.cap] };   // reveal only dst
+      ui.sel = ids.cap; ui.moveCount = 5;
+      render();
+      viewReach = moveDestinationsView(ids.cap, 'nord');
+      var node = document.querySelector('#board [data-tile="' + dst + '"]');
+      var hi = [];
+      document.querySelectorAll('#board [data-tile].reachable').forEach(function (e) { hi.push(e.getAttribute('data-tile')); });
+      return {
+        mid: ids.near, dst: dst,
+        midHidden: !isRevealed('nord', ids.near),
+        dstRevealed: isRevealed('nord', dst),
+        trueHasDst: !!trueReach[dst], viewHasDst: !!viewReach[dst],
+        dstClass: node ? node.className : null,
+        missing: Object.keys(viewReach).filter(function (k) { return isRevealed('nord', k) && document.querySelector('#board [data-tile="' + k + '"].reachable') === null; }),
+        hiCount: hi.length, viewCount: Object.keys(viewReach).length
+      };
+    }""", st)
+    check("i1 setup: a revealed Logistics destination exists beyond a hidden defender",
+          "error" not in rch and rch["midHidden"] and rch["dstRevealed"] and rch["viewHasDst"] and not rch["trueHasDst"], str(rch))
+    check("i2 the highlight is the as-seen reach (it does not track the true state)",
+          "error" not in rch and "reachable" in (rch["dstClass"] or "") and not rch["missing"], str(rch))
+
     # ---- case f: defence in depth -- a stale selection on a fogged tile renders fog
     st = fresh(); farTown = st["farTown"]
     page.evaluate("() => { S.fog = { nord: [], ember: [] }; ui.sel = null; render(); }")

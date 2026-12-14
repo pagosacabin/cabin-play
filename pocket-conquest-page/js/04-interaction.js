@@ -52,13 +52,15 @@ function onTileTap(id) {
   // work when nothing is selected.
   var revealed = isRevealed(humanSide(), id);
   if (!ui.sel && !revealed) return;
-  // Destination tap? The reachable set comes from moveDestinations(), the same
-  // function renderBoard() highlights from, so the gate and the highlights can
-  // never disagree: range 1, or range 2 with Logistics (it already excludes a
-  // two-tile path that is blocked by, or ends on, a fight).
+  // Destination tap? The reachable set comes from moveDestinationsView(), the same
+  // function renderBoard() highlights from: range 1, or range 2 with Logistics, as
+  // THIS side sees it (0401 review MAJOR 2 -- the true-state moveDestinations() would
+  // let a hidden defender on the intermediate or end tile be inferred from the
+  // absence of a highlight). A two-tile path that runs into a hidden defender is
+  // refused by the engine's own doMove, exactly as it is for the AI.
   var selTile = ui.sel && S.tiles[ui.sel];
   var dests = (selTile && selTile.owner === S.turn && movable(selTile) > 0)
-    ? moveDestinations(ui.sel, S.turn) : null;
+    ? moveDestinationsView(ui.sel, S.turn) : null;
   if (dests && ui.sel !== id && dests[id]) {
     var count = Math.min(ui.moveCount, movable(S.tiles[ui.sel]));
     // 0401: an assault prompt names the defender's garrison, so it may only open on

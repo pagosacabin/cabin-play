@@ -1701,7 +1701,11 @@ function renderBoard() {
   if (ui.sel && human) {
     var st = S.tiles[ui.sel];
     if (st && st.owner === S.turn && movable(st) > 0) {
-      var rch = moveDestinations(ui.sel, S.turn);
+      // 0401 review MAJOR 2: the highlight must use the reach AS THIS SIDE SEES IT
+      // (moveDestinationsView, the fog-honest twin the AI uses), not the true state --
+      // otherwise a hidden defender on the mid or end tile of a Logistics path reads
+      // off the absence of a highlight.
+      var rch = moveDestinationsView(ui.sel, S.turn);
       for (var rid in rch) reach[rid] = 1;
     }
   }

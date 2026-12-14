@@ -336,7 +336,7 @@ with sync_playwright() as p:
           str([len(x) for x in panel_sigils]) + " distinct=" + str(len({x[0] for x in panel_sigils if x})))
     caps = page.evaluate("""() => Array.from(document.querySelectorAll('#board [data-tile].cap-nord, #board [data-tile].cap-ember'))
         .map(e => ({ id: e.getAttribute('data-tile'), painted: e.querySelectorAll('.sigil img.emblem-img').length,
-                     art: getComputedStyle(e).backgroundImage.indexOf('data:image/webp') >= 0 }))""")
+                     art: /data:image\\/webp|\\.webp"\\)/.test(getComputedStyle(e).backgroundImage) }))""")
     check("both capital tiles carry a painted emblem and painted ground", len(caps) == 2 and all(c["painted"] == 1 and c["art"] for c in caps),
           str(caps))
     barb_emblem = page.evaluate("""() => Array.from(document.querySelectorAll('#board [data-tile]'))

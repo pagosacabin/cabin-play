@@ -454,6 +454,7 @@ var PIECE = {
    yields to a stack piece or barbarian chip, as the glyph did. */
 var TERRAIN_ICON = {
   hills: "art/hills-icon.ad72a903d2.webp",
+  forest: "art/forest-icon.01086979aa.webp",
   town: "art/town-icon.1ad56a00bf.webp",
   capital: "art/capital-icon.7a08d76ed5.webp"
 };
@@ -1607,9 +1608,17 @@ function renderTech() {
       var cheapest = Math.min.apply(null, open.map(function (t) { return TECHS[t].cost; }));
       why = (S.gold[side] < cheapest) ? "not enough gold" : "";
     }
-    // 0335: the map's effect text sits beside the card, not in a tooltip only.
-    var capLine = (open.indexOf("cartography") >= 0)
-      ? '<span class="why">Cartography \u2014 reveal the foe capital and all fixed terrain.</span>' : "";
+    // 0422: the description line follows the armed (tapped) tech — name + own
+    // blurb from TECHS; no tech falls back to another tech's text. Before any
+    // tap, Cartography keeps 0335's static line (effect text beside the card,
+    // not in a tooltip only); once a tech is tapped, its own line replaces it.
+    var descLine = "";
+    if (ui.researchConfirm && open.indexOf(ui.researchConfirm) >= 0) {
+      var dt = TECHS[ui.researchConfirm];
+      descLine = '<span class="why">' + dt.name + ' \u2014 ' + dt.blurb + '.</span>';
+    } else if (open.indexOf("cartography") >= 0) {
+      descLine = '<span class="why">Cartography \u2014 reveal the foe capital and all fixed terrain.</span>';
+    }
     // 0354: a tap ARMS a confirmation; it never researches on its own. The
     // question, the Research button and Cancel sit beside the tech buttons, so a
     // tap on a different tech re-arms for that tech. Research is committed: the
@@ -1626,7 +1635,7 @@ function renderTech() {
     }
     html += '<div class="tresearch"><span class="tlabel"><span class="tmark" aria-hidden="true">\u2726</span>Research ' +
       SIDE_NAME[side] + '</span>' +
-      (btns || '<span class="why">all ' + offered.length + ' techs researched</span>') + capLine + confirmHtml +
+      (btns || '<span class="why">all ' + offered.length + ' techs researched</span>') + descLine + confirmHtml +
       (why ? '<span class="why">' + why + '</span>'
         : (open.length ? '<span class="why">any time in your turn</span>' : '')) + '</div>';
   }
@@ -1769,6 +1778,7 @@ function renderBoard() {
         // 0299: name plains explicitly so its illustrated texture has a hook.
         if (t.terrain === "plains") cls += " plains";
         if (t.terrain === "hills") cls += " hills";
+        if (t.terrain === "forest") cls += " forest";
         if (t.terrain === "town") cls += " town";
         if (t.terrain === "capital") cls += t.capitalSide === "nord" ? " cap-nord" : " cap-ember";
         if (t.owner) cls += " owned-" + t.owner;
@@ -2039,7 +2049,7 @@ function renderSel() {
   var sheet = $("sheetSel");
   if (sheet) sheet.setAttribute("data-faction", t.owner || "none");
   var kind = t.terrain === "capital" ? "Capital" : t.terrain === "town" ? "Town" :
-    t.terrain === "hills" ? "Hills (+1 def)" : "Plains";
+    t.terrain === "hills" ? "Hills (+1 def)" : t.terrain === "forest" ? "Forest (+1 cover)" : "Plains";
   /* 0383: one info line -- name, kind, owner/ready, gold. The old multi-paragraph
      block was half the sheet's height and repeated what the header says. */
   var facts = '<span class="where">' + label(ui.sel) + '</span>' +
@@ -2173,7 +2183,7 @@ function renderAttack() {
     });
     supHtml += "</div>";
   }
-  var defBonus = to.terrain === "hills" ? " +1 hills" : "";
+  var defBonus = to.terrain === "hills" ? " +1 hills" : to.terrain === "forest" ? " +1 cover" : "";
   var relicNote = "";
   var atkRelicTiles = [a.from].concat(ui.supportPicked).filter(function (tid) {
     var tt = S.tiles[tid];

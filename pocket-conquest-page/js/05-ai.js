@@ -818,7 +818,7 @@ function aiAdvancedTurnLegacy(side, foe, forcedArchetype) {
       }
       function targetScore(tid) {
         var tt = S.tiles[tid];
-        var bonus = (tt.terrain === "town" || tt.terrain === "capital") ? ADV_ATTACK_TOWN_BONUS : 0;
+        var bonus = (tt.terrain === "town" || tt.terrain === "capital") ? ADV_ATTACK_TOWN_BONUS : (tt.terrain === "forest" ? -1 : 0); // 0404: forest defenders are harder targets
         return defenseOf(tt) - bonus;
       }
       if (wins && (!target || targetScore(n) < targetScore(target))) { target = n; supportId = helpId; }

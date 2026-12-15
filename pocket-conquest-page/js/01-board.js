@@ -81,6 +81,117 @@ function hillsFor(shape) {
   if (!rulesV11(shape)) return {};
   return shape.cols >= 8 ? HILLS_8 : HILLS;
 }
+/* 0404 (ported onto the split tree for the preview integration): forest generation
+   in clusters (2-5 tiles), 12-18% density. Capitals must have a path to center
+   without crossing forest. Unchanged from the 0404 branch's generator. */
+function forestsFor(shape, layout) {
+  if (!rulesV11(shape)) return {};
+  var width = shape.cols, height = shape.rows;
+  var hills = hillsFor(shape);
+  var capitals = layout ? layout.capitals : {};
+  var towns = layout ? layout.towns : {};
+
+  // 0404 fix: neighbours bounded by THIS layout's shape, not the global board.
+  var localNeighbors = function (id) {
+    var p = parseId(id), out = [];
+    var dc = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+    for (var i = 0; i < dc.length; i++) {
+      var c = p.col + dc[i][0], r = p.row + dc[i][1];
+      if (c >= 0 && c < width && r >= 1 && r <= height) out.push(tileId(c, r));
+    }
+    return out;
+  };
+
+  var all = [];
+  for (var r = 1; r <= height; r++) {
+    for (var c = 0; c < width; c++) {
+      all.push(tileId(c, r));
+    }
+  }
+
+  // Tiles unavailable for forest: hills, capitals, towns
+  var blocked = {};
+  for (var h in hills) blocked[h] = 1;
+  for (var s in capitals) blocked[capitals[s]] = 1;
+  for (var t in towns) blocked[t] = 1;
+
+  var landTiles = all.length;
+  var targetCount = Math.floor(landTiles * 0.15); // 15% target
+
+  var forests = {};
+  var attempts = 0;
+  while (Object.keys(forests).length < targetCount && attempts < 100) {
+    attempts++;
+    var candidates = all.filter(function(id) {
+      return !blocked[id] && !forests[id];
+    });
+    if (!candidates.length) break;
+    var start = candidates[Math.floor(Math.random() * candidates.length)];
+    var budget = targetCount - Object.keys(forests).length;
+    if (budget < 2) break;   // never leave a one-tile singleton behind
+    var clusterSize = Math.min(2 + Math.floor(Math.random() * 4), budget); // 2-5
+
+    var cluster = [start];
+    var frontier = [start];
+    var inCluster = { [start]: 1 };
+
+    while (cluster.length < clusterSize && frontier.length > 0) {
+      var current = frontier.shift();
+      var ns = localNeighbors(current);
+      shuffleArr(ns);
+      for (var i = 0; i < ns.length && cluster.length < clusterSize; i++) {
+        var n = ns[i];
+        if (!inCluster[n] && !blocked[n] && !forests[n]) {
+          inCluster[n] = 1;
+          cluster.push(n);
+          frontier.push(n);
+        }
+      }
+    }
+
+    // 0404 fix: a cluster that could not grow past its seed would be the singleton
+    // the spec forbids -- drop it and try another seed instead.
+    if (cluster.length < 2) continue;
+    cluster.forEach(function(id) { forests[id] = 1; });
+
+    // Check capital isolation: each capital must reach center without forest
+    if (capitals.nord && capitals.ember) {
+      var center = tileId(Math.floor(width/2), Math.floor(height/2) + 1);
+      var nordPath = hasPathWithoutForest(capitals.nord, center, forests, shape);
+      var emberPath = hasPathWithoutForest(capitals.ember, center, forests, shape);
+      if (!nordPath || !emberPath) {
+        cluster.forEach(function(id) { delete forests[id]; });
+      }
+    }
+  }
+
+  return forests;
+}
+
+function hasPathWithoutForest(start, target, forests, shape) {
+  if (start === target) return true;
+  var visited = {};
+  var queue = [start];
+  visited[start] = 1;
+  while (queue.length > 0) {
+    var current = queue.shift();
+    if (current === target) return true;
+    var p = parseId(current), ns = [];
+    var dc = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+    for (var d = 0; d < dc.length; d++) {
+      var c = p.col + dc[d][0], r = p.row + dc[d][1];
+      if (c >= 0 && c < shape.cols && r >= 1 && r <= shape.rows) ns.push(tileId(c, r));
+    }
+    for (var i = 0; i < ns.length; i++) {
+      var n = ns[i];
+      if (!visited[n] && !forests[n]) {
+        visited[n] = 1;
+        queue.push(n);
+      }
+    }
+  }
+  return false;
+}
 var TOWN_DEFS_8 = TOWN_DEFS.concat([{ name: "Eastwatch", militia: 2 }]);
 function townDefsFor(shape) { return shape.cols >= 8 ? TOWN_DEFS_8 : TOWN_DEFS; }
 function townCountFor(shape) { return shape.cols >= 8 ? 5 : (rulesV11(shape) ? 4 : 3); }
@@ -169,7 +280,8 @@ function fixedLayout(shape) {
         C6: { name: "Southmere", militia: 1 },
         E4: { name: "Millbrook", militia: 1 },
         F8: { name: "Eastwatch", militia: 2 }
-      }
+      },
+      forests: { C3:1, D3:1, E3:1, F6:1, G6:1, B7:1, C7:1, D7:1 }
     };
   }
   return {
@@ -180,7 +292,8 @@ function fixedLayout(shape) {
       G5: { name: "Crossroads", militia: 2 },
       C5: { name: "Southmere", militia: 1 },
       E3: { name: "Millbrook", militia: 1 }
-    }
+    },
+    forests: { C3:1, D3:1, C4:1, E4:1, F4:1, F5:1 }
   };
 }
 function randomLayout(shape) {
@@ -236,7 +349,11 @@ function randomLayout(shape) {
   for (var k = 0; k < townCount && k < plains.length; k++) {
     towns[plains[k]] = { name: townDefs[k].name, militia: townDefs[k].militia };
   }
-  return { shape: { cols: width, rows: height }, capitals: capitals, towns: towns };
+  // 0404: generate forests in clusters, ensuring capitals can reach center
+  var layoutForForest = { shape: { cols: width, rows: height }, capitals: capitals, towns: towns };
+  var forests = forestsFor({ cols: width, rows: height }, layoutForForest);
+
+  return { shape: { cols: width, rows: height }, capitals: capitals, towns: towns, forests: forests };
 }
 var SIDE_NAME = { nord: "Nordhold", ember: "Ember Court", neutral: "Neutral" };
 var ARMY_COST = 5;
@@ -306,6 +423,7 @@ function moveDestinations(id, side) {
   ns.forEach(function (mid) {
     var mt = S.tiles[mid];
     if (defenseOf(mt) > 0 && mt.owner !== side) return; // path blocked by a fight
+    if (mt.terrain === "forest") return; // 0404: forest ends movement
     neighbors(mid).forEach(function (dst) {
       if (dst === id || out[dst]) return;
       var dt = S.tiles[dst];
@@ -331,6 +449,7 @@ function moveDestinationsView(id, side) {
   if (!side || !hasTech(side, "logistics")) return out;
   ns.forEach(function (mid) {
     if (viewDefense(side, mid) > 0) return;
+    if (S.tiles[mid] && S.tiles[mid].terrain === "forest") return; // 0404: forest ends movement
     neighbors(mid).forEach(function (dst) {
       if (dst === id || out[dst]) return;
       if (viewDefense(side, dst) > 0) return;
@@ -359,6 +478,7 @@ function moveDestinationsHuman(id, side) {
   ns.forEach(function (mid) {
     if (!isRevealed(side, mid)) return;
     if (viewDefense(side, mid) > 0) return;
+    if (S.tiles[mid] && S.tiles[mid].terrain === "forest") return; // 0404: forest ends movement
     neighbors(mid).forEach(function (dst) {
       if (dst === id || out[dst]) return;
       if (!isRevealed(side, dst)) return;
@@ -488,6 +608,7 @@ function newState(layout) {
       var id = tileId(c, r);
       var t = { id: id, terrain: "plains", name: "", owner: null, armies: 0, immobile: 0, spent: 0, acquiredPly: 0, capitalSide: null, militia: 0, treasure: null, camp: false, barbarians: 0 };
       if (hills[id]) t.terrain = "hills";
+      if (useLayout.forests && useLayout.forests[id]) t.terrain = "forest";
       if (useLayout.towns[id]) { t.terrain = "town"; t.name = useLayout.towns[id].name; t.owner = "neutral"; t.militia = useLayout.towns[id].militia; t.armies = t.militia; }
       if (capByTile[id]) {
         var sideForCap = capByTile[id];

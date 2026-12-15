@@ -25,6 +25,7 @@
         --danger-ink: #962c1c;
         --tile-plains: #d9d6a2;
         --tile-hills: #c0c28b;
+        --tile-forest: #7a9b6d;
         --tile-town: #e9ca8e;
         --tile-cap-nord: #b7c9e1;
         --tile-cap-ember: #e6b4a2;
@@ -61,6 +62,7 @@
           --danger-ink: #f0a08c;
           --tile-plains: #3a3a22;
           --tile-hills: #42452a;
+          --tile-forest: #2d4423;
           --tile-town: #4d3d1e;
           --tile-cap-nord: #274a75;
           --tile-cap-ember: #6e3222;
@@ -197,6 +199,13 @@
       .tile .tname { position: relative; z-index: 1; margin-top: auto; margin-bottom: 1px; font-size: .52rem; font-weight: 700; letter-spacing: 0; line-height: 1.05; color: var(--tile-ink); max-width: 100%; }
       .tile .glyph.treasure-glyph { color: var(--gold); opacity: 1; }
       .tile.hills { background-color: var(--tile-hills); }
+      .tile.forest {
+        background-image:
+          radial-gradient(ellipse at 30% 20%, rgba(34, 68, 34, .35), transparent 60%),
+          radial-gradient(ellipse at 70% 80%, rgba(34, 68, 34, .30), transparent 55%),
+          linear-gradient(160deg, rgba(180, 220, 180, .12), rgba(40, 70, 40, .18));
+      }
+      .tile.forest { background-color: var(--tile-forest); }
       .tile.town { background-color: var(--tile-town); }
       .tile.cap-nord { background-color: var(--tile-cap-nord); }
       .tile.cap-ember { background-color: var(--tile-cap-ember); }

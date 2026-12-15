@@ -113,6 +113,7 @@ function assaultRound(a) {
   var defArmies = defenseOf(to);
   var aRoll = d6(), dRoll = d6();
   var hillBonus = to.terrain === "hills" ? 1 : 0;
+  var forestBonus = to.terrain === "forest" ? 1 : 0;
   // Relic bonuses: +2 to the attacker if any stack in the assault fights
   // from a tile holding an attack relic; +2 to the defender if the target
   // tile holds a defense relic. Holding is ownership — lose the tile,
@@ -129,14 +130,14 @@ function assaultRound(a) {
   var defTech = (to.owner && to.owner !== a.side && to.owner !== "neutral" && hasTech(to.owner, "fortification")) ? 1 : 0;
   var atkSiege = siegeBonus(a.side, to);
   var atkTotal = atkArmies + aRoll + atkBonus + atkTech + atkSiege;
-  var defTotal = defArmies + dRoll + hillBonus + defBonus + defTech;
+  var defTotal = defArmies + dRoll + hillBonus + forestBonus + defBonus + defTech;
   var defName = to.barbarians > 0 ? "the barbarians" : to.owner === "neutral" ? "the militia" : SIDE_NAME[to.owner];
   var supIds = a.parts.slice(1).map(function (p) { return p.id; });
   a.round += 1;
   var head = SIDE_NAME[a.side] + " assaults " + label(a.to) + " (" + defName + ", " + defArmies + ") from " + a.from +
     (supIds.length ? " with support from " + supIds.join(", ") : "") +
     " — round " + a.round + ": " + atkArmies + " + " + dieFace(aRoll) + (atkBonus ? " + 2 relic" : "") + (atkTech ? " + 1 tech" : "") + (atkSiege ? " + 2 siege" : "") + " = " + atkTotal + " vs " + defArmies + " + " + dieFace(dRoll) +
-    (hillBonus ? " + 1 hills" : "") + (defBonus ? " + 2 relic" : "") + (defTech ? " + 1 tech" : "") + " = " + defTotal + ".";
+    (hillBonus ? " + 1 hills" : "") + (forestBonus ? " + 1 cover" : "") + (defBonus ? " + 2 relic" : "") + (defTech ? " + 1 tech" : "") + " = " + defTotal + ".";
   if (atkTotal > defTotal) {
     var margin = atkTotal - defTotal;
     var defLoss = Math.min(defArmies, assaultLoss(margin));
@@ -396,10 +397,11 @@ function barbarianAssault(fromId, toId) {
   var defTech = (to.owner && to.owner !== "neutral" && hasTech(to.owner, "fortification")) ? 1 : 0;
   var defBonus = (to.treasure && to.treasure.kind === "relic" && to.treasure.bonus === "defense" && to.owner && to.owner !== "neutral") ? 2 : 0;
   var hill = to.terrain === "hills" ? 1 : 0;
+  var forest = to.terrain === "forest" ? 1 : 0;
   logLine("barbarians", "Barbarians assault " + label(toId) + " with " + atk + " armies (" + def + " defenders).");
   while (true) {
     var aRoll = d6(), dRoll = d6();
-    var atkTotal = atk + aRoll, defTotal = def + dRoll + hill + defBonus + defTech;
+    var atkTotal = atk + aRoll, defTotal = def + dRoll + hill + forest + defBonus + defTech;
     if (atkTotal > defTotal) {
       var loss = Math.min(def, assaultLoss(atkTotal - defTotal));
       if (to.barbarians > 0) to.barbarians = Math.max(0, to.barbarians - loss);

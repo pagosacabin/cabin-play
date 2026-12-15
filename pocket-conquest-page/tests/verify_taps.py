@@ -13,7 +13,9 @@ Cases map to the task's success criteria:
      tile blocks the path (C3)
   5. No pincer on a two-tile move: doMove refuses a support, and the tap path
      never opens the attack panel for a range-2 destination (C3)
-  6. Fog: a selected stack moves two tiles onto a face-down tile and it flips (C4)
+  6. Fog: a two-tile move is offered only when the whole path is revealed (0401,
+     Stephen's rule 2026-12-14): a face-down destination is not offered and the tap
+     moves nothing; revealed path control -> the same tap moves (C4)
   7. Without Logistics: no range-2 highlight, and a range-2 tap does not move (C5)
   8. Highlight/tap agreement: every tile renderBoard() marks reachable is a tile
      a tap will move to (the bug was exactly this disagreement) (C1/C5)
@@ -231,7 +233,12 @@ with sync_playwright() as p:
     check("no attack panel for a range-2 destination", d["pending"] is None, str(d["pending"])[:60])
 
     # ---------------------------------------------------------------- 6
-    print("== 6. Fog: two-tile move onto a face-down tile")
+    print("== 6. Fog: a two-tile move is offered only when the whole path is revealed")
+    # 0401 (Stephen's rule, 2026-12-14): the human is offered a two-tile Logistics
+    # destination only when the source, the intermediate and the destination are all
+    # revealed -- a face-down tile is never a range-2 destination (range 1 onto a
+    # face-down neighbour is unchanged: case 8 and 0401's case e cover that). Tapping
+    # the withheld tile moves nothing. Once the path is revealed the same tap moves.
     fixture(page, logistics=True, fog=["A1", "A2"],
             stacks=[{"id": "A1", "owner": "nord", "armies": 2},
                     {"id": "A3", "owner": "ember", "armies": 0, "terrain": "plains"}])
@@ -240,22 +247,28 @@ with sync_playwright() as p:
     tap(page, "A1")
     d = st(page)
     check("a stack can be selected on a revealed tile", d["sel"] == "A1", str(d["sel"]))
-    # renderBoard() returns early for face-down tiles, so a fog tile never
-    # carries the .reachable class at any range (unchanged by this fix; the
-    # range-1 fog destination behaves the same). The destination is still in
-    # the model the tap handler now reads, which is what matters.
-    check("the face-down tile is a range-2 destination in the model",
+    human = page.evaluate("() => moveDestinationsHuman('A1', 'nord')")
+    check("the face-down tile is NOT offered at range 2 (the whole path must be revealed)",
+          human.get("A3") is None, str(human))
+    check("the face-down tile still is a range-2 destination in the true-state model",
           dests(page, "A1").get("A3") == 2, str(dests(page, "A1")))
     check("face-down tiles carry no .reachable class (pre-existing render path)",
           "A3" not in d["reachable"] and "A3" in d["fogged"], str(d["reachable"]))
     tap(page, "A3")
     d = st(page)
-    check("tapping the face-down tile executes the move",
+    check("tapping the withheld tile moves nothing and keeps the selection",
+          d["tiles"]["A3"]["owner"] == "ember" and d["tiles"]["A3"]["armies"] == 0
+          and "A3" in d["fogged"] and d["sel"] == "A1",
+          "A3=%s sel=%s" % (d["tiles"]["A3"], d["sel"]))
+    # control: reveal the whole path -> the same tap executes the two-tile move
+    fixture(page, logistics=True, fog=["A1", "A2", "A3"],
+            stacks=[{"id": "A1", "owner": "nord", "armies": 2},
+                    {"id": "A3", "owner": "ember", "armies": 0, "terrain": "plains"}])
+    tap(page, "A1"); tap(page, "A3")
+    d = st(page)
+    check("control: with the whole path revealed the two-tile tap moves",
           d["tiles"]["A3"]["owner"] == "nord" and d["tiles"]["A3"]["armies"] == 2,
           str(d["tiles"]["A3"]))
-    check("the tile flipped: A3 is now revealed", d["fogNord"] is not None and "A3" in d["fogNord"],
-          str(d["fogNord"]))
-    check("A3 is no longer rendered face-down", "A3" not in d["fogged"], str(d["fogged"]))
 
     # ---------------------------------------------------------------- 7
     print("== 7. Without Logistics nothing changes")

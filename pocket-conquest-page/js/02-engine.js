@@ -188,8 +188,15 @@ function finishAssault(a, captured) {
       p.left -= take; need -= take;
     });
     a.parts.forEach(function (p) {
-      if (p.left > 0) { S.tiles[p.id].immobile += p.left; p.left = 0; }
-      spendAll(S.tiles[p.id]); // every stack that fought is spent
+      // 0433: only the portion that actually attacked is spent. `sent` was the
+      // slice that marched; the armies left on the origin tile never fought and
+      // keep their move (Stephen, Dec 15: split-attack 6 from 20 -> the 6 are
+      // spent, the 14 can still move or split-move this turn).
+      var left = p.left; p.left = 0;
+      var t = S.tiles[p.id];
+      if (left > 0) spendPortion(t, left);
+      clampStack(t);
+      emptyTileOwnership(t);
     });
     var wasCamp = !!to.camp;
     // The armies that took the tile have just moved, so they arrive spent.
@@ -214,11 +221,12 @@ function finishAssault(a, captured) {
     revealFor(a.side);
     return;
   }
-  // Assault over, tile held: every survivor who fought is spent.
+  // Assault over, tile held: only the survivors of the attacking portion are
+  // spent (0433 -- the unsent remainder keeps its move).
   a.parts.forEach(function (p) {
-    if (p.left > 0) { S.tiles[p.id].immobile += p.left; p.left = 0; }
+    var left = p.left; p.left = 0;
     var t = S.tiles[p.id];
-    spendAll(t);
+    if (left > 0) spendPortion(t, left);
     clampStack(t);
     emptyTileOwnership(t);
   });

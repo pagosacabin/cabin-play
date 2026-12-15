@@ -817,6 +817,12 @@ function isKnown(side, id) { return isRevealed(side, id) || isMapped(side, id); 
 function movable(t) { return Math.max(0, t.armies - (t.immobile || 0) - (t.spent || 0)); }
 // Every army that fought is spent.
 function spendAll(t) { t.spent = t.armies; t.immobile = 0; }
+// 0433: spend only the slice that actually fought; the unsent remainder keeps
+// its move (a split-attack sends `count` and leaves the rest fresh).
+function spendPortion(t, n) {
+  t.spent = Math.min(t.armies, (t.spent | 0) + Math.max(0, n | 0));
+  t.immobile = Math.min(Math.max(0, t.immobile | 0), t.armies - t.spent);
+}
 // 0344: a loss can shrink `armies` under a spent/immobile count that was set
 // before it -- a stack that fought is spent to its full strength, and then a
 // barbarian round (after its turn ended) or a defence loss takes armies off

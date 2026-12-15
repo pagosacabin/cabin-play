@@ -454,7 +454,7 @@ var PIECE = {
    yields to a stack piece or barbarian chip, as the glyph did. */
 var TERRAIN_ICON = {
   hills: "art/hills-icon.ad72a903d2.webp",
-  forest: "art/forest-icon.01086979aa.webp",
+  forest: "art/forest-icon.dc52fdb16a.webp",
   town: "art/town-icon.1ad56a00bf.webp",
   capital: "art/capital-icon.7a08d76ed5.webp"
 };

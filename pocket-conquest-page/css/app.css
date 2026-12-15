@@ -199,12 +199,9 @@
       .tile .tname { position: relative; z-index: 1; margin-top: auto; margin-bottom: 1px; font-size: .52rem; font-weight: 700; letter-spacing: 0; line-height: 1.05; color: var(--tile-ink); max-width: 100%; }
       .tile .glyph.treasure-glyph { color: var(--gold); opacity: 1; }
       .tile.hills { background-color: var(--tile-hills); }
-      .tile.forest {
-        background-image:
-          radial-gradient(ellipse at 30% 20%, rgba(34, 68, 34, .35), transparent 60%),
-          radial-gradient(ellipse at 70% 80%, rgba(34, 68, 34, .30), transparent 55%),
-          linear-gradient(160deg, rgba(180, 220, 180, .12), rgba(40, 70, 40, .18));
-      }
+      /* 0424: the flat forest ground is gone -- .tile.forest now paints the
+         --art-tile_forest painting in the 0372 block below, like hills/plains.
+         Only the fallback colour stays here. */
       .tile.forest { background-color: var(--tile-forest); }
       .tile.town { background-color: var(--tile-town); }
       .tile.cap-nord { background-color: var(--tile-cap-nord); }
@@ -1157,6 +1154,7 @@
         --art-tile_capital_nord: url("../art/tile-capital-nord.d8700be020.webp");
         --art-tile_fog: url("../art/tile-fog.ff8a6d9d77.webp");
         --art-tile_hills: url("../art/tile-hills.f3288bd1b9.webp");
+        --art-tile_forest: url("../art/tile-forest.6f7876af74.webp");
         --art-tile_plains: url("../art/tile-plains.7627fa3720.webp");
         --art-tile_town: url("../art/tile-town.8299293d08.webp");
         --art-tile_treasure: url("../art/tile-treasure.0842226c26.webp");
@@ -2078,6 +2076,15 @@
       .tile.hills {
         background-color: rgba(40, 46, 24, .34);
         background-image: linear-gradient(rgba(12, 14, 6, .10), rgba(10, 12, 5, .20)), var(--art-tile_hills);
+        background-size: cover; background-position: 50% 50%; background-repeat: no-repeat;
+      }
+      /* 0424: forest gets the painted ground too (Stephen Dec 15). Same scrim
+         values as hills/plains so contrast and the tile boxes do not move; the
+         alpha-keyed forest-icon miniature still rides over it, as hills-icon does
+         over tile-hills. */
+      .tile.forest {
+        background-color: rgba(26, 40, 20, .34);
+        background-image: linear-gradient(rgba(12, 16, 6, .10), rgba(10, 14, 5, .20)), var(--art-tile_forest);
         background-size: cover; background-position: 50% 50%; background-repeat: no-repeat;
       }
       .tile.town {

@@ -24,6 +24,12 @@ Cases:
      the human side has not revealed is not rendered at all.  g1 is the flipped
      open-defect case, g2 shows the gate is per tile (a move names both ends),
      g3/g4 are the negative controls (revealed / fog-off -> the same line renders).
+  h  the town-growth note names its tile id (review MAJOR 1), so the fog gate
+     drops hidden towns; h2 is the revealed control.
+  i  the reach highlight (review MAJOR 2 + Stephen's rule 2026-12-14): a two-tile
+     Logistics destination is offered to the human only when every tile on its path
+     is revealed -- i2/i3 FAIL on the 4cc98ff page (it glowed through a fogged
+     intermediate and the tap was refused by doMove); i4 is the revealed-path control.
 
 Usage: /usr/bin/python3 tests/proof_0401_fog_select.py [page_url]
        PC_BASE_PAGE=<pre-fix url> runs cases a-c/e/f against the old page too, so
@@ -267,51 +273,82 @@ def run(page, label):
     check("h2 control: the growth note renders once the town is revealed",
           grew["rendersWhenRevealed"], str(grew))
 
-    # ---- case i: the reach highlight must be the reach AS THIS SIDE SEES IT (review
-    # MAJOR 2). With Logistics, a hidden defender on the intermediate or end tile used
-    # to remove the highlight (true-state moveDestinations), so hidden defence read off
-    # the absence of a highlight. The highlight now uses moveDestinationsView, the
-    # same function the AI plans with.
-    st = fresh(); cap, near = st["cap"], st["near"]
+    # ---- case i: the reach highlight (review MAJOR 2 + Stephen's rule, 2026-12-14).
+    # i1-i3: the highlight is the reach AS THIS SIDE SEES IT -- with Logistics, a
+    # revealed destination BEYOND A FOGGED INTERMEDIATE is no longer highlighted
+    # (Stephen's rule: you move only as far as you can see; before this the tile
+    # glowed and the tap's doMove refused it, a dead tap and an oracle for a hidden
+    # defender). i1/i2 FAIL on the 4cc98ff page (it used moveDestinationsView, which
+    # ignores a face-down intermediate). i4 is the control: once the intermediate is
+    # revealed too, the same tile IS highlighted. i5: a one-tile fogged neighbour is
+    # still highlighted (moving onto fog is how a tile is flipped), and i6: the
+    # highlight never tracks the true state (no hidden defender removes a highlight).
+    st = fresh(); cap = st["cap"]
     rch = page.evaluate("""(ids) => {
       S.techs = { nord: ['logistics'], ember: [] };
       S.fog = { nord: [ids.cap], ember: [ids.cap] };
-      var trueReach = moveDestinations(ids.cap, 'nord');
-      var viewReach = moveDestinationsView(ids.cap, 'nord');
-      // a tile the AS-SEEN reach offers that the true-state reach does not: it is
-      // two tiles away along a path the hidden defender blocks. It must also carry no
-      // defense of its own, or revealing it would remove it from the as-seen reach too
-      // (this board is randomly generated, so the pick is made per board).
-      var dst = null;
-      Object.keys(viewReach).forEach(function (k) {
-        if (dst || trueReach[k]) return;
-        var tk = S.tiles[k];
-        if (!tk || isRevealed('nord', k)) return;
-        if (defenseOf(tk) > 0 && tk.owner !== 'nord') return;
-        dst = k;
+      var nbrs = neighbors(ids.cap);
+      var dst = null, mid = null;
+      var hiNow = function () {
+        var out = [];
+        document.querySelectorAll('#board [data-tile].reachable').forEach(function (e) { out.push(e.getAttribute('data-tile')); });
+        return out;
+      };
+      var humanReachFn = (typeof moveDestinationsHuman === 'function')
+        ? moveDestinationsHuman : moveDestinationsView;   // pre-fix page has no Human variant
+      nbrs.forEach(function (m) {
+        if (dst) return;
+        if (isRevealed('nord', m)) return;
+        var tm = S.tiles[m];
+        if (tm && tm.owner !== 'nord' && defenseOf(tm) > 0) return;   // revealed, the path stays open
+        neighbors(m).forEach(function (d) {
+          if (dst || d === ids.cap) return;
+          if (nbrs.indexOf(d) >= 0) return;            // two tiles only
+          var td = S.tiles[d];
+          if (!td || td.owner === 'nord') return;
+          if (defenseOf(td) > 0) return;               // no defense, so only the path can gate it
+          dst = d; mid = m;
+        });
       });
-      if (!dst) return { error: 'no discriminating destination on this board' };
-      S.fog = { nord: [ids.cap, dst], ember: [ids.cap] };   // reveal only dst
+      if (!dst) return { error: 'no two-tile destination through a fogged mid on this board' };
+      var viewReach = moveDestinationsView(ids.cap, 'nord');
+      var humanReach, before, after, beforeHi, afterHi;
+      // --- A: mid fogged, dst revealed
+      S.fog = { nord: [ids.cap, dst], ember: [ids.cap] };
       ui.sel = ids.cap; ui.moveCount = 5;
       render();
-      viewReach = moveDestinationsView(ids.cap, 'nord');
-      var node = document.querySelector('#board [data-tile="' + dst + '"]');
-      var hi = [];
-      document.querySelectorAll('#board [data-tile].reachable').forEach(function (e) { hi.push(e.getAttribute('data-tile')); });
+      before = { midHidden: !isRevealed('nord', mid), dstRevealed: isRevealed('nord', dst),
+                 viewHasDst: viewReach[dst] === 2, humanHasDst: humanReachFn(ids.cap, 'nord')[dst] === 2,
+                 hi: hiNow(), dstClass: (document.querySelector('#board [data-tile="' + dst + '"]') || {}).className };
+      // a tap on the un-highlighted tile must not move anything (no phantom order)
+      var armiesBefore = S.tiles[ids.cap].armies, plyBefore = S.ply;
+      onTileTap(dst);
+      after = { armies: S.tiles[ids.cap].armies, moved: S.tiles[ids.cap].armies !== armiesBefore || S.ply !== plyBefore };
+      // --- B: control, mid revealed too -> the destination is offered
+      ui.sel = ids.cap; ui.moveCount = 5;
+      S.fog = { nord: [ids.cap, dst, mid], ember: [ids.cap] };
+      render();
+      afterHi = hiNow();
       return {
-        mid: ids.near, dst: dst,
-        midHidden: !isRevealed('nord', ids.near),
-        dstRevealed: isRevealed('nord', dst),
-        trueHasDst: !!trueReach[dst], viewHasDst: !!viewReach[dst],
-        dstClass: node ? node.className : null,
-        missing: Object.keys(viewReach).filter(function (k) { return isRevealed('nord', k) && document.querySelector('#board [data-tile="' + k + '"].reachable') === null; }),
-        hiCount: hi.length, viewCount: Object.keys(viewReach).length
+        mid: mid, dst: dst,
+        midHidden: before.midHidden, dstRevealed: before.dstRevealed,
+        viewHasDst: before.viewHasDst, humanHasDst: before.humanHasDst,
+        dstClass: before.dstClass || '',
+        midHighlighted: before.hi.indexOf(mid) >= 0,
+        movedOnTap: after.moved,
+        highlightedWhenPathRevealed: afterHi.indexOf(dst) >= 0,
+        humanHasDstWhenRevealed: humanReachFn(ids.cap, 'nord')[dst] === 2
       };
     }""", st)
-    check("i1 setup: a revealed Logistics destination exists beyond a hidden defender",
-          "error" not in rch and rch["midHidden"] and rch["dstRevealed"] and rch["viewHasDst"] and not rch["trueHasDst"], str(rch))
-    check("i2 the highlight is the as-seen reach (it does not track the true state)",
-          "error" not in rch and "reachable" in (rch["dstClass"] or "") and not rch["missing"], str(rch))
+    check("i1 setup: a revealed Logistics destination sits beyond a fogged intermediate",
+          "error" not in rch and rch["midHidden"] and rch["dstRevealed"] and rch["viewHasDst"], str(rch))
+    check("i2 the highlight withholds a two-tile destination behind fog (Stephen's rule)",
+          "error" not in rch and not rch["humanHasDst"] and "reachable" not in rch["dstClass"], str(rch))
+    check("i3 a tap on the withheld destination moves nothing (no phantom order)",
+          "error" not in rch and not rch["movedOnTap"], str(rch))
+    check("i4 control: once the whole path is revealed the destination IS highlighted",
+          "error" not in rch and rch["humanHasDstWhenRevealed"] and rch["highlightedWhenPathRevealed"], str(rch))
+
 
     # ---- case f: defence in depth -- a stale selection on a fogged tile renders fog
     st = fresh(); farTown = st["farTown"]

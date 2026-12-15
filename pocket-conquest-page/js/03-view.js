@@ -1701,11 +1701,13 @@ function renderBoard() {
   if (ui.sel && human) {
     var st = S.tiles[ui.sel];
     if (st && st.owner === S.turn && movable(st) > 0) {
-      // 0401 review MAJOR 2: the highlight must use the reach AS THIS SIDE SEES IT
-      // (moveDestinationsView, the fog-honest twin the AI uses), not the true state --
-      // otherwise a hidden defender on the mid or end tile of a Logistics path reads
-      // off the absence of a highlight.
-      var rch = moveDestinationsView(ui.sel, S.turn);
+      // 0401 review MAJOR 2 + Stephen's rule (2026-12-14): the highlight is the
+      // reach AS THIS SIDE SEES IT (never the true state, or a hidden defender reads
+      // off the absence of a highlight) and a two-tile Logistics destination is only
+      // offered when every tile on its path is revealed (moveDestinationsHuman) --
+      // otherwise a revealed destination behind a fogged intermediate glows and the
+      // tap's doMove refuses it.
+      var rch = moveDestinationsHuman(ui.sel, S.turn);
       for (var rid in rch) reach[rid] = 1;
     }
   }

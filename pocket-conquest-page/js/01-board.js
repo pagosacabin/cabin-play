@@ -339,6 +339,35 @@ function moveDestinationsView(id, side) {
   });
   return out;
 }
+// 0401 (Stephen's rule, 2026-12-14, relayed by Juno): you move only as far as you
+// can see, even with Logistics. A two-tile destination is OFFERED to the human side
+// only when every tile on its path -- the source, the intermediate and the
+// destination -- is revealed for that side. The as-seen reach above cannot express
+// this: a face-down intermediate never blocks it, so a destination revealed from
+// elsewhere was highlighted through a fogged middle and the tap's doMove then
+// refused it -- a highlight that did nothing and an oracle for the hidden defender.
+// A one-tile destination is unchanged: moving onto a face-down neighbour is still
+// how a tile gets flipped. The AI planner keeps moveDestinationsView (its range is
+// a plan, not an offer, and a refused two-tile plan falls through to a one-tile
+// step -- 0371), so this is a human render/tap gate only and the engine is untouched.
+function moveDestinationsHuman(id, side) {
+  var out = {};
+  var ns = neighbors(id);
+  ns.forEach(function (n) { out[n] = 1; });
+  if (!side || !hasTech(side, "logistics")) return out;
+  if (!isRevealed(side, id)) return out;
+  ns.forEach(function (mid) {
+    if (!isRevealed(side, mid)) return;
+    if (viewDefense(side, mid) > 0) return;
+    neighbors(mid).forEach(function (dst) {
+      if (dst === id || out[dst]) return;
+      if (!isRevealed(side, dst)) return;
+      if (viewDefense(side, dst) > 0) return;
+      out[dst] = 2;
+    });
+  });
+  return out;
+}
 function d6() { return 1 + Math.floor(Math.random() * 6); }
 
 /* ============ Treasures ============ */

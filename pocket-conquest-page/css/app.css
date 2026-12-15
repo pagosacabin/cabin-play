@@ -1111,7 +1111,11 @@
         100% { opacity: 0; }
       }
       /* 5. fog flip: newly revealed tiles fade in with an ink wash */
-      .tile.fx-fog-in { animation: fx-fog-in .55s ease-out both; }
+      /* 0423: a capital tile is excluded from the opacity fade for the same reason
+         the breathing animation is (opacity < 1 flattens 3D children, and the keep
+         uses the real 3D billboard): the fog veil (.fogveil, a child element) still
+         carries the reveal fade for a capital without reading on the tile itself. */
+      .tile.fx-fog-in:not(.cap-nord):not(.cap-ember) { animation: fx-fog-in .55s ease-out both; }
       @keyframes fx-fog-in { from { opacity: .25; filter: saturate(.5); } to { opacity: 1; filter: none; } }
       /* 6. movement: 0368 Part B -- the "who moved" dot is GONE. Stephen: "I don't
          know that it's needed and it just seems like extra stuff." It flashed too
@@ -1145,9 +1149,19 @@
         0%, 100% { box-shadow: inset 0 0 0 2px rgba(255, 214, 140, .55), 0 0 8px rgba(255, 206, 130, .35); }
         50% { box-shadow: inset 0 0 0 2px rgba(255, 232, 180, .95), 0 0 18px rgba(255, 206, 130, .75); }
       }
-      /* 9. ambient: held tiles breathe (opacity only, no layout) */
-      .drama-on .tile.owned-nord { animation: fx-frost-breathe 7s ease-in-out infinite; }
-      .drama-on .tile.owned-ember { animation: fx-ember-breathe 5.5s ease-in-out infinite; }
+      /* 9. ambient: held tiles breathe (opacity only, no layout).
+         0423: the two CAPITAL tiles are excluded. An element with opacity < 1
+         flattens its 3D children (CSS Transforms L2), and the capital's keep is
+         the one tile child that needs a real 3D billboard (see the cap-face rule
+         in the 0403 block): a 2D billboard leaves the keep's screen-up axis
+         pointing up-and-toward the viewer in the tilted plane, so the board's
+         perspective (1700 px) magnifies the tower top radially from the
+         perspective origin -- a 4-8 deg lean depending on the tile's distance
+         from centre (measured: 6.3 deg at the left edge, 2 deg near centre).
+         Keeping opacity at 1 on a capital tile lets the 3D billboard cancel the
+         board matrix exactly, and the keep stands vertical at any position. */
+      .drama-on .tile.owned-nord:not(.cap-nord) { animation: fx-frost-breathe 7s ease-in-out infinite; }
+      .drama-on .tile.owned-ember:not(.cap-ember) { animation: fx-ember-breathe 5.5s ease-in-out infinite; }
       @keyframes fx-frost-breathe { 0%, 100% { opacity: .94; } 50% { opacity: 1; } }
       @keyframes fx-ember-breathe { 0%, 100% { opacity: .94; } 50% { opacity: 1; } }
 
@@ -1287,8 +1301,25 @@
         height: calc(var(--cap-face-h, 175%) * 1.35);
         width: calc(var(--cap-face-h, 175%) * 1.35 * 0.48);
         margin-left: calc(var(--cap-face-h, 175%) * 1.35 * 0.48 / -2);
+        /* 0423: the flat 96% cap squeezed the keep ~15% narrower than its 0.48
+           aspect (50.2 px of natural width clamped to 42.5 px at 390 px), so the
+           sprite was both narrow and slightly off-centre against its margin. */
+        max-width: none;
         bottom: 0; left: 50%;
-        transform: rotate(-45deg) scaleY(1.74);
+        /* 0423 — a TRUE 3D billboard, not the in-plane rotate(-45) scaleY(1.74)
+           every other tile child uses. The 2D inverse cancels the board's
+           rotateZ(45) but leaves the sprite's up axis tilted 55 deg into the
+           plane (Rx leaves z = 1.03 per unit height); with the board's 1700 px
+           perspective that z magnifies the tower top radially away from the
+           perspective origin, so the keep LEANS by 2-8 deg (measured: 6.3 deg at
+           the left edge of a 7x7, 0.2 deg near centre). This list cancels the
+           board-3d matrix exactly (0.72 * identity, z = 0), so the keep faces the
+           camera and stands vertical at every tile position:
+             board-3d = rotateX(55) rotateZ(45) scale(.72)  (= M)
+             scale(1.3889) rotateZ(-45) rotateX(-55) scale(0.72)  ->  M * C = .72 I
+           It needs the tile's opacity to stay 1 (opacity < 1 flattens 3D
+           children); the breathe/fog-fade rules above exclude capital tiles. */
+        transform: scale(1.3889) rotateZ(-45deg) rotateX(-55deg) scale(0.72);
         transform-origin: 50% 100%;
       }
       .drama-on .tile .cap-mark {

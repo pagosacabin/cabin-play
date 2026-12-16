@@ -1257,6 +1257,34 @@
          figure is what lets the castle read as a castle instead of 'a knight with
          some spires behind it' (Stephen, 20:52 MST). */
       .tile.cap-nord .unit-piece, .tile.cap-ember .unit-piece { display: none; }
+      /* 0432 (Stephen Dec 15 playtest): a SELECTED stack on a capital shows its
+         figure in FRONT of the keep -- his rule is selected-in-front-of-buildings,
+         unselected-in-background. Flat board: z-index above cap-face (2); the count
+         chip keeps z 3 and later DOM order, so the marker stays on top. Diamond:
+         the in-plane billboard lies in the tile plane BEHIND the leaned-forward
+         keep (measured 1-3% front in the silhouette overlap), so the selected
+         capital piece takes the keep's own 3D billboard (0423 chain) plus a 4 px
+         lift to clear it (measured ~98% front in overlap, both capitals). The
+         width/margin pair below is the cap-face centring idiom; --piece-aspect
+         carries each art's w/h so the box centres on the tile axis. */
+      .tile.cap-nord.selected .unit-piece,
+      .tile.cap-ember.selected .unit-piece { display: block; }
+      body:not(.drama-on) .tile.cap-nord.selected .unit-piece,
+      body:not(.drama-on) .tile.cap-ember.selected .unit-piece { z-index: 3; }
+      .drama-on .tile.cap-nord.selected .unit-piece,
+      .drama-on .tile.cap-ember.selected .unit-piece {
+        width: calc(114% * var(--piece-aspect, 0.752));
+        margin-left: calc(114% * var(--piece-aspect, 0.752) / -2);
+        transform-origin: 50% 100%;
+        transform: scale(1.3889) rotateZ(-45deg) rotateX(-55deg) scale(0.72) translateZ(4px);
+      }
+      /* the marker takes the same billboard (raw paint order measured it behind
+         the keep at 0/6 samples otherwise), lifted clear of piece and keep */
+      .drama-on .tile.cap-nord.selected .armies,
+      .drama-on .tile.cap-ember.selected .armies {
+        transform-origin: 50% 100%;
+        transform: scale(1.3889) rotateZ(-45deg) rotateX(-55deg) scale(0.72) translateZ(8px);
+      }
       .tile.fog .cap-face, .tile.mapped .cap-face { display: none; }
       /* 0403 iter 3: the crown follows the keep's fog/cartography rule -- a mapped,
          unscouted capital must not gain a NEW mark the keep itself withholds. */
@@ -1957,6 +1985,11 @@
         pointer-events: none; z-index: 1; user-select: none;
         filter: drop-shadow(0 1px 1px rgba(0, 0, 0, .5));
       }
+      /* 0432: each piece art's w/h, for the diamond selected-capital billboard
+         width calc (unit-nord 385x512, unit-ember 386x512, unit-barbarian 312x512). */
+      .tile .unit-piece.p-nord { --piece-aspect: 0.752; }
+      .tile .unit-piece.p-ember { --piece-aspect: 0.754; }
+      .tile .unit-piece.p-barb { --piece-aspect: 0.609; }
       /* fog and cartography keep their own rule: no live contents are drawn */
       .tile.fog .unit-piece, .tile.mapped .unit-piece { display: none; }
       .tile .armies, .tile .militia, .tile .barb { z-index: 3; }

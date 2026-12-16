@@ -1243,32 +1243,24 @@
       .tile.cap-nord .unit-piece, .tile.cap-ember .unit-piece { display: none; }
       /* 0432 (Stephen Dec 15 playtest): a SELECTED stack on a capital shows its
          figure in FRONT of the keep -- his rule is selected-in-front-of-buildings,
-         unselected-in-background. Flat board: z-index above cap-face (2); the count
-         chip keeps z 3 and later DOM order, so the marker stays on top. Diamond:
-         the in-plane billboard lies in the tile plane BEHIND the leaned-forward
-         keep (measured 1-3% front in the silhouette overlap), so the selected
-         capital piece takes the keep's own 3D billboard (0423 chain) plus a 4 px
-         lift to clear it (measured ~98% front in overlap, both capitals). The
-         width/margin pair below is the cap-face centring idiom; --piece-aspect
-         carries each art's w/h so the box centres on the tile axis. */
+         unselected-in-background. This tree is the preview lineage (0433 tip), which
+         still uses the in-plane billboard every tile child uses -- rotate(-45deg)
+         scaleY(1.74) -- and has NO 3D keep billboard (0423 is a separate branch, not
+         in this lineage). So the selected capital piece needs no transform override:
+         it inherits the lineage's diamond billboard from .drama-on .tile .unit-piece
+         and only rises above the keep by z-index (cap-face is z 2). The count chip
+         keeps z 3 and later DOM order, so the marker stays on top. Flat board: the
+         same z-index rule covers it (body:not(.drama-on) has no 3D either). */
       .tile.cap-nord.selected .unit-piece,
       .tile.cap-ember.selected .unit-piece { display: block; }
-      body:not(.drama-on) .tile.cap-nord.selected .unit-piece,
-      body:not(.drama-on) .tile.cap-ember.selected .unit-piece { z-index: 3; }
-      .drama-on .tile.cap-nord.selected .unit-piece,
-      .drama-on .tile.cap-ember.selected .unit-piece {
-        width: calc(114% * var(--piece-aspect, 0.752));
-        margin-left: calc(114% * var(--piece-aspect, 0.752) / -2);
-        transform-origin: 50% 100%;
-        transform: scale(1.3889) rotateZ(-45deg) rotateX(-55deg) scale(0.72) translateZ(4px);
-      }
-      /* the marker takes the same billboard (raw paint order measured it behind
-         the keep at 0/6 samples otherwise), lifted clear of piece and keep */
-      .drama-on .tile.cap-nord.selected .armies,
-      .drama-on .tile.cap-ember.selected .armies {
-        transform-origin: 50% 100%;
-        transform: scale(1.3889) rotateZ(-45deg) rotateX(-55deg) scale(0.72) translateZ(8px);
-      }
+      .tile.cap-nord.selected .unit-piece,
+      .tile.cap-ember.selected .unit-piece { z-index: 3; }
+      /* the marker must stay on top of the now-visible figure (both are z 3 and
+         the piece paints after the chip in DOM order on the diamond): measured
+         by proof_0403_capital.py check 3d -- the selected piece's edges over the
+         digits cost 6.2% of the glyph core at 2.5x until the chip is lifted. */
+      .tile.cap-nord.selected .armies,
+      .tile.cap-ember.selected .armies { z-index: 4; }
       .tile.fog .cap-face, .tile.mapped .cap-face { display: none; }
       /* 0403 iter 3: the crown follows the keep's fog/cartography rule -- a mapped,
          unscouted capital must not gain a NEW mark the keep itself withholds. */

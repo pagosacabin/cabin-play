@@ -789,3 +789,13 @@ bootScreens();
   setTimeout(function () { barHeight(); fitBoard(); }, 400);
 })();
 
+/* ============ Turn driver (0440 progress 5) ============ */
+async function runComputerTurn() {
+  ui.busy = true; render();
+  await sleep(450);
+  aiTakeTurn(S.turn);
+  render();
+  await sleep(350);
+  if (!S.winner) endPly();
+  ui.busy = false; render();
+}
